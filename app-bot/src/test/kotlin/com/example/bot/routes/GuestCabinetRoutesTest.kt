@@ -1,5 +1,6 @@
 package com.example.bot.routes
 
+import com.example.bot.data.client.onboarding.ClientWorkingNightMaintenance
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -8,6 +9,7 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -15,7 +17,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
@@ -221,6 +225,146 @@ open class GuestCabinetRoutesTest : GuestCabinetRoutesFixture() {
                 assertTrue(rejected.bodyAsText().contains("hold_expired"))
                 ok("$root/holds", FOREIGN, selection)
                 assertEquals("0", source.scalar("SELECT count(*) FROM bookings"))
+            }
+        }
+
+    @Test
+    fun `expired booking is preserved as no show and its fenced slot can only be acquired once`() =
+        database { source ->
+            val fixture = prepare(source, currentNight = true)
+            val root = "/api/guest-cabinet/clubs/${fixture.club}"
+            val selection = obj("nightId" to "8802", "tableId" to fixture.table)
+            lateinit var expiredId: String
+            lateinit var extendedId: String
+            val until = fixture.arrival.plusSeconds(3600)
+            withGuestApp(
+                source,
+                fixture,
+                guestTime = fixture.start.plusSeconds(60),
+            ) {
+                val first = ok("$root/holds", CABINET_GUEST, selection)
+                expiredId = ok("$root/bookings", CABINET_GUEST, confirmation(fixture, first, 2)).string("id")
+                val second = ok("$root/holds", CABINET_GUEST, obj("nightId" to "8802", "tableId" to fixture.otherTable))
+                extendedId = ok("$root/bookings", CABINET_GUEST, confirmation(fixture, second, 2)).string("id")
+                val desk = "$C/clubs/${fixture.club}/operations"
+                val booking =
+                    ok("$desk/nights/8802", THIRD_MANAGER)["bookings"]!!
+                        .jsonArray
+                        .map { it.jsonObject }
+                        .single { it.string("id") == extendedId }
+                ok(
+                    desk,
+                    THIRD_MANAGER,
+                    obj(
+                        "action" to "extend_wait",
+                        "nightId" to "8802",
+                        "tableId" to fixture.otherTable,
+                        "bookingId" to extendedId,
+                        "expectedUpdatedAt" to booking.string("updatedAt"),
+                        "waitUntil" to until.toString(),
+                    ),
+                )
+            }
+            val deadline = fixture.arrival.plusSeconds(30 * 60)
+            withGuestApp(source, fixture, guestTime = deadline) {
+                val statuses =
+                    coroutineScope {
+                        listOf(CABINET_GUEST, FOREIGN)
+                            .map { guest ->
+                                async { requestAs("$root/holds", guest, selection).status }
+                            }.awaitAll()
+                    }
+                assertEquals(setOf(HttpStatusCode.OK, HttpStatusCode.Conflict), statuses.toSet())
+                val cards =
+                    ok("/api/guest-cabinet", CABINET_GUEST)["bookings"]!!
+                        .jsonArray
+                        .map { it.jsonObject }
+                        .associateBy { it.string("id") }
+                assertEquals("NO_SHOW", cards.getValue(expiredId).string("status"))
+                assertEquals("false", cards.getValue(expiredId).string("canCancel"))
+                assertEquals("BOOKED", cards.getValue(extendedId).string("status"))
+                assertEquals(until.toString(), cards.getValue(extendedId).string("waitUntil"))
+                val desk = ok("$C/clubs/${fixture.club}/operations/nights/8802", THIRD_MANAGER)
+                assertEquals(1, desk["bookings"]!!.jsonArray.count { it.jsonObject.string("status") == "NO_SHOW" })
+                assertEquals("0", source.scalar("SELECT count(*) FROM payments"))
+            }
+            runBlocking {
+                ClientWorkingNightMaintenance(source, Clock.fixed(until, ZoneOffset.UTC)).refresh()
+            }
+            assertEquals("2", source.scalar("SELECT count(*) FROM bookings WHERE status='NO_SHOW'"))
+        }
+
+    @Test
+    fun `background expiry preserves both a verified arrival and a booking with money in flight`() =
+        database { source ->
+            val fixture = prepare(source, currentNight = true)
+            val root = "/api/guest-cabinet/clubs/${fixture.club}"
+            lateinit var arrivedId: String
+            lateinit var paidId: String
+            withGuestApp(source, fixture) {
+                suspend fun book(
+                    guest: Long,
+                    table: String,
+                ): String {
+                    val hold = ok("$root/holds", guest, obj("nightId" to "8802", "tableId" to table))
+                    return ok("$root/bookings", guest, confirmation(fixture, hold, 2)).string("id")
+                }
+                arrivedId = book(CABINET_GUEST, fixture.table)
+                paidId = book(FOREIGN, fixture.otherTable)
+                val desk = "$C/clubs/${fixture.club}/operations"
+                val booking =
+                    ok(desk, THIRD_MANAGER)["bookings"]!!
+                        .jsonArray
+                        .map { it.jsonObject }
+                        .single { it.string("id") == arrivedId }
+                ok(
+                    desk,
+                    THIRD_MANAGER,
+                    obj(
+                        "action" to "mark_arrived",
+                        "nightId" to "8802",
+                        "tableId" to fixture.table,
+                        "bookingId" to arrivedId,
+                        "expectedUpdatedAt" to booking.string("updatedAt"),
+                    ),
+                )
+            }
+            source.connection.use { connection ->
+                connection
+                    .prepareStatement(
+                        """
+                        INSERT INTO payments(id,booking_id,provider,currency,amount_minor,status,payload,idempotency_key)
+                        VALUES (?,?,'telegram','RUB',1000,'PENDING','pending-expiry-test','pending-expiry-test')
+                        """.trimIndent(),
+                    ).use { statement ->
+                        statement.setObject(1, UUID.randomUUID())
+                        statement.setObject(2, UUID.fromString(paidId))
+                        statement.executeUpdate()
+                    }
+                // A legacy denial can coexist with a reliably recorded positive visit.
+                val legacyDenial =
+                    "UPDATE checkins SET result_status='DENIED',deny_reason='Legacy denial' " +
+                        "WHERE subject_id=?"
+                connection.prepareStatement(legacyDenial).use { statement ->
+                    statement.setString(1, arrivedId)
+                    assertEquals(1, statement.executeUpdate())
+                }
+            }
+            val deadline = fixture.arrival.plusSeconds(30 * 60)
+            runBlocking {
+                ClientWorkingNightMaintenance(source, Clock.fixed(deadline, ZoneOffset.UTC)).refresh()
+            }
+            withGuestApp(source, fixture, guestTime = deadline) {
+                val floor = ok("$root/nights/8802", CABINET_GUEST)
+                val tables =
+                    floor["halls"]!!
+                        .jsonArray
+                        .single()
+                        .jsonObject["tables"]!!
+                        .jsonArray
+                assertTrue(tables.all { it.jsonObject.string("available") == "false" })
+                assertEquals("2", source.scalar("SELECT count(*) FROM bookings WHERE status='BOOKED'"))
+                assertEquals("1", source.scalar("SELECT count(*) FROM payments WHERE status='PENDING'"))
             }
         }
 

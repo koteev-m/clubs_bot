@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import axios from 'axios';
 import { useInitData } from '../auth/hooks/useInitData';
 import { setInitData } from '../../shared/api/http';
@@ -106,7 +107,7 @@ export default function PlatformOwnerAccess({ onGuest }: { onGuest?: () => void 
     mountedCredential.current &&
     mountedCredential.current === lastCredential.current ? (
       <div hidden={status !== 'allowed'}>
-        {onGuest && <button className="block p-3 mx-auto" onClick={onGuest}>Гость</button>}
+        {onGuest && <WorkingModeSwitch current="owner" change={onGuest} />}
         <Suspense fallback={loading}>
           <Screens
             key={mountedCredential.current}

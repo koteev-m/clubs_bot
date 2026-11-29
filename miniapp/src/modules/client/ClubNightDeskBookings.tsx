@@ -260,50 +260,43 @@ function BookingCard({
     permits(view, permissions.booking) && !entry && !view.future && !view.historical;
   const canExtend = !entry && !view.future && !view.historical &&
     (booking.waitUntil == null || Date.parse(booking.waitUntil) > Date.now());
+  const waiting = isActive(booking) && !entry && booking.waitUntil;
+  const displayTime = (instant: string) => {
+    const [day, time] = clubLocalTime(instant, timezone).split('T');
+    return day === view.night?.businessDate ? time : dateFormat(day) + ', ' + time;
+  };
   const details: Array<[string, string | number]> = [
-    ['Ночь', view.night ? dateFormat(view.night.businessDate) : 'Не указана'],
-    [
-      'Ожидаемый приход',
-      booking.arrivalBy ? formatTime(booking.arrivalBy, timezone) : 'Не указан',
-    ],
-    [
-      'Зал и стол',
-      hall && table ? hall.name + ' · ' + tableName(table) : 'Стол не найден',
-    ],
-    ['Плановое число гостей', booking.guests],
-    ...(table?.bookingId === booking.id && table.seatedGuests !== undefined ? [['Фактически сели', table.seatedGuests] as [string, number]] : []),
-    ['Статус брони', bookingStatuses[booking.status] ?? booking.status],
-    [
-      'Вход',
-      entry
-        ? (entryStatuses[entry] ?? 'Состояние не подтверждено')
-        : 'Отметка отсутствует',
-    ],
-    [
-      'Источник',
-      booking.source === 'CLUB'
-        ? 'Клуб'
-        : (booking.source ?? 'Источник не подтверждён'),
-    ],
-    ['Минимальный депозит', booking.minDeposit ?? 'Не указан'],
-    ['Депозит по брони', booking.bookingDepositMinor == null ? 'Нет согласованной суммы' : formatBookingDeposit(booking.bookingDepositMinor)],
-    [
-      'Ожидание до',
-      booking.waitUntil
-        ? formatTime(booking.waitUntil, timezone)
-        : 'Не указано',
-    ],
+    ['Гостей', booking.guests],
+    ['Приезд', booking.arrivalBy ? displayTime(booking.arrivalBy) : 'Не указан'],
+    ...(waiting ? [['Ожидание до', displayTime(waiting)] as [string, string]] : []),
+    ['Депозит по брони', booking.bookingDepositMinor == null ? 'Не согласован' : formatBookingDeposit(booking.bookingDepositMinor)],
   ];
-  if (user) details.unshift(['Telegram', '@' + user]);
-  if (booking.phone) details.unshift(['Телефон для брони', booking.phone]);
-  if (booking.conditions) details.push(['Условия брони', booking.conditions]);
-  if (booking.note) details.push(['Пожелания', booking.note]);
-  if (booking.cancellationReason)
-    details.push(['Причина отмены', booking.cancellationReason]);
+  const secondary: Array<[string, string | number]> = [];
+  if (user) secondary.push(['Telegram', '@' + user]);
+  if (booking.phone) secondary.push(['Телефон', booking.phone]);
+  if (booking.minDeposit != null) secondary.push(['Минимум за стол', booking.minDeposit]);
+  if (table?.bookingId === booking.id && table.seatedGuests !== undefined)
+    secondary.push(['Фактически сели', table.seatedGuests]);
+  if (booking.source) secondary.push(['Источник', booking.source === 'CLUB' ? 'Клуб' : booking.source]);
+  if (booking.conditions) secondary.push(['Условия брони', booking.conditions]);
+  if (booking.note) secondary.push(['Пожелания', booking.note]);
+  if (booking.cancellationReason) secondary.push(['Причина отмены', booking.cancellationReason]);
+  const fields = (values: Array<[string, string | number]>, className: string) =>
+    <dl className={className}>
+      {values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>;
   return (
     <section className="night-desk-form night-work-booking-card" aria-label="Карточка брони">
       <button type="button" className="po-back" onClick={close}>Назад</button>
-      <h3>{booking.guestName ?? 'Гость без имени'}{table && ' · ' + tableName(table)}</h3>
+      <div className="night-work-form-heading night-work-booking-title">
+        <h3>{booking.guestName ?? 'Гость без имени'}</h3>
+        <span>{bookingStatuses[booking.status] ?? booking.status}</span>
+      </div>
+      <p className="night-work-booking-location">
+        {table ? [hall?.name, tableName(table)].filter(Boolean).join(' · ') : 'Стол не найден'}
+        {entry && entryStatuses[entry] ? ' · ' + entryStatuses[entry] : ''}
+      </p>
+      {fields(details, 'night-work-booking-summary')}
       <div className="night-work-booking-actions">
         {canChange && (['move_booking','cancel_booking'] as const).map((action) => (
           <button key={action} type="button"
@@ -316,34 +309,16 @@ function BookingCard({
         {canSeat && <button type="button" className="ob-button po-primary" onClick={() => seat(hall, table)}
           disabled={disabled}>Посадить по брони</button>}
       </div>
-      <dl className="po-details">
-        {details.map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="night-desk-actions">
-        {canChange &&
-          (
-            [
-              'update_booking',
-              'extend_wait',
-              'no_show',
-            ] as const
-          ).filter((action) => action !== 'extend_wait' || canExtend).map((action) => (
-            <button
-              key={action}
-              type="button"
-              className="ob-button"
-              onClick={() => open(action, table, booking)}
-              disabled={disabled}
-            >
-              {titles[action]}
-            </button>
-          ))}
-      </div>
+      {canChange && <div className="night-work-booking-actions">
+        <button type="button" className="ob-button" onClick={() => open('update_booking', table, booking)}
+          disabled={disabled}>{titles.update_booking}</button>
+        {canExtend && <button type="button" className="ob-button" onClick={() => open('extend_wait', table, booking)}
+          disabled={disabled}>{titles.extend_wait}</button>}
+      </div>}
+      {secondary.length > 0 && <details className="night-work-booking-more">
+        <summary>Детали брони</summary>
+        {fields(secondary, 'po-details')}
+      </details>}
     </section>
   );
 }

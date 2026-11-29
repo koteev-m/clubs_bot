@@ -60,10 +60,21 @@ class ClientWorkingNightMaintenance(
         if (!client.active() || client["archived_at"] != null || !sql.lockBookingAdmission(clubId)) return
         val club = session.calendarClub(clubId, lock = true)
         if (club.active()) return
-        if (sql.automaticWorkingClub(clientId, clubId)) {
-            rollSavedCalendar(session, clientId, clubId, club)
-        } else {
-            PreexistingClientWorkingClub(sql, clientId, clubId).adopt(session.now)
+        session.expireLockedClubBookings(clubId, club["timezone"])
+        // An independently blocked calendar roll must not undo settled bookings.
+        val beforeCalendar = sql.connection.setSavepoint()
+        try {
+            if (sql.automaticWorkingClub(clientId, clubId)) {
+                rollSavedCalendar(session, clientId, clubId, club)
+            } else {
+                PreexistingClientWorkingClub(sql, clientId, clubId).adopt(session.now)
+            }
+        } catch (blocked: OnboardingFailure) {
+            sql.connection.rollback(beforeCalendar)
+            log.debug("Cannot roll prepared calendar: {}", blocked.code)
+        } catch (_: SQLException) {
+            sql.connection.rollback(beforeCalendar)
+            log.warn("Could not roll prepared calendar due to a database error")
         }
     }
 

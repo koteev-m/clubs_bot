@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound } from 'lucide-react';
+import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import { useTelegram } from '../../app/providers/TelegramProvider';
 import { useInitData } from '../auth/hooks/useInitData';
 import { Checkout, commandError, loadDraft, saveDraft, WaitingNotice, type CheckoutDetails, type Draft } from './GuestCheckout';
@@ -74,7 +75,7 @@ function GuestAccess({ credential, epoch, start, onOwner }: { credential: string
     <h1>Гостевой кабинет</h1>
     {error ? <><p role="alert">{error}</p><button onClick={() => retry((value) => value + 1)}>Повторить</button></>
       : <p role="status">Загружаем кабинет…</p>}
-    {owner && <button onClick={onOwner}>Владелец платформы</button>}
+    {owner && <WorkingModeSwitch current="guest" change={onOwner} />}
   </main>;
 }
 
@@ -184,6 +185,20 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const now = Date.now();
+    const due = home.bookings
+      .filter((booking) => booking.upcoming && booking.status === 'BOOKED' && !booking.entryStatus && booking.waitUntil)
+      .map((booking) => Date.parse(booking.waitUntil!))
+      .filter(Number.isFinite);
+    if (!due.length) return;
+    const until = Math.min(...due) - now;
+    const timer = window.setTimeout(() => {
+      void refresh().then(() => reloadFloor((value) => value + 1), () => setError('Не удалось обновить брони.'));
+    }, Math.min(until <= 0 ? 15_000 : until, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [home.bookings, refresh]);
 
   useEffect(() => {
     if (page !== 'n' || isCheckout) return;
@@ -306,6 +321,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     page === 'q' ? (selected ? 'Обращение' : 'Вопросы клубу') :
     page === 'n' ? (isCheckout ? 'Оформление' : 'Выбор стола') : home.name);
   return <main className="gc-shell" lang="ru" data-theme={theme} data-keyboard={keyboard}>
+    {owner && <WorkingModeSwitch current="guest" change={owner} />}
     {page !== 'b' && page !== 'confirmed' && <header className="gc-header">
       <h1>{title}</h1>
       {page === 'home' && (home.address || home.description) && <div className="gc-club-info">
@@ -315,7 +331,6 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
           <p>{home.description}</p>
         </details>}
       </div>}
-      {owner && <button className="gc-link" onClick={owner}>Владелец платформы</button>}
     </header>}
     {error && <p role="alert" className="gc-error">{error}</p>}
     {page === 'home' && <>
@@ -369,7 +384,6 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     {page === 'b' && <>
       <div className="gc-booking-nav">
         <button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />Мои брони</button>
-        {owner && <button className="gc-link" onClick={owner}>Владелец платформы</button>}
       </div>
       {booking ? <BookingCard booking={booking} name={home.name} address={home.address} now={now} busy={busy}
         cancelling={cancel} setCancelling={setCancel}

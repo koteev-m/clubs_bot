@@ -1,5 +1,6 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.booking.core.lockBookingAdmission
 import com.example.bot.data.privacy.PhoneCipher
 import com.example.bot.policy.CabinetBookingRules
 import kotlinx.coroutines.CoroutineDispatcher
@@ -183,6 +184,7 @@ class GuestCabinetRepository(
                             sql.updateLock(),
                         clientId,
                     ) ?: fail("not_found")
+                    if (!sql.lockBookingAdmission(clubId)) fail("not_found")
                     val club =
                         sql.row(
                             "SELECT c.* FROM clubs c JOIN client_working_clubs w ON w.club_id=c.id " +
@@ -191,6 +193,7 @@ class GuestCabinetRepository(
                             clientId,
                         ) ?: fail("not_found")
                     val scope = GuestCabinetSession(OnboardingSession(sql, actor, userId, null, clock), clubId, club)
+                    scope.session.expireLockedClubBookings(clubId, club["timezone"])
                     val result = scope.block()
                     currentCoroutineContext().ensureActive()
                     scope.deadline?.let { if (clock.instant() >= it) fail("hold_expired") }

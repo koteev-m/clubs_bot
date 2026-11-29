@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import GuestShell from '../modules/guest/pages/GuestShell';
 import EntryConsole from '../modules/entry/pages/EntryConsole';
+import { telegramPresentationSubject } from '../modules/auth/telegramPresentationSubject';
 import { useInitData } from '../modules/auth/hooks/useInitData';
 import MyNights from '../modules/mynights/pages/MyNights';
 import { setInitData } from '../shared/api/http';
@@ -27,25 +28,34 @@ type WorkingMode = 'platform-owner' | 'guest';
 export default function App() {
   const webApp = useTelegram();
   const { initData } = useInitData();
-  const [workingOverride, setWorkingOverride] = useState<{ mode: WorkingMode; credential: string }>();
-  const workingMode = initData && workingOverride?.credential === initData ? workingOverride.mode : undefined;
+  const [workingOverride, setWorkingOverride] = useState<{ mode: WorkingMode; subject: string }>();
+  // Internal screen navigation owns the address within a launch, not the root cabinet.
+  const [launch] = useState(() => ({
+    search: window.location.search,
+    pathname: window.location.pathname,
+    hash: window.location.hash,
+    start: webApp.initDataUnsafe?.start_param,
+  }));
+  const workingMode = (initData && workingOverride?.subject === telegramPresentationSubject(initData)) || (!initData && document.hidden)
+    ? workingOverride?.mode
+    : undefined;
   const setWorkingMode = (mode: WorkingMode) => {
-    if (initData) setWorkingOverride({ mode, credential: initData });
+    if (initData) setWorkingOverride({ mode, subject: telegramPresentationSubject(initData) });
   };
-  const mode = new URLSearchParams(window.location.search).get('mode');
-  const start = webApp.initDataUnsafe?.start_param;
+  const mode = new URLSearchParams(launch.search).get('mode');
+  const { start } = launch;
   const [clientEntry, setClientEntry] = useState(() =>
     readClientEntry(
-      window.location.search,
-      window.location.hash,
-      webApp.initDataUnsafe?.start_param,
+      launch.search,
+      launch.hash,
+      start,
     ),
   );
   const entry = resolvePlatformOwnerEntry({
     development: import.meta.env.DEV,
     hostname: window.location.hostname,
-    pathname: window.location.pathname,
-    search: window.location.search,
+    pathname: launch.pathname,
+    search: launch.search,
     baseUrl: import.meta.env.BASE_URL,
   });
 
