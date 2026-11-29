@@ -45,6 +45,6 @@ export function scrubClientLaunchUrl() {
   for (const key of ['tgWebAppData', 'tgWebAppStartParam'])
     fragment.delete(key);
   url.hash = fragment.toString();
-  url.searchParams.set('mode', 'client');
+  if (url.searchParams.get('mode') !== 'cabinet') url.searchParams.set('mode', 'client');
   window.history.replaceState(window.history.state, '', url);
 }

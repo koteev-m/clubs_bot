@@ -24,6 +24,7 @@ internal class ClubNightDesk(
 
     fun read(body: JsonObject): JsonObject {
         val client = session.requireClubGrant(clubId, READ_NIGHT_DESK)
+        session.expireClubBookings(clubId)
         val selected = body.string("nightId")?.let { body.id("nightId") }
         val nights =
             if (selected == null) {
@@ -50,6 +51,7 @@ internal class ClubNightDesk(
             sql
                 .lockLinkedCanonicalNight(clubId, eventId, club["timezone"])
                 ?.takeIf { it.id == id } ?: fail("invalid_transition")
+        if (action != "no_show") session.expireLockedClubBookings(clubId, club["timezone"])
         val automatic = sql.ownedWorkingEvent(clubId, id) == eventId
         val now = session.now
         if (night.contains(now) && currentNights(client).singleOrNull()?.long("id") != id) {

@@ -123,6 +123,25 @@ describe('App bounded support modes', () => {
     expect(screen.queryByText('server-platform-access-check')).toBeNull();
   });
 
+  it('keeps the requested mode through fresh launch data for the same Telegram subject', async () => {
+    const launchData = (id: number, hash: string) => new URLSearchParams({
+      user: JSON.stringify({ id }), hash,
+    }).toString();
+    window.history.replaceState({}, '', '/app?mode=guest-cabinet');
+    supportAuthState.credential = launchData(123, 'first');
+    const app = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'owner-switch' }));
+
+    supportAuthState.credential = launchData(123, 'refreshed');
+    app.rerender(<App />);
+    expect(screen.getByText('server-platform-access-check')).toBeTruthy();
+
+    supportAuthState.credential = launchData(456, 'other-account');
+    app.rerender(<App />);
+    expect(await screen.findByRole('button', { name: 'owner-switch' })).toBeTruthy();
+    expect(screen.queryByText('server-platform-access-check')).toBeNull();
+  });
+
   it.each(['owner', 'platform'])(
     'rejects unconfirmed platform access through mode=%s',
     (mode) => {

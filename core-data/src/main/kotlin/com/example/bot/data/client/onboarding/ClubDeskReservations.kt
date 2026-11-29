@@ -33,11 +33,22 @@ internal class ClubDeskReservations(
     }
 
     fun entry(booking: DbRow): String? =
+        checkinStatus(booking, arrivedOnly = false)
+            ?: "ARRIVED".takeIf { DeskBookingAdmission(state).alreadyVisited(booking) }
+
+    private fun hasArrived(booking: DbRow): Boolean =
+        DeskBookingAdmission(state).alreadyVisited(booking) || checkinStatus(booking, arrivedOnly = true) != null
+
+    private fun checkinStatus(
+        booking: DbRow,
+        arrivedOnly: Boolean,
+    ): String? =
         sql
             .row(
                 """
                 SELECT c.result_status FROM checkins c WHERE c.club_id=? AND c.event_id=?
                 AND (?=FALSE OR c.result_status='DENIED')
+                AND (?=FALSE OR c.result_status IN ('ARRIVED','LATE'))
                 AND ((c.subject_type='BOOKING' AND (c.subject_id=? OR EXISTS (
                     SELECT 1 FROM bookings b WHERE b.club_id=c.club_id AND b.event_id=c.event_id
                     AND CAST(b.id AS VARCHAR)=c.subject_id AND b.guest_user_id=?)))
@@ -49,11 +60,11 @@ internal class ClubDeskReservations(
                 club,
                 state.eventId,
                 DeskBookingAdmission(state).isVoided(booking),
+                arrivedOnly,
                 booking["id"],
                 booking["guest_user_id"]?.toLong(),
                 booking["guest_user_id"]?.toLong(),
             )?.get("result_status")
-            ?: "ARRIVED".takeIf { DeskBookingAdmission(state).alreadyVisited(booking) }
 
     fun apply(
         action: String,
@@ -98,9 +109,7 @@ internal class ClubDeskReservations(
             }
             "no_show" -> {
                 body.only(fields)
-                val deadline = deadline(booking) ?: fail("invalid_transition")
-                if (now < deadline || entry(booking) in setOf("ARRIVED", "LATE")) fail("invalid_transition")
-                status(id, "NO_SHOW", null)
+                if (!expire(booking, now)) fail("invalid_transition")
             }
             "mark_arrived" -> {
                 body.only(fields)
@@ -202,11 +211,24 @@ internal class ClubDeskReservations(
             booking["arrival_by"]?.let {
                 minOf(night.end, booking.instant("arrival_by").plusSeconds(retentionMinutes(booking) * 60))
             }
-        return when {
-            extended == null -> regular
-            regular == null -> extended
-            else -> maxOf(extended, regular)
+        return listOfNotNull(extended, regular).maxOrNull()?.coerceIn(night.legacyStart, night.end)
+    }
+
+    fun expire(
+        booking: DbRow,
+        checkedAt: Instant,
+    ): Boolean {
+        val due = deadline(booking)?.let { checkedAt >= it } == true
+        if (!due || hasArrived(booking) || state.hasBookingObligations(booking)) {
+            return false
         }
+        return sql.update(
+            "UPDATE bookings SET status='NO_SHOW',updated_at=? WHERE id=? AND club_id=? AND status='BOOKED' " +
+                "AND staff_closed_session_id IS NULL",
+            checkedAt,
+            UUID.fromString(booking.getValue("id")),
+            club,
+        ) == 1
     }
 
     fun retentionMinutes(booking: DbRow): Long =
@@ -272,7 +294,7 @@ internal class ClubDeskReservations(
         sql
             .row(
                 "SELECT id,guest_user_id,status,arrival_by,updated_at,guests_count,staff_wait_until," +
-                    "min_deposit,staff_booking_deposit_minor," +
+                    "min_deposit,total_deposit,staff_booking_deposit_minor," +
                     "${sql.guestRetentionColumn()} AS guest_retention_minutes " +
                     "FROM bookings WHERE " +
                     "id=? AND club_id=? AND table_id=? AND event_id=? AND slot_start=? AND slot_end=? " +

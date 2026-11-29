@@ -44,6 +44,7 @@ internal class ClubOperationalReports(
                 "range" -> range(client, date(body, "from"), date(body, "to"))
                 else -> fail("validation_error")
             }
+        session.expireClubBookings(clubId)
         val capacity =
             sql.row(
                 "SELECT COUNT(ht.id) AS tables, SUM(ht.capacity) AS places FROM halls h " +

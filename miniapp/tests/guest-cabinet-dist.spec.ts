@@ -217,9 +217,22 @@ test('owner switches modes in one Telegram document and rechecks permissions', a
     return route.fulfill({ json: { items: [], nextCursor: null, clients: 0, archivedClients: 0, clubs: 0, activeMembers: 0, openInvitations: 0 } });
   });
   await page.goto('/app?mode=cabinet#' + launch);
-  await page.getByRole('button', { name: 'Гость', exact: true }).click();
+  const modes = page.getByRole('navigation', { name: 'Режим кабинета' });
+  await expect(modes.getByRole('button', { name: 'Владелец платформы' })).toHaveAttribute('aria-pressed', 'true');
+  await modes.getByRole('button', { name: 'Гость', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Клуб на набережной' })).toBeVisible();
-  await page.getByRole('button', { name: 'Владелец платформы', exact: true }).click();
+  await expect(modes.getByRole('button', { name: 'Гость', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(modes).toBeHidden();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(modes.getByRole('button', { name: 'Гость', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await modes.getByRole('button', { name: 'Владелец платформы', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Управление платформой' })).toBeVisible();
   expect(checks).toBeGreaterThanOrEqual(3);
 });
@@ -448,3 +461,52 @@ async function sampleHallPlan(page: Page) {
   });
   return Buffer.from(data, 'base64');
 }
+
+test('Telegram foreground preserves the cabinet selected at launch after internal navigation', async ({ page }) => {
+  const client = { id: '1', name: 'Тестовый клиент', clubs: [] };
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/platform/access') return route.fulfill({ status: 403 });
+    if (path === '/api/client/context') return route.fulfill({ json: { clients: [client] } });
+    if (path === '/api/client/clients/1/onboarding') return route.fulfill({ json: {
+      ...client, applications: [], permissions: [], showClubLimit: false,
+    } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/app?mode=cabinet#' + launch);
+  const heading = page.getByRole('heading', { name: 'Тестовый клиент' });
+  await expect(heading).toBeVisible();
+  await expect(page).toHaveURL(/screen=client-space.*resource=1/);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(heading).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(heading).toBeHidden();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(heading).toBeVisible();
+  const reopened = new URL(page.url());
+  reopened.hash = launch.toString();
+  await page.goto(reopened.toString());
+  await page.reload();
+  await expect(heading).toBeVisible();
+});
+
+test('owner can return from guest mode when no guest club is configured', async ({ page }) => {
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/platform/access') return route.fulfill({ json: { platformOwner: true } });
+    if (path === scope) return route.fulfill({ status: 404 });
+    return route.fulfill({ json: { items: [], nextCursor: null, clients: 0, archivedClients: 0, clubs: 0, activeMembers: 0, openInvitations: 0 } });
+  });
+  await page.goto('/app?mode=platform-owner#' + launch);
+  const modes = page.getByRole('navigation', { name: 'Режим кабинета' });
+  await modes.getByRole('button', { name: 'Гость', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('Клуб, ночь или запись недоступны.');
+  await modes.getByRole('button', { name: 'Владелец платформы', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Управление платформой' })).toBeVisible();
+});

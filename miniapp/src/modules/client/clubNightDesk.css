@@ -217,8 +217,39 @@
   margin: 0;
 }
 
-.night-work-booking-card .po-details > div {
-  padding-block: 8px;
+.night-work-booking-title {
+  flex-wrap: wrap;
+}
+
+.night-work-booking-title :is(h3, span), .night-work-booking-location {
+  margin: 0;
+}
+
+.night-work-booking-title span, .night-work-booking-location {
+  color: var(--ob-muted);
+}
+
+.night-work-booking-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem 1rem;
+  margin: .375rem 0;
+}
+
+.night-work-booking-summary dt {
+  color: var(--ob-muted);
+}
+
+.night-work-booking-summary dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.night-work-booking-more summary {
+  min-height: 44px;
+  padding-block: .625rem;
+  cursor: pointer;
 }
 
 .night-work-booking-actions {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { telegramPresentationSubject } from "../modules/auth/telegramPresentationSubject";
 import { useInitData } from "../modules/auth/hooks/useInitData";
 import {
   onboardingRequest,
@@ -63,7 +64,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
   const { initData, refreshEpoch = 0 } = useInitData();
   const lastCredential = useRef("");
   const lastAuthorized = useRef<{
-    credential: string;
+    subject: string;
     destination: Destination;
   }>();
   if (initData || !document.hidden) lastCredential.current = initData;
@@ -91,7 +92,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
       resolveCabinet(
         initData,
         controller.signal,
-        lastAuthorized.current?.credential === initData
+        lastAuthorized.current?.subject === telegramPresentationSubject(initData)
           ? lastAuthorized.current.destination
           : undefined,
       )
@@ -99,7 +100,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
           const { destination } = result;
           if (controller.signal.aborted) return;
           setInitData(initData);
-          lastAuthorized.current = { credential: initData, destination };
+          lastAuthorized.current = { subject: telegramPresentationSubject(initData), destination };
           setMounted({ credential: initData, ...result });
           setAccess({
             credential: initData,

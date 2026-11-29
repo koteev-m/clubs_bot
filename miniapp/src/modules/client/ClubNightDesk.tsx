@@ -340,7 +340,12 @@ function NightDesk({
   const path = '/api/client/clubs/' + profile.id + '/operations';
   const scope = useClubRequestScope();
   const savedLocation = workspaceMemory?.get(profile.id);
-  const [selectedNight, setSelectedNight] = useState(savedLocation?.night ?? '');
+  const [selectedNight, setSelectedNight] = useState(() => {
+    const query = new URLSearchParams(window.location.search);
+    const night = query.get('night');
+    return query.get('screen') === 'club' && query.get('resource') === profile.id &&
+      night && /^[1-9][0-9]{0,18}$/.test(night) ? night : savedLocation?.night ?? '';
+  });
   const readPath = selectedNight ? path + '/nights/' + selectedNight : path;
   const [intent, setIntent] = useState<Intent>();
   const [busy, setBusy] = useState(false);
@@ -438,6 +443,12 @@ function NightDesk({
   }, [tab, view, dirty, selectedNight]);
   useLayoutEffect(() => {
     if (!view || remote.error) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('screen') === 'club' && url.searchParams.get('resource') === profile.id) {
+      if (selectedNight && view.night?.id === selectedNight) url.searchParams.set('night', selectedNight);
+      else url.searchParams.delete('night');
+      if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+    }
     workspaceMemory?.set(profile.id, {
       tab, night: selectedNight, nights: { ...nightChoices.current },
       search: bookingSearch, filter: bookingFilter, tableId, bookingId, status: statusFilter, tableMap, hallId,
@@ -499,16 +510,22 @@ function NightDesk({
     if (formKey) formAnchor.current?.focus();
   }, [formKey, formVisible]);
   useEffect(() => {
-    const closesAt = view?.night?.closesAt;
-    if (!closesAt) return;
-    const delay = Date.parse(closesAt) - Date.now();
-    if (delay <= 0) return;
+    if (!view?.night || view.historical) return;
+    const deadlines = [view.night.closesAt, ...view.bookings
+      .filter((booking) => booking.status === 'BOOKED' && !booking.entryStatus && booking.waitUntil)
+      .map((booking) => booking.waitUntil!)];
+    const now = Date.now();
+    const remaining = deadlines.map(Date.parse).filter(Number.isFinite);
+    if (!remaining.length) return;
+    const until = Math.min(...remaining) - now;
+    // If the device reaches a deadline first, ask again at the next maintenance interval.
+    const delay = until <= 0 ? 15_000 : until;
     const timer = window.setTimeout(
       remote.refresh,
       Math.min(delay, 2_147_483_647),
     );
     return () => window.clearTimeout(timer);
-  }, [view?.night?.closesAt, remote.refresh]);
+  }, [view, remote.refresh]);
 
   async function send(next: Intent) {
     if (

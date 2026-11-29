@@ -1,0 +1,26 @@
+.working-mode-switch {
+  display: flex;
+  justify-content: center;
+  gap: .25rem;
+  padding: .375rem .5rem;
+  position: sticky;
+  top: var(--tg-content-safe-area-inset-top, 0px);
+  z-index: 10;
+  background: var(--tg-theme-bg-color, Canvas);
+  color: var(--tg-theme-text-color, CanvasText);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.working-mode-switch button {
+  min-height: 44px;
+  border-radius: .75rem;
+  padding: .375rem .75rem;
+  line-height: 1.25;
+  font-weight: 600;
+}
+
+.working-mode-switch button[aria-pressed='true'] {
+  color: var(--tg-theme-button-text-color, HighlightText);
+  background: var(--tg-theme-button-color, Highlight);
+  opacity: 1;
+}

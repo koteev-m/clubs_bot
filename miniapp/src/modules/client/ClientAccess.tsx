@@ -123,7 +123,9 @@ function screenKey(screen: Screen): string {
 
 function screenUrl(next: Screen) {
   const url = new URL(window.location.href);
-  url.searchParams.set('mode', 'client');
+  if (url.searchParams.get('mode') !== 'cabinet') url.searchParams.set('mode', 'client');
+  if (next.type !== 'club' || url.searchParams.get('screen') !== 'club' ||
+      url.searchParams.get('resource') !== next.id) url.searchParams.delete('night');
   url.searchParams.delete('screen');
   url.searchParams.delete('resource');
   url.searchParams.delete('hall');

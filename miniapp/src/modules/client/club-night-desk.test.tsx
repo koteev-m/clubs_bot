@@ -308,8 +308,12 @@ it('seats an existing booking using a recorded deposit without duplicating money
     target: { value: 'guest' },
   });
   fireEvent.click(screen.getByRole('button', { name: /Тестовый гость/ }));
-  expect(screen.getByText('@guest')).toBeTruthy();
-  expect(screen.getByText('Отметка отсутствует')).toBeTruthy();
+  const card = screen.getByRole('region', { name: 'Карточка брони' });
+  expect(within(card).getByText('Подтверждена')).toBeTruthy();
+  const extra = within(card).getByText('Детали брони').closest('details')!;
+  expect(extra.open).toBe(false);
+  expect(within(extra).getByText('@guest')).toBeTruthy();
+  expect(within(extra).getByText('Минимум за стол')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Посадить по брони' }));
   const form = screen.getByRole('form', { name: 'Посадка гостей' });
   expect(within(form).getByText(/Депозит уже записан/)).toBeTruthy();

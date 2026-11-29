@@ -1327,3 +1327,91 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     await page.close();
   }
 });
+
+test('working roles keep booking and seating in the selected club after Telegram resumes', async ({
+  page, request,
+}) => {
+  const platform = await identity(request, 'owner');
+  const business = await identity(request, 'recipient');
+  const manager = await identity(request, 'foreign');
+  const floor = await identity(request, 'second-manager');
+  const issued = await api(request, platform, '/api/platform/onboarding/invitations', {
+    clientName: 'Рабочий путь ' + randomUUID().slice(0, 6), recipientLabel: 'Владелец', allowedClubs: 1,
+  });
+  await api(request, business, '/api/client/invitations/' + issued.id + '/claim', {
+    token: issued.token, expectedVersion: issued.version,
+  });
+  const org = '/api/platform/onboarding/clients/' + issued.clientId;
+  const owner = (await api(request, platform, org)).members.find(
+    (member: { telegramUserId: string }) => member.telegramUserId === '998102',
+  );
+  await api(request, platform, org + '/members/' + owner.userId + '/business-owner', {
+    expectedVersion: owner.version,
+  });
+  const club = await api(request, business, '/api/client/clients/' + issued.clientId + '/clubs', {
+    venueName: 'Проверка рабочего входа', countryCode: 'RU', cityId: '524901', address: 'Тестовый адрес',
+  });
+  const root = '/api/client/clubs/' + club.id;
+  const roster = root + '/managers';
+  for (const [issuer, recipient, role] of [
+    [business, manager, 'CLUB_MANAGER'], [manager, floor, 'FLOOR_MANAGER'],
+  ]) {
+    const current = await api(request, issuer, roster);
+    const invitation = await api(request, issuer, roster, {
+      action: 'invite', expectedVersion: current.version, recipientLabel: 'Сотрудник', role,
+    });
+    const preview = await api(request, recipient, '/api/client/manager-invitations/resolve', { token: invitation.token });
+    await api(request, recipient, '/api/client/manager-invitations/' + preview.id + '/claim', {
+      token: invitation.token, expectedVersion: preview.version,
+    });
+  }
+  let hall = (await api(request, manager, root + '/halls', { name: 'Главный зал' })).halls[0];
+  for (const number of [1, 2]) {
+    hall = (await api(request, manager, root + '/halls/' + hall.id + '/tables', {
+      label: 'Стол ' + number, tableNumber: number, capacity: 4, expectedVersion: hall.layoutRevision,
+    })).halls[0];
+  }
+  const calendar = await api(request, manager, root + '/calendar');
+  const start = new Date(Date.now() - 5 * 60_000);
+  const end = new Date(start.getTime() + 6 * 3600_000);
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: calendar.timezone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone: calendar.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const scheduled = await api(request, manager, root + '/calendar', {
+    expectedVersion: calendar.version, timezone: calendar.timezone, weekly: [], holidays: [],
+    exceptions: [{ date: date.format(start), mode: 'open', open: time.format(start), close: time.format(end),
+      nextDay: date.format(start) !== date.format(end) }],
+  }, 'PATCH');
+  const nightId = scheduled.nights.find((night: { businessDate: string }) => night.businessDate === date.format(start)).nightId;
+  await api(request, floor, root + '/operations', {
+    action: 'create_booking', nightId, tableId: hall.tables[0].id, guestName: 'Гость проверки',
+    guests: 2, arrivalBy: new Date(Date.now() + 10 * 60_000).toISOString(),
+  });
+
+  const nativeBack = () => page.evaluate(() => {
+    const telegram = window as unknown as { Telegram: { WebView: { receiveEvent: (name: string) => void } } };
+    telegram.Telegram.WebView.receiveEvent('back_button_pressed');
+  });
+  for (const credential of [manager, floor]) {
+    await open(page, credential, '/app?mode=cabinet&screen=club&resource=' + club.id + '&night=' + nightId);
+    const desk = page.getByRole('region', { name: 'Рабочая ночь' });
+    const newBooking = desk.getByRole('button', { name: 'Новая бронь', exact: true });
+    await expect(newBooking).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(desk.getByText(club.name, { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp('night=' + nightId));
+    await desk.getByRole('button', { name: 'Брони', exact: true }).click();
+    await desk.getByRole('button', { name: /Гость проверки/ }).click();
+    const card = desk.getByRole('region', { name: 'Карточка брони' });
+    await expect(card.getByText('Ожидание до')).toBeVisible();
+    await expect(card.getByText('Депозит по брони')).toBeVisible();
+    await nativeBack();
+    await expect(card).toBeHidden();
+    await desk.getByRole('button', { name: 'Смена', exact: true }).click();
+    await newBooking.click();
+    await expect(desk.getByText('Новая бронь · выберите свободный стол')).toBeVisible();
+    await nativeBack();
+    await desk.getByRole('button', { name: 'Посадить гостей', exact: true }).click();
+    await expect(desk.getByText(/Посадка · выберите/)).toBeVisible();
+    await expect(desk.getByText(club.name, { exact: true })).toBeVisible();
+  }
+});

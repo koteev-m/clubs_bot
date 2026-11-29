@@ -87,6 +87,26 @@ describe("server-authorized main cabinet entry", () => {
       expect(request).toHaveBeenCalledTimes(1);
     },
   );
+  it("fails closed if a refreshed working credential has lost the club assignment", async () => {
+    const launchData = (hash: string) => new URLSearchParams({
+      user: JSON.stringify({ id: 123 }), hash,
+    }).toString();
+    let granted = true;
+    auth.initData = launchData("before");
+    request.mockImplementation(async (_credential, path) => {
+      if (path === "/api/platform/access") throw forbidden();
+      if (path === "/api/client/context") return { clients: granted ? [{ id: "1" }] : [] };
+      throw new Error("Guest or support fallback must not be probed");
+    });
+    const view = render(<CabinetEntry />);
+    await screen.findByLabelText("private draft");
+    granted = false;
+    auth.initData = launchData("after");
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    await screen.findByRole("heading", { name: "Доступ утрачен" });
+    expect(screen.queryByLabelText("private draft")).toBeNull();
+  });
   it("preserves a mounted draft while hidden and revalidates before showing it", async () => {
     request.mockImplementation(async (_credential, path) => {
       if (path === "/api/platform/access") throw forbidden();
