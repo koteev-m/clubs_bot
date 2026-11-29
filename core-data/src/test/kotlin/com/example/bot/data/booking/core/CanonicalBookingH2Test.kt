@@ -42,6 +42,11 @@ internal class CanonicalBookingH2Test {
             val legacyBooking = bookingRepo.confirmFromHold(oldHold.id, "legacy-confirm").success()
             assertEquals(LEGACY, legacyBooking.eventId)
             source.write("UPDATE bookings SET total_deposit=1250.75 WHERE id='${legacyBooking.id}'")
+            assertEquals(1, flyway(source, "88").migrate().migrationsExecuted)
+            assertEquals(1, flyway(source, "89").migrate().migrationsExecuted)
+            assertEquals(1, flyway(source, "90").migrate().migrationsExecuted)
+            assertEquals(1, flyway(source, "91").migrate().migrationsExecuted)
+            assertEquals(1, flyway(source, "92").migrate().migrationsExecuted)
             assertEquals(1, flyway(source).migrate().migrationsExecuted)
             flyway(source).validate()
             assertEquals(

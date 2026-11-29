@@ -15,13 +15,25 @@ import { readClientEntry } from '../modules/client/clientEntry';
 import { useTelegram } from './providers/TelegramProvider';
 import CabinetEntry from './CabinetEntry';
 
+const GuestCabinet = lazy(() => import('../modules/guest-cabinet/GuestCabinet'));
+
 // Vite removes the unguarded preview entry from production builds.
 const PlatformOwnerPreview = import.meta.env.DEV
   ? lazy(() => import('../modules/platform-owner/PlatformOwnerPreview'))
   : null;
 
+type WorkingMode = 'platform-owner' | 'guest';
+
 export default function App() {
   const webApp = useTelegram();
+  const { initData } = useInitData();
+  const [workingOverride, setWorkingOverride] = useState<{ mode: WorkingMode; credential: string }>();
+  const workingMode = initData && workingOverride?.credential === initData ? workingOverride.mode : undefined;
+  const setWorkingMode = (mode: WorkingMode) => {
+    if (initData) setWorkingOverride({ mode, credential: initData });
+  };
+  const mode = new URLSearchParams(window.location.search).get('mode');
+  const start = webApp.initDataUnsafe?.start_param;
   const [clientEntry, setClientEntry] = useState(() =>
     readClientEntry(
       window.location.search,
@@ -61,7 +73,14 @@ export default function App() {
       </main>
     );
   }
-  if (entry === 'protected') return <PlatformOwnerAccess />;
+  if (workingMode === 'platform-owner' || (entry === 'protected' && workingMode !== 'guest')) {
+    return <PlatformOwnerAccess onGuest={() => setWorkingMode('guest')} />;
+  }
+  if (workingMode === 'guest' || mode === 'guest-cabinet' || start?.startsWith('gc_')) {
+    return <Suspense fallback={<main lang="ru" aria-busy="true">Загружаем гостевой кабинет…</main>}>
+      <GuestCabinet start={start} onOwner={() => setWorkingMode('platform-owner')} />
+    </Suspense>;
+  }
   if (clientEntry.client)
     return (
       <ClientAccess
@@ -70,8 +89,8 @@ export default function App() {
         onTokenConsumed={() => setClientEntry({ client: true, invitationKind: null, token: null })}
       />
     );
-  if (new URLSearchParams(window.location.search).get('mode') === 'cabinet')
-    return <CabinetEntry />;
+  if (mode === 'cabinet')
+    return <CabinetEntry onGuest={() => setWorkingMode('guest')} />;
   return <ExistingApp />;
 }
 
@@ -87,7 +106,7 @@ function ExistingApp() {
     const params = new URLSearchParams(window.location.search);
     const value = params.get('mode');
     if (value === 'admin') return 'admin';
-    if (value === 'support') return 'support';
+    if (value === 'support' || value === 'guest-cabinet-support') return 'support';
     if (value === 'guest-support') return 'guest-support';
     if (value === 'promoter') return 'promoter';
     if (value === 'entry') return 'entry';

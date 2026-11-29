@@ -45,13 +45,15 @@ fun Application.webAppRoutes() {
 private suspend fun ApplicationCall.respondMiniAppIndex(classLoader: ClassLoader) {
     val isReactMode =
         when (request.queryParameters["mode"]) {
-            "support", "guest-support", "platform-owner", "client", "cabinet" -> true
+            "support", "guest-support", "platform-owner", "client", "cabinet",
+            "guest-cabinet", "guest-cabinet-support",
+            -> true
             else ->
                 listOf("tgWebAppStartParam", "startapp").any { key ->
                     request.queryParameters
                         .getAll(key)
                         ?.singleOrNull()
-                        ?.let(CLIENT_LAUNCH::matches) == true
+                        ?.let { CLIENT_LAUNCH.matches(it) || GUEST_LAUNCH.matches(it) } == true
                 }
         }
     val resourcePath = if (isReactMode) "webapp/app/react/index.html" else "webapp/app/index.html"
@@ -60,6 +62,7 @@ private suspend fun ApplicationCall.respondMiniAppIndex(classLoader: ClassLoader
     respondMiniAppResource(classLoader, resourcePath, ContentType.Text.Html)
 }
 
+private val GUEST_LAUNCH = Regex("gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36})?")
 private val CLIENT_LAUNCH = Regex("c[im]_[A-Za-z0-9_-]{43}|client")
 
 private suspend fun ApplicationCall.respondMiniAppResource(

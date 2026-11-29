@@ -20,6 +20,13 @@ import java.util.UUID
 internal class OnboardingSql(
     val connection: Connection,
 ) {
+    val guestProgramPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='client_club_guest_program_access'",
+        ) != null
+    }
+
     private val hasBusinessOwnershipSchema by lazy {
         val names =
             rows(
@@ -138,6 +145,16 @@ internal class OnboardingSql(
                 "AND LOWER(TABLE_NAME)='client_working_clubs'",
         ) != null
     }
+
+    private val guestBookingTermsPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='bookings' AND LOWER(COLUMN_NAME)='guest_retention_minutes'",
+        ) != null
+    }
+
+    fun guestRetentionColumn(prefix: String = ""): String =
+        if (guestBookingTermsPresent) prefix + "guest_retention_minutes" else "NULL"
 
     var usedTargetIdentity = false
 
@@ -305,6 +322,8 @@ internal class OnboardingSession(
     val ownerId: Long?,
     private val clock: Clock,
     val correlation: String = "",
+    val phoneCipher: com.example.bot.data.privacy.PhoneCipher? = null,
+    val publishedGuestClubId: Long? = null,
 ) {
     // Authorization may wait for database locks. Read time at the check, never before the wait.
     val now: Instant get() = clock.instant()

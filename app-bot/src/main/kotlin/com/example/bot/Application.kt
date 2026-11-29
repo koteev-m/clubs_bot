@@ -19,12 +19,15 @@ import com.example.bot.data.booking.TableDepositRepository
 import com.example.bot.data.booking.TableSessionRepository
 import com.example.bot.data.client.ClientAudience
 import com.example.bot.data.client.JdbcClientContextRepository
+import com.example.bot.data.client.onboarding.GuestInvitationRepository
+import com.example.bot.data.client.onboarding.GuestProgramAuthority
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.data.club.GuestListCsvParser
 import com.example.bot.data.club.GuestListDbRepository
 import com.example.bot.data.club.GuestListEntryDbRepository
 import com.example.bot.data.coredata.CoreDataSeeder
 import com.example.bot.data.gamification.GamificationSettingsRepository
+import com.example.bot.data.music.GuestMusicRepository
 import com.example.bot.data.privacy.JdbcLegacyClubAccess
 import com.example.bot.data.privacy.PrivacyConfig
 import com.example.bot.data.promoter.PromoterBookingAssignmentsRepository
@@ -105,9 +108,13 @@ import com.example.bot.routes.checkinRoutes
 import com.example.bot.routes.clientOnboardingRoutes
 import com.example.bot.routes.clubsRoutes
 import com.example.bot.routes.errorCodesRoutes
+import com.example.bot.routes.guestCabinetRoutes
 import com.example.bot.routes.guestGamificationRoutes
+import com.example.bot.routes.guestInvitationRoutes
 import com.example.bot.routes.guestListInviteRoutes
 import com.example.bot.routes.guestListRoutes
+import com.example.bot.routes.guestMusicRoutes
+import com.example.bot.routes.guestProgramRoutes
 import com.example.bot.routes.hallPlanRoutes
 import com.example.bot.routes.healthRoute
 import com.example.bot.routes.hostCheckinRoutes
@@ -131,6 +138,7 @@ import com.example.bot.routes.promoterRatingRoutes
 import com.example.bot.routes.readinessRoute
 import com.example.bot.routes.securedBookingRoutes
 import com.example.bot.routes.supportRoutes
+import com.example.bot.routes.telegramGuestInvitationDelivery
 import com.example.bot.routes.telegramWebhookRoutes
 import com.example.bot.routes.trackOfNightRoutes
 import com.example.bot.routes.waitlistRoutes
@@ -371,6 +379,28 @@ fun Application.module() {
 
     // 8) Роуты (все роуты сами внутри вешают withMiniAppAuth на нужные ветки)
     errorCodesRoutes()
+    val guestClubId = System.getenv("GUEST_CABINET_CLUB_ID")?.toLongOrNull()?.takeIf { it > 0 }
+    val guestCabinet =
+        com.example.bot.data.client.onboarding.GuestCabinetRepository(
+            checkNotNull(DataSourceHolder.dataSource),
+            guestClubId,
+            appClock,
+            privacyConfig.phoneCipher,
+        )
+    val guestAuthority = GuestProgramAuthority(checkNotNull(DataSourceHolder.dataSource), appClock)
+    guestCabinetRoutes(guestCabinet) { config.bot.token }
+    guestProgramRoutes(guestAuthority) { config.bot.token }
+    val guestInvitationGateway by inject<com.example.bot.support.SupportReplyTelegramGateway>()
+    guestInvitationRoutes(
+        GuestInvitationRepository(checkNotNull(DataSourceHolder.dataSource), guestAuthority, appClock),
+        guestCabinet,
+        config.bot.username,
+        telegramGuestInvitationDelivery(guestInvitationGateway),
+    ) { config.bot.token }
+    guestMusicRoutes(
+        GuestMusicRepository(checkNotNull(DataSourceHolder.dataSource), guestClubId, guestAuthority, appClock),
+        musicAssetsRepository,
+    ) { config.bot.token }
     platformOwnerRoutes(
         configuredOwnerId = config.bot.ownerId,
         botTokenProvider = { config.bot.token },
@@ -381,6 +411,8 @@ fun Application.module() {
             JdbcClientOnboardingRepository(
                 checkNotNull(DataSourceHolder.dataSource),
                 config.bot.ownerId,
+                phoneCipher = privacyConfig.phoneCipher,
+                publishedGuestClubId = guestClubId,
             ),
         configuredOwnerId = config.bot.ownerId,
         botUsername = config.bot.username,
@@ -512,6 +544,38 @@ fun Application.module() {
         supportReplyDeliveryService = supportReplyDeliveryService,
         opsPublisher = opsNotificationService,
     )
+    if (guestClubId != null) {
+        val database by inject<org.jetbrains.exposed.sql.Database>()
+        val publishedSupport =
+            com.example.bot.data.support
+                .SupportRepository(database, publishedClubId = guestClubId)
+        val publishedSupportService =
+            com.example.bot.data.support
+                .SupportServiceImpl(publishedSupport)
+        val telegramGateway by inject<com.example.bot.support.SupportReplyTelegramGateway>()
+        supportRoutes(
+            supportService = publishedSupportService,
+            staffSupportReadService = publishedSupportService,
+            userRepository = userRepository,
+            userRolePermissionRepository =
+                com.example.bot.data.support.CabinetSupportPermissions(
+                    checkNotNull(DataSourceHolder.dataSource),
+                    guestClubId,
+                    appClock,
+                ),
+            clubsRepository = clubsRepository,
+            supportReplyDeliveryService =
+                com.example.bot.support.SupportReplyDeliveryServiceImpl(
+                    repository = publishedSupport,
+                    clubsRepository = clubsRepository,
+                    telegramGateway = telegramGateway,
+                    publishedGuestAppUrl = config.miniAppUrl,
+                ),
+            opsPublisher = opsNotificationService,
+            botTokenProvider = { config.bot.token },
+            publishedCabinet = guestCabinet,
+        )
+    }
     telegramWebhookRoutes(
         expectedSecret = config.webhook.secretToken,
         runMode = config.runMode,

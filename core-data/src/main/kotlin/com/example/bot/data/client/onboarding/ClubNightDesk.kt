@@ -253,6 +253,7 @@ internal class ClubNightDesk(
                 bookingId,
             )
         }
+        booking?.let { DeskBookingAdmission(state).linkSeat(it) }
         val operation = payment?.let { state.ledger.record(table.bookingId, id, bookingId, it, topUp = false) }
         return DeskResult(id, operation, bookingId)
     }

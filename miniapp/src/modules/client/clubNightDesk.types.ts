@@ -17,6 +17,7 @@ export const bookingActions = [
   'cancel_booking',
   'extend_wait',
   'no_show',
+  'mark_arrived',
   'stop_sales',
   'resume_sales',
 ] as const;
@@ -90,6 +91,7 @@ export type Categories = {
   extras: Category[];
 };
 export type Desk = {
+  canViewSupport?: boolean;
   actorId: string;
   clubId: string;
   clientId: string;

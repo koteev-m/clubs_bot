@@ -33,6 +33,8 @@ type Manager = Assignment & {
   role: ManagerRole;
   permissions?: string[];
   delegations?: Delegation[];
+  supportPermissions?: string[];
+  guestPermissions?: string[];
 };
 type LegacyAssignment = Assignment & { role: StaffRole };
 type ManagerInvitation = Invitation & {
@@ -50,6 +52,19 @@ type Managers = ConfigurationView & {
   invitations: ManagerInvitation[];
   createdInvitationId?: string;
   invitationLink?: string;
+};
+const supportNames = {
+  'support.view': 'просмотр обращений',
+  'support.reply': 'ответы гостям',
+  'support.status.manage': 'управление статусами',
+};
+const guestProgramNames = {
+  'music.upload': 'загрузка музыки',
+  'music.publish': 'публикация музыки и подтверждение прав',
+  'invitations.issue': 'создание приглашений',
+  'invitations.deliver': 'доставка приглашений через Telegram',
+  'invitations.checkin': 'вход по приглашениям',
+  'visits.correct': 'исправление отметок входа',
 };
 const sectionNames: Record<string, string> = {
   'client.club.profile.write': 'Профиль клуба',
@@ -526,6 +541,36 @@ export default function ClubManagers({
                               </button>
                             </div>
                           );
+                        })}
+                      </fieldset>
+                    )}
+                    {item.supportPermissions && (
+                      <fieldset disabled={blocked || Boolean(intent)}>
+                        <legend>Поддержка гостей</legend>
+                        {Object.entries(supportNames).map(([permission, label]) => {
+                          const enabled = item.supportPermissions?.includes(permission) === true;
+                          return <button key={permission} className="ob-button" type="button"
+                            onClick={() => run({
+                              action: 'support_access', expectedVersion: view.version,
+                              assignmentId: item.id, permission, enabled: !enabled,
+                            }, () => undefined)}>
+                            {enabled ? 'Отозвать' : 'Выдать'} · {label}
+                          </button>;
+                        })}
+                      </fieldset>
+                    )}
+                    {item.guestPermissions && (
+                      <fieldset disabled={blocked || Boolean(intent)}>
+                        <legend>Гостевая программа</legend>
+                        {Object.entries(guestProgramNames).map(([permission, label]) => {
+                          const enabled = item.guestPermissions?.includes(permission) === true;
+                          return <button key={permission} className="ob-button" type="button"
+                            onClick={() => run({
+                              action: 'guest_program_access', expectedVersion: view.version,
+                              assignmentId: item.id, permission, enabled: !enabled,
+                            }, () => undefined)}>
+                            {enabled ? 'Отозвать' : 'Выдать'} · {label}
+                          </button>;
                         })}
                       </fieldset>
                     )}

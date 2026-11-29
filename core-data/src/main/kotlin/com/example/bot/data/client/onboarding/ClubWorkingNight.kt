@@ -92,15 +92,19 @@ internal class ClubWorkingNight(
             bookingTableId,
         ) != null
 
-    fun openHolds(bookingTableId: Long): Boolean =
+    fun openHolds(
+        bookingTableId: Long,
+        exceptHold: UUID? = null,
+    ): Boolean =
         sql.row(
             "SELECT 1 AS present FROM booking_holds WHERE table_id=? AND expires_at>? AND " +
-                "(event_id=? OR (slot_start<? AND slot_end>?)) LIMIT 1",
+                "(event_id=? OR (slot_start<? AND slot_end>?)) AND (CAST(id AS VARCHAR)<>?) LIMIT 1",
             bookingTableId,
             session.now,
             eventId,
             night.end,
             night.legacyStart,
+            exceptHold?.toString().orEmpty(),
         ) != null
 
     fun activeBookings(bookingTableId: Long): List<DbRow> =
@@ -116,14 +120,21 @@ internal class ClubWorkingNight(
             night.legacyStart,
         )
 
+    fun available(
+        table: DeskTable,
+        exceptHold: UUID? = null,
+        ownBooking: String? = null,
+    ): Boolean =
+        !stopped(table.bookingId) &&
+            !openHolds(table.bookingId, exceptHold) &&
+            latest(table.bookingId)?.get("status") != "OPEN" &&
+            activeBookings(table.bookingId).none { it["id"] != ownBooking }
+
     fun requireAvailable(
         table: DeskTable,
         ownBooking: String? = null,
     ) {
-        val reserved = activeBookings(table.bookingId).any { it["id"] != ownBooking }
-        val open = latest(table.bookingId)?.get("status") == "OPEN"
-        val available = !stopped(table.bookingId) && !openHolds(table.bookingId)
-        if (!available || open || reserved) fail("version_conflict")
+        if (!available(table, ownBooking = ownBooking)) fail("version_conflict")
     }
 }
 

@@ -1,0 +1,29 @@
+import { useState } from 'react';
+import { GuestMusicStaff } from '../guest-cabinet/GuestMusicStaff';
+import { GuestInvitationStaff } from '../guest-cabinet/GuestInvitationStaff';
+import { GuestLoyaltyStaff, GuestVisitStaff } from './GuestVisitStaff';
+import '../guest-cabinet/guest-cabinet.css';
+
+export function ClubGuestProgramStaff({ clubId, credential, permissions }: {
+  clubId: string;
+  credential: string;
+  permissions: string[];
+}) {
+  const props = { clubId, credential };
+  const sections = [
+    { id: 'music', label: 'Музыка', visible: permissions.some((code) => code.startsWith('music.')), content: <GuestMusicStaff {...props} /> },
+    { id: 'invitations', label: 'Приглашения и вход', visible: permissions.some((code) => code.startsWith('invitations.')), content: <GuestInvitationStaff {...props} /> },
+    { id: 'visits', label: 'История входа', visible: permissions.includes('visits.correct'), content: <GuestVisitStaff {...props} /> },
+    { id: 'loyalty', label: 'Лояльность', visible: permissions.includes('loyalty.manage'), content: <GuestLoyaltyStaff {...props} /> },
+  ].filter((section) => section.visible);
+  const [selected, select] = useState(sections[0]?.id);
+  const active = sections.find((section) => section.id === selected) ?? sections[0];
+  if (!active) return <p>Разделы гостевой программы недоступны.</p>;
+  return <div className="gc-shell gc-staff-program">
+    {sections.length > 1 && <nav className="ob-actions" aria-label="Настройки гостевой программы">
+      {sections.map((section) => <button key={section.id} className="ob-button" aria-pressed={active.id === section.id}
+        onClick={() => select(section.id)}>{section.label}</button>)}
+    </nav>}
+    {active.content}
+  </div>;
+}

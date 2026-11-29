@@ -59,6 +59,12 @@ internal class ClubNightDeskView(
             put("recentNights", JsonArray(history.map { it.nightView() }))
             blocked?.let { put("blocked", it) }
             put("permissions", JsonArray(permissions.sorted().map(::JsonPrimitive)))
+            if (session.publishedGuestClubId == clubId && sql.supportAccessPresent()) {
+                put(
+                    "canViewSupport",
+                    "support.view" in sql.clubSupportPermissions(clubId, checkNotNull(session.userId), session.now),
+                )
+            }
             put("categories", ClubDepositConfiguration(session, clubId).view())
             put(
                 "halls",
@@ -299,7 +305,9 @@ internal class ClubNightDeskView(
         sql.rows(
             """
             SELECT b.id,b.guest_user_id,COALESCE(b.guest_name,u.display_name) AS guest_name,
-                u.username,b.phone_e164,b.guests_count,b.arrival_by,b.status,b.min_deposit,
+                u.username,b.phone_e164,b.encrypted_phone,
+                ${sql.guestRetentionColumn("b.")} AS guest_retention_minutes,
+                b.guests_count,b.arrival_by,b.status,b.min_deposit,
                 b.staff_booking_deposit_minor,b.staff_note,b.staff_cancellation_reason,b.staff_wait_until,b.updated_at,b.staff_created,
                 h.name AS hall_name,ht.id AS hall_table_id,CASE
                     WHEN b.slot_start=e.start_at AND b.slot_end=e.end_at THEN 'true' ELSE 'false' END AS exact_slot
@@ -323,7 +331,12 @@ internal class ClubNightDeskView(
             put("hallName", row["hall_name"])
             put("guestName", row["guest_name"])
             put("username", row["username"])
-            put("phone", row["phone_e164"])
+            put(
+                "phone",
+                row["phone_e164"] ?: row["encrypted_phone"]?.let { encrypted ->
+                    runCatching { state.session.phoneCipher?.decrypt(encrypted) }.getOrNull()
+                },
+            )
             put("guests", row.long("guests_count"))
             put("arrivalBy", row["arrival_by"]?.let { row.instant("arrival_by").toString() })
             put("status", row["status"])

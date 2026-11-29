@@ -3,7 +3,6 @@ package com.example.bot.data.support
 import com.example.bot.audit.StandardAuditAction
 import com.example.bot.audit.StandardAuditEntityType
 import com.example.bot.data.audit.AuditLogTable
-import com.example.bot.data.privacy.unmappedClub
 import com.example.bot.support.SupportReplyDeliveryFailureCode
 import com.example.bot.support.SupportReplyDeliveryStatus
 import com.example.bot.support.TicketSenderType
@@ -69,6 +68,7 @@ internal class SupportReplyDeliveryPersistence(
     private val db: Database,
     private val clock: Clock,
     private val transactionContext: CoroutineContext,
+    private val publishedClubId: Long? = null,
 ) {
     suspend fun claim(deliveryId: Long): SupportReplyDeliveryClaimResult =
         newSuspendedTransaction(
@@ -82,7 +82,7 @@ internal class SupportReplyDeliveryPersistence(
                 SupportReplyDeliveriesTable.update({
                     (SupportReplyDeliveriesTable.id eq deliveryId) and
                         (SupportReplyDeliveriesTable.status eq SupportReplyDeliveryStatus.PENDING.wire) and
-                        visibleDelivery()
+                        visibleDelivery(publishedClubId)
                 }) {
                     it[status] = SupportReplyDeliveryStatus.SENDING.wire
                     it[failureCode] = null
@@ -95,7 +95,7 @@ internal class SupportReplyDeliveryPersistence(
             val deliveryRow =
                 SupportReplyDeliveriesTable
                     .selectAll()
-                    .where { (SupportReplyDeliveriesTable.id eq deliveryId) and visibleDelivery() }
+                    .where { (SupportReplyDeliveriesTable.id eq deliveryId) and visibleDelivery(publishedClubId) }
                     .single()
             val ticketId = deliveryRow[SupportReplyDeliveriesTable.ticketId]
             val replyMessageId = deliveryRow[SupportReplyDeliveriesTable.replyMessageId]
@@ -154,7 +154,7 @@ internal class SupportReplyDeliveryPersistence(
             val deliveryRow =
                 SupportReplyDeliveriesTable
                     .selectAll()
-                    .where { (SupportReplyDeliveriesTable.id eq deliveryId) and visibleDelivery() }
+                    .where { (SupportReplyDeliveriesTable.id eq deliveryId) and visibleDelivery(publishedClubId) }
                     .forUpdate()
                     .singleOrNull()
                     ?: return@newSuspendedTransaction SupportReplyDeliveryFinalizationResult.NotFinalized
@@ -187,7 +187,7 @@ internal class SupportReplyDeliveryPersistence(
         newSuspendedTransaction(context = transactionContext, db = db) {
             SupportReplyDeliveriesTable
                 .selectAll()
-                .where { (SupportReplyDeliveriesTable.id eq deliveryId) and visibleDelivery() }
+                .where { (SupportReplyDeliveriesTable.id eq deliveryId) and visibleDelivery(publishedClubId) }
                 .singleOrNull()
                 ?.let(::toRecord)
         }
@@ -278,9 +278,9 @@ private object SupportDeliveryUsersTable : Table("users") {
     override val primaryKey = PrimaryKey(id)
 }
 
-private fun visibleDelivery(): Op<Boolean> =
+private fun visibleDelivery(publishedClubId: Long?): Op<Boolean> =
     exists(
         TicketsTable.select(TicketsTable.id).where {
-            (TicketsTable.id eq SupportReplyDeliveriesTable.ticketId) and unmappedClub(TicketsTable.clubId)
+            (TicketsTable.id eq SupportReplyDeliveriesTable.ticketId) and supportClubScope(publishedClubId)
         },
     )

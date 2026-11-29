@@ -195,6 +195,19 @@ describe('SupportShell', () => {
     vi.mocked(closeSupportTicket).mockResolvedValue(closeResponse);
   });
 
+  it('opens the scoped inbox for the only club and exits in the same cabinet', async () => {
+    vi.mocked(listPermittedSupportClubs).mockResolvedValue([fullAccessClubs[0]]);
+    const onExit = vi.fn();
+    render(<SupportShell credential="fresh-cabinet-identity" onExit={onExit} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть обращение #41' }));
+    await screen.findByText('Первое сообщение');
+    expect(getSupportTicket).toHaveBeenCalledWith(41, expect.any(AbortSignal), 'fresh-cabinet-identity');
+
+    fireEvent.click(screen.getByRole('button', { name: 'К рабочей ночи' }));
+    expect(onExit).toHaveBeenCalledOnce();
+  });
+
   it('loads permitted clubs and renders filtered list, detail, and complete thread', async () => {
     const clubsRequest = createDeferred<SupportClub[]>();
     vi.mocked(listPermittedSupportClubs).mockReturnValue(clubsRequest.promise);

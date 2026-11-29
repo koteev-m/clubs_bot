@@ -11,7 +11,7 @@ export function setInitData(value: string) {
 export const http = axios.create();
 
 http.interceptors.request.use((config) => {
-  if (initDataHeader) {
+  if (initDataHeader && !config.headers.has('X-Telegram-Init-Data')) {
     config.headers['X-Telegram-Init-Data'] = initDataHeader;
   }
   config.headers['X-Trace-Id'] = Math.random().toString(36).slice(2);

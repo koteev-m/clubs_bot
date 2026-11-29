@@ -3,7 +3,7 @@ package com.example.bot.data.support
 import com.example.bot.audit.StandardAuditAction
 import com.example.bot.audit.StandardAuditEntityType
 import com.example.bot.data.audit.AuditLogTable
-import com.example.bot.data.privacy.unmappedClub
+import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.security.PermissionCode
 import com.example.bot.data.security.PermissionCodes
 import com.example.bot.data.security.Role
@@ -16,6 +16,7 @@ import com.example.bot.support.TicketMessage
 import com.example.bot.support.TicketSenderType
 import com.example.bot.support.TicketStatus
 import com.example.bot.support.TicketTopic
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.jetbrains.exposed.sql.Database
@@ -26,6 +27,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.update
 import java.sql.Connection
@@ -43,15 +45,19 @@ internal class SupportMutationPersistence(
     private val clock: Clock,
     auditFingerprintFactory: (String, Long) -> String,
     private val transactionContext: CoroutineContext,
+    private val publishedClubId: Long? = null,
 ) {
     private val auditWriter = SupportMutationAuditWriter(auditFingerprintFactory)
+
+    private suspend fun supportTransactionContext(): CoroutineContext =
+        currentCoroutineContext()[CabinetSupportAuthentication]?.let { transactionContext + it } ?: transactionContext
 
     suspend fun assign(
         ticketId: Long,
         agentUserId: Long,
     ): StaffMutationResult<Ticket> =
         newSuspendedTransaction(
-            context = transactionContext,
+            context = supportTransactionContext(),
             db = db,
             transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
         ) {
@@ -74,7 +80,7 @@ internal class SupportMutationPersistence(
         agentUserId: Long,
     ): StaffMutationResult<Ticket> =
         newSuspendedTransaction(
-            context = transactionContext,
+            context = supportTransactionContext(),
             db = db,
             transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
         ) {
@@ -97,7 +103,7 @@ internal class SupportMutationPersistence(
         agentUserId: Long,
     ): StaffMutationResult<Ticket> =
         newSuspendedTransaction(
-            context = transactionContext,
+            context = supportTransactionContext(),
             db = db,
             transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
         ) {
@@ -122,7 +128,7 @@ internal class SupportMutationPersistence(
         attachments: String?,
     ): AddGuestMessageResult =
         newSuspendedTransaction(
-            context = transactionContext,
+            context = supportTransactionContext(),
             db = db,
             transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
         ) {
@@ -130,7 +136,7 @@ internal class SupportMutationPersistence(
             val ticketRow =
                 TicketsTable
                     .selectAll()
-                    .where { (TicketsTable.id eq ticketId) and unmappedClub(TicketsTable.clubId) }
+                    .where { (TicketsTable.id eq ticketId) and supportClubScope(publishedClubId) }
                     .forUpdate()
                     .singleOrNull()
                     ?: return@newSuspendedTransaction AddGuestMessageResult.Failure(
@@ -176,7 +182,7 @@ internal class SupportMutationPersistence(
         status: TicketStatus,
     ): StaffMutationResult<Ticket> =
         newSuspendedTransaction(
-            context = transactionContext,
+            context = supportTransactionContext(),
             db = db,
             transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
         ) {
@@ -201,7 +207,7 @@ internal class SupportMutationPersistence(
         attachments: String?,
     ): StaffMutationResult<SupportReplyResult> =
         newSuspendedTransaction(
-            context = transactionContext,
+            context = supportTransactionContext(),
             db = db,
             transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
         ) {
@@ -470,18 +476,48 @@ internal class SupportMutationPersistence(
         )
     }
 
-    private fun authorizeStaffMutation(
+    private suspend fun authorizeStaffMutation(
         ticketId: Long,
         agentUserId: Long,
         permission: PermissionCode,
     ): StaffMutationAuthorization {
-        val assignments = loadAuthorizedAssignments(agentUserId, permission)
+        val assignments =
+            publishedClubId?.let { cabinetAssignment(it, agentUserId, permission) }
+                ?: loadAuthorizedAssignments(agentUserId, permission)
         return if (assignments.isEmpty()) {
             StaffMutationAuthorization.Failure(StaffMutationFailure.Forbidden)
         } else {
-            authorizeScopedTicket(ticketId, assignments)
+            val authorization = authorizeScopedTicket(ticketId, assignments)
+            if (publishedClubId != null && !cabinetPermitStillActive(publishedClubId, agentUserId, permission)) {
+                StaffMutationAuthorization.Failure(StaffMutationFailure.Forbidden)
+            } else {
+                authorization
+            }
         }
     }
+
+    private suspend fun cabinetAssignment(
+        club: Long,
+        user: Long,
+        permission: PermissionCode,
+    ): List<AuthorizedSupportAssignment> {
+        val sql = supportSql()
+        if (!sql.lockSupportClient(club) || !freshCabinetSupportAuthentication(clock.instant())) return emptyList()
+        val role = sql.supportRole(club, user, permission, clock.instant())
+        return listOfNotNull(role?.let { AuthorizedSupportAssignment(club, it) })
+    }
+
+    private suspend fun cabinetPermitStillActive(
+        club: Long,
+        user: Long,
+        permission: PermissionCode,
+    ): Boolean {
+        val role = supportSql().supportRole(club, user, permission, clock.instant())
+        return role != null && freshCabinetSupportAuthentication(clock.instant())
+    }
+
+    private fun supportSql(): OnboardingSql =
+        OnboardingSql(TransactionManager.current().connection.connection as Connection)
 
     private fun authorizeScopedTicket(
         ticketId: Long,
@@ -492,7 +528,7 @@ internal class SupportMutationPersistence(
             .selectAll()
             .where {
                 (TicketsTable.id eq ticketId) and
-                    (TicketsTable.clubId inList permittedClubIds) and unmappedClub(TicketsTable.clubId)
+                    (TicketsTable.clubId inList permittedClubIds) and supportClubScope(publishedClubId)
             }.forUpdate()
             .singleOrNull()
             ?.let { ticketRow -> authorizedTicket(ticketId, ticketRow, assignments) }
@@ -560,7 +596,7 @@ internal class SupportMutationPersistence(
     private fun loadTicket(ticketId: Long): Ticket =
         TicketsTable
             .selectAll()
-            .where { (TicketsTable.id eq ticketId) and unmappedClub(TicketsTable.clubId) }
+            .where { (TicketsTable.id eq ticketId) and supportClubScope(publishedClubId) }
             .map(::toTicket)
             .single()
 

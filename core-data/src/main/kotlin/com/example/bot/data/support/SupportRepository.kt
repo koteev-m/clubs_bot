@@ -20,8 +20,10 @@ import com.example.bot.support.TicketTopic
 import com.example.bot.support.TicketWithMessage
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.Op
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.andWhere
@@ -41,6 +43,7 @@ class SupportRepository(
     private val auditFingerprintFactory: (String, Long) -> String = { action, ticketId ->
         "SUPPORT_TICKET:$action:$ticketId:${UUID.randomUUID()}"
     },
+    private val publishedClubId: Long? = null,
 ) {
     private val staffMutations =
         SupportMutationPersistence(
@@ -48,12 +51,14 @@ class SupportRepository(
             clock = clock,
             auditFingerprintFactory = auditFingerprintFactory,
             transactionContext = Dispatchers.IO,
+            publishedClubId = publishedClubId,
         )
     internal val replyDeliveries =
         SupportReplyDeliveryPersistence(
             db = db,
             clock = clock,
             transactionContext = Dispatchers.IO,
+            publishedClubId = publishedClubId,
         )
 
     suspend fun createTicket(
@@ -66,7 +71,8 @@ class SupportRepository(
         attachments: String?,
     ): TicketWithMessage =
         newSuspendedTransaction(context = Dispatchers.IO, db = db) {
-            if (isMappedClub(clubId)) throw PrivateSupportClubException()
+            val allowed = publishedClubId?.let { it == clubId } ?: !isMappedClub(clubId)
+            if (!allowed) throw PrivateSupportClubException()
             val now = clock.instant().atOffset(ZoneOffset.UTC)
             val ticketId =
                 TicketsTable.insert {
@@ -119,7 +125,7 @@ class SupportRepository(
         newSuspendedTransaction(context = Dispatchers.IO, db = db) {
             TicketsTable
                 .selectAll()
-                .where { (TicketsTable.id eq id) and unmappedClub(TicketsTable.clubId) }
+                .where { (TicketsTable.id eq id) and supportClubScope(publishedClubId) }
                 .map { toTicket(it) }
                 .singleOrNull()
         }
@@ -129,7 +135,7 @@ class SupportRepository(
             val ticketRows =
                 TicketsTable
                     .selectAll()
-                    .where { (TicketsTable.userId eq userId) and unmappedClub(TicketsTable.clubId) }
+                    .where { (TicketsTable.userId eq userId) and supportClubScope(publishedClubId) }
                     .orderBy(TicketsTable.updatedAt to SortOrder.DESC, TicketsTable.id to SortOrder.DESC)
                     .toList()
             buildSummaries(ticketRows)
@@ -145,7 +151,7 @@ class SupportRepository(
                     .selectAll()
                     .where {
                         (TicketsTable.id eq ticketId) and
-                            (TicketsTable.userId eq userId) and unmappedClub(TicketsTable.clubId)
+                            (TicketsTable.userId eq userId) and supportClubScope(publishedClubId)
                     }.singleOrNull()
                     ?: return@newSuspendedTransaction null
             val messages =
@@ -180,7 +186,7 @@ class SupportRepository(
         newSuspendedTransaction(context = Dispatchers.IO, db = db) {
             val baseQuery =
                 TicketsTable.selectAll().where {
-                    (TicketsTable.clubId eq clubId) and unmappedClub(TicketsTable.clubId)
+                    (TicketsTable.clubId eq clubId) and supportClubScope(publishedClubId)
                 }
             val filtered =
                 if (status == null) {
@@ -208,7 +214,7 @@ class SupportRepository(
                     .selectAll()
                     .where {
                         (TicketsTable.id eq ticketId) and
-                            (TicketsTable.clubId inList permittedClubIds) and unmappedClub(TicketsTable.clubId)
+                            (TicketsTable.clubId inList permittedClubIds) and supportClubScope(publishedClubId)
                     }.singleOrNull()
                     ?: return@newSuspendedTransaction null
             val messageRows =
@@ -256,7 +262,7 @@ class SupportRepository(
                 .select(TicketsTable.clubId)
                 .where {
                     (TicketsTable.id eq ticketId) and
-                        (TicketsTable.clubId inList permittedClubIds) and unmappedClub(TicketsTable.clubId)
+                        (TicketsTable.clubId inList permittedClubIds) and supportClubScope(publishedClubId)
                 }.singleOrNull()
                 ?.get(TicketsTable.clubId)
         }
@@ -306,7 +312,7 @@ class SupportRepository(
             val updated =
                 TicketsTable.update({
                     (TicketsTable.id eq ticketId) and
-                        (TicketsTable.userId eq userId) and unmappedClub(TicketsTable.clubId) and
+                        (TicketsTable.userId eq userId) and supportClubScope(publishedClubId) and
                         TicketsTable.resolutionRating.isNull() and
                         (
                             TicketsTable.status inList
@@ -320,7 +326,7 @@ class SupportRepository(
                 val ticket =
                     TicketsTable
                         .selectAll()
-                        .where { (TicketsTable.id eq ticketId) and unmappedClub(TicketsTable.clubId) }
+                        .where { (TicketsTable.id eq ticketId) and supportClubScope(publishedClubId) }
                         .map { toTicket(it) }
                         .singleOrNull()
                         ?: return@newSuspendedTransaction SetResolutionRatingResult.Failure(
@@ -331,7 +337,7 @@ class SupportRepository(
             val ticketRow =
                 TicketsTable
                     .selectAll()
-                    .where { (TicketsTable.id eq ticketId) and unmappedClub(TicketsTable.clubId) }
+                    .where { (TicketsTable.id eq ticketId) and supportClubScope(publishedClubId) }
                     .singleOrNull()
                     ?: return@newSuspendedTransaction SetResolutionRatingResult.Failure(
                         SetResolutionRatingFailure.NotFound,
@@ -553,3 +559,7 @@ enum class SetResolutionRatingFailure {
 }
 
 internal class PrivateSupportClubException : RuntimeException("Support club unavailable")
+
+/** A scoped instance admits one explicitly published club. Legacy callers retain unmapped access. */
+internal fun supportClubScope(publishedClubId: Long?): Op<Boolean> =
+    publishedClubId?.let { TicketsTable.clubId eq it } ?: unmappedClub(TicketsTable.clubId)

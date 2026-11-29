@@ -23,6 +23,16 @@ wired support modes are not a cutover to the broader React role shells.
 
 Start the Mini App with payload `mode=guest` or `mode=entry` to switch modes.
 
+## Гостевой кабинет
+
+Явный вход — `/app?mode=guest-cabinet`. Условия локального запуска, build/package/serve,
+гостевые deep links и лист приёмки описаны в [гостевом runbook](../docs/ops/guest-cabinet.md).
+Проверка собранной версии на 320 px запускается из `miniapp` после сборки:
+
+```bash
+node node_modules/@playwright/test/cli.js test --config=playwright.owner-ux.config.ts guest-cabinet-dist.spec.ts
+```
+
 ## Кабинеты и приглашения
 
 Рабочие маршруты платформы и клиента используют данные Telegram, подпись которых проверяет сервер. Новая ссылка открывает предварительный просмотр. Роль

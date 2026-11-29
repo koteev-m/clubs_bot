@@ -1,3 +1,4 @@
+import { ClubGuestProgramStaff } from './ClubGuestProgramStaff';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRemote } from './onboarding.hooks';
 import { authorityLost, OnboardingError } from './onboarding.api';
@@ -415,6 +416,7 @@ function Cabinet({
   };
   const [preparation, setPreparation] = useState<PreparationView>();
   const [profile, setProfile] = useState<ClubProfile>();
+  const [guestProgramOpen, setGuestProgramOpen] = useState(false);
   const client = useRef<string>();
   const remote = useRemote<ClubProfile>(
     credential,
@@ -465,11 +467,18 @@ function Cabinet({
     openBookingPreview: () => safeOpen('booking-preview'),
   };
   const deskBack = useRef<() => boolean>();
+  const programPermissions = profile?.guestProgramPermissions ?? [];
+  if (profile && guestProgramOpen && programPermissions.length > 0) {
+    return <Shell title="Гостевая программа" subtitle={profile.name} back={() => setGuestProgramOpen(false)}>
+      <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions} />
+    </Shell>;
+  }
   if (profile && (mode === 'overview' || mode === 'choice') && permits('read')) {
     const menu = [
       ...(clubManager || floorSettings ? [{ label: 'Настройки клуба', run: () => safeOpen('settings') }] : []),
       ...(permits('team.manage') ? [{ label: 'Команда клуба', run: () => safeOpen('managers') }] : []),
       ...(permits('analytics.read') ? [{ label: 'Операционные показатели', run: () => safeOpen('operational-reports') }] : []),
+      ...(programPermissions.length > 0 ? [{ label: 'Гостевая программа', run: () => { if (canLeave()) setGuestProgramOpen(true); } }] : []),
       { label: 'Другие кабинеты', run: () => { if (canLeave()) (leaveClub ?? back)(); } },
     ];
     return (
@@ -692,6 +701,9 @@ function Cabinet({
                 </>
               )}
             </>
+          )}
+          {programPermissions.length > 0 && ['overview', 'choice', 'management'].includes(mode) && (
+            <button className="ob-button" onClick={() => { if (canLeave()) setGuestProgramOpen(true); }}>Гостевая программа</button>
           )}
           {mode === 'management' && clubManager && permits('read') && (
             <>

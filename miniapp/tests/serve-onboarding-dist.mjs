@@ -15,7 +15,7 @@ const server = createServer(async (request, response) => {
   if (url.pathname === '/app' || url.pathname === '/app/') {
     const mode = url.searchParams.get('mode');
     file = resolve(
-      mode === 'client' || mode === 'platform-owner' || mode === 'cabinet'
+      ['client', 'platform-owner', 'cabinet', 'guest-cabinet', 'guest-cabinet-support'].includes(mode)
         ? dist
         : legacy,
       'index.html',
@@ -49,7 +49,7 @@ const server = createServer(async (request, response) => {
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
       'Content-Security-Policy':
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'",
     });
     response.end(bytes);
   } catch {

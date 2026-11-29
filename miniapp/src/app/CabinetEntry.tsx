@@ -59,7 +59,7 @@ export async function resolveCabinet(
   }
 }
 
-export default function CabinetEntry() {
+export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {}) {
   const { initData, refreshEpoch = 0 } = useInitData();
   const lastCredential = useRef("");
   const lastAuthorized = useRef<{
@@ -144,7 +144,7 @@ export default function CabinetEntry() {
     <>
       {current && (
         <div hidden={status !== "allowed"} key={current.credential}>
-          {current.destination === "owner" && <PlatformOwnerAccess />}
+          {current.destination === "owner" && <PlatformOwnerAccess onGuest={onGuest} />}
           {current.destination === "client" && (
             <ClientAccess initialToken={null} initialClients={current.clients} />
           )}

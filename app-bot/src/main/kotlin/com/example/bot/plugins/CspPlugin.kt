@@ -38,6 +38,7 @@ fun Application.installWebAppCspFromEnv(envProvider: (String) -> String? = Syste
     val defaultPolicy =
         "default-src 'self'; " +
             "img-src 'self' data: blob:; " +
+            "media-src 'self' blob:; " +
             "style-src 'self' 'unsafe-inline'; " +
             "script-src 'self'; " +
             "connect-src 'self' https://t.me https://telegram.org; " +

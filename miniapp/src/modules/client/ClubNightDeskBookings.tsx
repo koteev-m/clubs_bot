@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { wallTimeOptions } from './calendar';
+import { arrivalOptions, clubLocalTime } from '../../shared/booking-time';
 import {
   dateFormat,
   formatTime,
@@ -39,6 +40,7 @@ const titles: Record<BookingAction, string> = {
   cancel_booking: 'Отменить бронь',
   extend_wait: 'Продлить ожидание',
   no_show: 'Отметить неявку',
+  mark_arrived: 'Отметить приход',
   stop_sales: 'Остановить продажи',
   resume_sales: 'Возобновить продажи',
 };
@@ -103,6 +105,8 @@ export function bookingSuccess(action: BookingAction) {
       return 'бронь отменена';
     case 'extend_wait':
       return 'ожидание продлено';
+    case 'mark_arrived':
+      return 'приход зарегистрирован';
     case 'no_show':
       return 'неявка отмечена';
     case 'stop_sales':
@@ -251,6 +255,11 @@ function BookingCard({
     table && isActive(booking) && permits(view, permissions.booking);
   const user = booking.username?.replace(/^@/, '');
   const entry = booking.entryStatus;
+  const occupiedByBooking = table?.status === 'seated' && table.bookingId === booking.id;
+  const canCheckIn = table && (isActive(booking) || (booking.status === 'SEATED' && occupiedByBooking)) &&
+    permits(view, permissions.booking) && !entry && !view.future && !view.historical;
+  const canExtend = !entry && !view.future && !view.historical &&
+    (booking.waitUntil == null || Date.parse(booking.waitUntil) > Date.now());
   const details: Array<[string, string | number]> = [
     ['Ночь', view.night ? dateFormat(view.night.businessDate) : 'Не указана'],
     [
@@ -302,6 +311,8 @@ function BookingCard({
             onClick={() => open(action, table, booking)} disabled={disabled}
             aria-label={titles[action]}>{action === 'move_booking' ? 'Перенести' : titles[action]}</button>
         ))}
+        {canCheckIn && <button type="button" className="ob-button"
+          onClick={() => open('mark_arrived', table, booking)} disabled={disabled}>Отметить приход</button>}
         {canSeat && <button type="button" className="ob-button po-primary" onClick={() => seat(hall, table)}
           disabled={disabled}>Посадить по брони</button>}
       </div>
@@ -321,7 +332,7 @@ function BookingCard({
               'extend_wait',
               'no_show',
             ] as const
-          ).map((action) => (
+          ).filter((action) => action !== 'extend_wait' || canExtend).map((action) => (
             <button
               key={action}
               type="button"
@@ -675,23 +686,6 @@ export function BookingForm({
     </form>
   );
 }
-function clubLocalTime(instant: string, timeZone: string) {
-  const date = new Date(instant);
-  if (Number.isNaN(date.valueOf())) return '';
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
-  const field = (type: string) =>
-    parts.find((part) => part.type === type)?.value;
-  return `${field('year')}-${field('month')}-${field('day')}T${field('hour')}:${field('minute')}`;
-}
-
 function rublesToMinor(value: string) {
   const parts = /^(\d{1,10})(?:[.,](\d{0,2}))?$/.exec(value.trim());
   return parts ? BigInt(parts[1]) * 100n + BigInt((parts[2] ?? '').padEnd(2, '0')) : null;
@@ -714,21 +708,4 @@ function arrivalLabel(instant: string, timezone: string) {
   return dateFormat(day) + ', ' + time;
 }
 
-/** Resolve against the actual UTC interval. The business date can precede opening. */
-export function arrivalOptions(night: Night, time: string, timezone: string) {
-  if (!/^\d{2}:\d{2}$/.test(time)) return [];
-  const start = Date.parse(night.opensAt);
-  const end = Date.parse(night.closesAt);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
-  const first = Date.parse(clubLocalTime(night.opensAt, timezone).slice(0, 10));
-  const last = Date.parse(clubLocalTime(night.closesAt, timezone).slice(0, 10));
-  const options: string[] = [];
-  for (let day = first; day <= last; day += 86400000) {
-    const date = new Date(day).toISOString().slice(0, 10);
-    options.push(...wallTimeOptions(date, time, timezone).filter((candidate) => {
-      const instant = Date.parse(candidate);
-      return instant >= start && instant < end;
-    }));
-  }
-  return options;
-}
+export { arrivalOptions } from '../../shared/booking-time';

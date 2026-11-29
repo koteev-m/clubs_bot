@@ -134,9 +134,20 @@ function normalizeSupportError(error: unknown): SupportApiError {
   return new SupportApiError('Неизвестная ошибка');
 }
 
-export async function listPermittedSupportClubs(signal?: AbortSignal): Promise<SupportClub[]> {
+function supportApiRoot(credential?: string) {
+  if (credential) return '/api/guest-cabinet-support';
+  return new URLSearchParams(window.location.search).get('mode') === 'guest-cabinet-support'
+    ? '/api/guest-cabinet-support'
+    : '/api/support';
+}
+
+function supportAuth(credential?: string) {
+  return credential ? { headers: { 'X-Telegram-Init-Data': credential } } : {};
+}
+
+export async function listPermittedSupportClubs(signal?: AbortSignal, credential?: string): Promise<SupportClub[]> {
   try {
-    const response = await http.get<SupportClub[]>('/api/support/staff/clubs', { signal });
+    const response = await http.get<SupportClub[]>(supportApiRoot(credential) + '/staff/clubs', { signal, ...supportAuth(credential) });
     return response.data;
   } catch (error) {
     throw normalizeSupportError(error);
@@ -146,11 +157,13 @@ export async function listPermittedSupportClubs(signal?: AbortSignal): Promise<S
 export async function listSupportTickets(
   params: { clubId: number; status?: SupportTicketStatus },
   signal?: AbortSignal,
+  credential?: string,
 ): Promise<SupportTicketSummary[]> {
   try {
-    const response = await http.get<SupportTicketSummary[]>('/api/support/tickets', {
+    const response = await http.get<SupportTicketSummary[]>(supportApiRoot(credential) + '/tickets', {
       params,
       signal,
+      ...supportAuth(credential),
     });
     return response.data;
   } catch (error) {
@@ -158,9 +171,9 @@ export async function listSupportTickets(
   }
 }
 
-export async function getSupportTicket(ticketId: number, signal?: AbortSignal): Promise<SupportTicketThread> {
+export async function getSupportTicket(ticketId: number, signal?: AbortSignal, credential?: string): Promise<SupportTicketThread> {
   try {
-    const response = await http.get<SupportTicketThread>(`/api/support/tickets/${ticketId}`, { signal });
+    const response = await http.get<SupportTicketThread>(`${supportApiRoot(credential)}/tickets/${ticketId}`, { signal, ...supportAuth(credential) });
     return response.data;
   } catch (error) {
     throw normalizeSupportError(error);
@@ -170,12 +183,13 @@ export async function getSupportTicket(ticketId: number, signal?: AbortSignal): 
 export async function takeSupportTicketInWork(
   ticketId: number,
   signal?: AbortSignal,
+  credential?: string,
 ): Promise<SupportTakeInWorkResponse> {
   try {
     const response = await http.post<SupportTakeInWorkResponse>(
-      `/api/support/tickets/${ticketId}/assign`,
+      `${supportApiRoot(credential)}/tickets/${ticketId}/assign`,
       undefined,
-      { signal },
+      { signal, ...supportAuth(credential) },
     );
     return response.data;
   } catch (error) {
@@ -187,12 +201,13 @@ export async function replyToSupportTicket(
   ticketId: number,
   text: string,
   signal?: AbortSignal,
+  credential?: string,
 ): Promise<SupportReplyResponse> {
   try {
     const response = await http.post<SupportReplyResponse>(
-      `/api/support/tickets/${ticketId}/reply`,
+      `${supportApiRoot(credential)}/tickets/${ticketId}/reply`,
       { text },
-      { signal },
+      { signal, ...supportAuth(credential) },
     );
     if (response.status !== 200 || response.data.deliveryStatus !== 'delivered') {
       throw new SupportApiError('Результат доставки не подтверждён', {
@@ -209,12 +224,13 @@ export async function replyToSupportTicket(
 export async function resolveSupportTicket(
   ticketId: number,
   signal?: AbortSignal,
+  credential?: string,
 ): Promise<SupportStatusMutationResponse> {
   try {
     const response = await http.post<SupportStatusMutationResponse>(
-      `/api/support/tickets/${ticketId}/resolve`,
+      `${supportApiRoot(credential)}/tickets/${ticketId}/resolve`,
       { confirmed: true },
-      { signal },
+      { signal, ...supportAuth(credential) },
     );
     return response.data;
   } catch (error) {
@@ -225,12 +241,13 @@ export async function resolveSupportTicket(
 export async function closeSupportTicket(
   ticketId: number,
   signal?: AbortSignal,
+  credential?: string,
 ): Promise<SupportStatusMutationResponse> {
   try {
     const response = await http.post<SupportStatusMutationResponse>(
-      `/api/support/tickets/${ticketId}/close`,
+      `${supportApiRoot(credential)}/tickets/${ticketId}/close`,
       undefined,
-      { signal },
+      { signal, ...supportAuth(credential) },
     );
     return response.data;
   } catch (error) {
