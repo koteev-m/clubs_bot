@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { setInitData } from '../shared/api/http';
 
 const supportAuthState = vi.hoisted(() => ({
   installed: false,
+  credential: 'signed-init-data',
   staffRenderedBeforeAuth: false,
   guestRenderedBeforeAuth: false,
 }));
@@ -15,7 +16,7 @@ vi.mock('./providers/TelegramProvider', () => ({
 
 vi.mock('../modules/auth/hooks/useInitData', () => ({
   useInitData: () => ({
-    initData: 'signed-init-data',
+    initData: supportAuthState.credential,
     platform: 'web',
     version: '7.0',
   }),
@@ -45,6 +46,9 @@ vi.mock('../modules/promoter/pages/PromoterShell', () => ({
 vi.mock('../modules/platform-owner/PlatformOwnerAccess', () => ({
   default: () => <div>server-platform-access-check</div>,
 }));
+vi.mock('../modules/guest-cabinet/GuestCabinet', () => ({
+  default: ({ onOwner }: { onOwner: () => void }) => <button onClick={onOwner}>owner-switch</button>,
+}));
 vi.mock('../modules/support/pages/SupportShell', () => ({
   default: () => {
     if (!supportAuthState.installed)
@@ -67,6 +71,7 @@ describe('App bounded support modes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     supportAuthState.installed = false;
+    supportAuthState.credential = 'signed-init-data';
     supportAuthState.staffRenderedBeforeAuth = false;
     supportAuthState.guestRenderedBeforeAuth = false;
   });
@@ -104,6 +109,18 @@ describe('App bounded support modes', () => {
     expect(
       screen.queryByRole('button', { name: 'Пригласить владельца' }),
     ).toBeNull();
+  });
+
+  it('clears a manually selected working mode when the Telegram credential changes', async () => {
+    window.history.replaceState({}, '', '/app?mode=guest-cabinet');
+    const app = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'owner-switch' }));
+    expect(screen.getByText('server-platform-access-check')).toBeTruthy();
+
+    supportAuthState.credential = 'another-signed-guest';
+    app.rerender(<App />);
+    expect(await screen.findByRole('button', { name: 'owner-switch' })).toBeTruthy();
+    expect(screen.queryByText('server-platform-access-check')).toBeNull();
   });
 
   it.each(['owner', 'platform'])(

@@ -1,3 +1,4 @@
+import SupportShell from '../support/pages/SupportShell';
 import { Armchair, CalendarPlus, ChevronLeft } from 'lucide-react';
 import {
   useCallback,
@@ -343,6 +344,7 @@ function NightDesk({
   const readPath = selectedNight ? path + '/nights/' + selectedNight : path;
   const [intent, setIntent] = useState<Intent>();
   const [busy, setBusy] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
   const [outcome, setOutcome] = useState<{
     receipt: Receipt;
     intent: Intent;
@@ -866,10 +868,15 @@ function NightDesk({
   const showingNightChoices = tab === 'bookings' || tab === 'finance' || (tab === 'tables' && findingTable === 'booking');
   const hall = view?.halls.find((hall) => hall.tables.some(({ id }) => id === tableId));
   const table = hall?.tables.find(({ id }) => id === tableId);
+  if (supportOpen && fresh && view?.canViewSupport) return (
+    <section lang="ru" className="night-desk">
+      <SupportShell credential={credential} onExit={() => setSupportOpen(false)} />
+    </section>
+  );
   return (
     <section className="night-desk night-workspace" aria-label="Рабочая ночь">
       <WorkspaceHeader name={profile.name} view={view} timezone={profile.timezone}
-        menu={[...menu, { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} />
+        menu={[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} />
       <div className="night-work-content" ref={content}>
       <RemoteState {...remote} />
       {remote.revalidating && (

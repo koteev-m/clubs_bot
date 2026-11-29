@@ -96,7 +96,7 @@
 | `BKG-001` | Booking flow начинается выбором клуба и рабочей ночи. | `SOURCE` | `CONCEPT_SOURCE.md:L172-L176 — §4.1 «Основной поток бронирования»` | `CAT-001`, `CAL-004` |
 | `BKG-002` | Гость открывает схему, выбирает стол, после чего создаётся HOLD. | `SOURCE` | `CONCEPT_SOURCE.md:L174-L176 — §4.1 «Ночь, схема, стол, HOLD»` | `HOLD-001`, `ONB-004` |
 | `BKG-003` | До подтверждения гость вводит число гостей, видит расчёт депозита, передаёт Telegram username/опциональный телефон и принимает правила. | `SOURCE` | `CONCEPT_SOURCE.md:L177-L181 — §4.1 «Данные и подтверждение брони»` | `DEP-002`, `SEC-001` |
-| `BKG-004` | Явное подтверждение создаёт бронь и выдаёт подтверждение вместе с Night Pass. | `SOURCE` | `CONCEPT_SOURCE.md:L180-L182 — §4.1 «Подтверждение и Night Pass»` | `RBAC-004`, `PASS-001` |
+| `BKG-004` | Явное подтверждение создаёт бронь. На входе гость называет имя в брони или номер стола. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L180-L182 — §4.1 «Подтверждение и Night Pass»` | `RBAC-004`, `CHK-005` |
 | `BKG-005` | Гость может отменить бронь до последнего момента. | `SOURCE` | `CONCEPT_SOURCE.md:L184-L190 — §4.1 «Инварианты бронирования»` | `HOLD-004` |
 | `BKG-006` | Срок ожидания опоздавшего гостя отсчитывается от заявленного времени прихода и настраивается клубом (§29.17). По его истечении бронь может перейти в no-show/released. | `SOURCE` + `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L184-L190 — §4.1 «30 минут после времени прихода»; CONCEPT_SOURCE.md:L317-L327 — §7.1 «Освобождение / no-show»` | `TOPS-005`, `CAL-001` |
 | `BKG-007` | Только менеджер может продлить post-arrival удержание. | `SOURCE` | `CONCEPT_SOURCE.md:L184-L190 — §4.1 «Продление менеджером»` | `RBAC-001`, `RBAC-002`, `BKG-006` |
@@ -125,7 +125,7 @@ DB/PostgreSQL lifecycle. Выбор стола требует явного со�
 
 | Requirement ID | Нормализованное требование | Тип | Source locator | Dependencies |
 |---|---|---|---|---|
-| `UX-001` | Canonical guest navigation включает: Клубы, Календарь, Схема/Столы, Мои брони, Пропуск, Мои ночи, Музыка, Вопросы и доступ к iBota. | `SOURCE` | `CONCEPT_SOURCE.md:L209-L223 — §5.1 «Общая навигация Mini App»; CONCEPT_SOURCE.md:L633-L637 — §18.1 «Где живёт iBota»` | соответствующие guest domains |
+| `UX-001` | Гостевой вход ведёт в конкретный клуб или разрешённую витрину. Нижняя навигация содержит «Главная», «Мои брони», «Музыка» и «Профиль». Приглашения открываются с главной, «Мои ночи» и достижения — из профиля. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L209-L223 — §5.1 «Общая навигация Mini App»; CONCEPT_SOURCE.md:L633-L637 — §18.1 «Где живёт iBota»` | соответствующие guest domains |
 | `UX-002` | Host/вход получает role-specific surfaces для scanner, поиска и входных операций. | `SOURCE` | `CONCEPT_SOURCE.md:L209-L223 — §5.1 «Role-specific sections»; CONCEPT_SOURCE.md:L305-L311 — §6.4 «Host/вход»` | `CHK-005`, `CHK-006` |
 | `UX-003` | Персоналу и управленцам открываются role-specific sections/navigation и operational actions/checklists для входа, зала, stop-sales/Undo и закрытия финансовой смены. | `SOURCE` | `CONCEPT_SOURCE.md:L209-L223 — §5.1 «Role-specific sections»; CONCEPT_SOURCE.md:L543-L548 — §14.1 «Чек-листы по ролям»` | `RBAC-001`, `RBAC-002` |
 | `UX-004` | В Mini App присутствует заметная кнопка iBota, открывающая chat panel. | `SOURCE` | `CONCEPT_SOURCE.md:L225-L233 — §5.2 «iBota внутри Mini App»; CONCEPT_SOURCE.md:L633-L637 — §18.1 «Где живёт iBota»` | `IBAPP-001` |
@@ -138,15 +138,15 @@ DB/PostgreSQL lifecycle. Выбор стола требует явного со�
 |---|---|---|---|---|
 | `GL-001` | Промоутер создаёт GuestList массовой вставкой строк ФИО и добавлением по одному. | `SOURCE` | `CONCEPT_SOURCE.md:L248-L259 — §6.1 «Список ФИО»` | `RBAC-001`, `RBAC-002`, `CAL-004` |
 | `GL-002` | Host ищет ФИО/запись в списке и отмечает ARRIVED; отсутствие отметки означает, что гость не пришёл. | `SOURCE` | `CONCEPT_SOURCE.md:L250-L259 — §6.1 «Host ищет и отмечает пришёл»` | `CHK-001` |
-| `GL-003` | Промоутер может создать персональную invitation link/QR, ведущую гостя в bot и к Night Pass. | `SOURCE` | `CONCEPT_SOURCE.md:L261-L268 — §6.1 «Приглашение по QR/ссылке»` | `PASS-001`, `CHK-005` |
+| `GL-003` | Промоутер может создать электронное персональное приглашение. QR к нему дополняет поиск гостя по ФИО. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L261-L268 — §6.1 «Приглашение по QR/ссылке»` | `PASS-001`, `CHK-005` |
 | `GL-004` | После разбора списка iBota предлагает сгенерировать внутренние/внешние приглашения; точный смысл каналов и delivery contract требуют решения. | `SOURCE` + `DECISION_REQUIRED` | `CONCEPT_SOURCE.md:L294-L303 — §6.4 «iBota промоутеру»` | `GL-003`, `AIFORM-002` |
 | `GL-005` | iBota разбирает список, нормализует формат, удаляет дубли, подсвечивает ошибки и создаёт только подтверждаемый draft. | `SOURCE` | `CONCEPT_SOURCE.md:L294-L303 — §6.4 «Разбор списка в draft»` | `AIFORM-002`, `AISAFE-002` |
 | `GL-006` | Outcome списка сохраняет attribution к промоутеру и различает приглашённого, пришедшего и посаженного. | `SOURCE` | `CONCEPT_SOURCE.md:L248-L268 — §6.1 «Списки и приглашения»; CONCEPT_SOURCE.md:L621-L625 — §17.3 «ARRIVED/SEATED anti-fraud»` | `SEC-004`, `ANL-001` |
 | `GL-007` | iBota может объяснить промоутеру его quality outcome и предложить направления улучшения без изменения фактических данных. | `SOURCE` | `CONCEPT_SOURCE.md:L524-L537 — §13 «Role analytics»; CONCEPT_SOURCE.md:L644-L647 — §18.3 «iBota для промо»` | `ANL-001`, `AIAN-001` |
-| `PASS-001` | На пользователя и операционную ночь существует один Night Pass; guest UI не показывает два QR. | `SOURCE` | `CONCEPT_SOURCE.md:L270-L283 — §6.2 «Один Night Pass для всего»` | `CAL-001`, `SEC-006` |
-| `PASS-002` | Night Pass является общим ключом check-in, раннего прихода/штампа, розыгрышей и опциональной привязки к столу. | `SOURCE` | `CONCEPT_SOURCE.md:L270-L283 — §6.2 «Night Pass как общий ключ»` | `CHK-007`, `LOY-001`, `TOPS-002` |
-| `PASS-003` | QR/код должен быть «живым» и защищённым от простой пересылки в рамках явно выбранной rotation/validation policy. | `SOURCE` + `DECISION_REQUIRED` по формату | `CONCEPT_SOURCE.md:L285-L290 — §6.3 «Живой QR и защита от повторов»` | `SEC-006` |
-| `PASS-004` | Один scan должен связать guest-list/booking/table context без создания параллельных посещений. | `SOURCE` | `CONCEPT_SOURCE.md:L174-L182 — §4.1 «Booking выдаёт Night Pass»; CONCEPT_SOURCE.md:L280-L290 — §6.2–6.3 «Связь контекстов и антидубль»` | `CHK-001`, `CHK-002` |
+| `PASS-001` | Обязательный гостевой Night Pass исключён. Внутреннее посещение едино для гостя и операционной ночи в клубе. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L270-L283 — §6.2 «Один Night Pass для всего»` | `CAL-001`, `SEC-006` |
+| `PASS-002` | Внутреннее посещение связывает проверенный вход с бронированием, приглашением и attribution промоутера, если эти связи установлены. Штампы и eligibility зависят от подтверждённого входа. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L270-L283 — §6.2 «Night Pass как общий ключ»` | `CHK-007`, `LOY-001`, `TOPS-002` |
+| `PASS-003` | Для дополнительного QR персонального приглашения отдельно определяется срок действия, проверка и защита от пересылки. | `DECISION_REQUIRED` по формату | `CONCEPT_SOURCE.md:L285-L290 — §6.3 «Живой QR и защита от повторов»` | `SEC-006` |
+| `PASS-004` | Ручной поиск и QR персонального приглашения разрешают связанный контекст без параллельных посещений. Посадка и число гостей остаются отдельными фактами. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L174-L182 — §4.1 «Booking выдаёт Night Pass»; CONCEPT_SOURCE.md:L280-L290 — §6.2–6.3 «Связь контекстов и антидубль»` | `CHK-001`, `CHK-002` |
 
 ## 10. Check-in и QR
 
@@ -156,7 +156,7 @@ DB/PostgreSQL lifecycle. Выбор стола требует явного со�
 | `CHK-002` | Повторный scan не создаёт вторую отметку; точный repeat-response contract является техническим решением. | `SOURCE` | `CONCEPT_SOURCE.md:L285-L290 — §6.3 «Повторный scan не создаёт отметку»` | `SEC-006` |
 | `CHK-003` | Вход различает arrival и denied outcomes для операционки, финансов и anti-fraud; точная status taxonomy и обязательность причины source не определяет. | `SOURCE` + `DECISION_REQUIRED` | `CONCEPT_SOURCE.md:L364-L369 — §8.2 «Люди и отказы»; CONCEPT_SOURCE.md:L543-L548 — §14.1 «Вход: скан/поиск/отказы»; CONCEPT_SOURCE.md:L621-L625 — §17.3 «No-show/denied»` | `GL-006`, `FIN-003`, `SEC-005` |
 | `CHK-004` | iBota помогает Host выполнить быстрый поиск, предлагает возможные причины расхождения и безопасный script ответа гостю, не принимая решение о входе. | `SOURCE` | `CONCEPT_SOURCE.md:L305-L311 — §6.4 «iBota Host/входу»` | `CHK-006`, `AISAFE-001` |
-| `CHK-005` | Host сканирует единый Night Pass, а система определяет связанный source context. | `SOURCE` | `CONCEPT_SOURCE.md:L261-L283 — §6.1–6.2 «Host сканирует Night Pass»` | `PASS-004` |
+| `CHK-005` | Сотрудник находит бронь по имени или номеру стола, запись гостевого списка — по ФИО. QR персонального приглашения даёт дополнительный путь проверки. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L261-L283 — §6.1–6.2 «Host сканирует Night Pass»` | `PASS-004` |
 | `CHK-006` | При недоступности scanner доступны поиск и ручной журнал. | `SOURCE` | `CONCEPT_SOURCE.md:L590-L598 — §16 «Scanner fallback»` | `DEG-002` |
 | `CHK-007` | Посещение, ранний приход, штамп и eligibility начисляются только вследствие принятого check-in. | `SOURCE` | `CONCEPT_SOURCE.md:L395-L421 — §9.1–9.3 «Посещение только после check-in»` | `LOY-001` |
 
@@ -165,7 +165,7 @@ DB/PostgreSQL lifecycle. Выбор стола требует явного со�
 | Requirement ID | Нормализованное требование | Тип | Source locator | Dependencies |
 |---|---|---|---|---|
 | `TOPS-001` | Staff видит актуальные статусы свободных/занятых столов. | `SOURCE` | `CONCEPT_SOURCE.md:L317-L320 — §7.1 «Статусы столов»` | `CAL-001`, `BKG-004` |
-| `TOPS-002` | Посадка поддерживает режимы «депозит», «по счёту» и «от клуба» и при необходимости связывает Night Pass. | `SOURCE` | `CONCEPT_SOURCE.md:L317-L324 — §7.1 «Посадка и депозит»; CONCEPT_SOURCE.md:L280-L283 — §6.2 «Привязка Night Pass к столу»` | `PASS-002`, `DEP-002` |
+| `TOPS-002` | Посадка поддерживает режимы «депозит», «по счёту» и «от клуба» и может ссылаться на проверенную бронь. Посадка и посещение имеют отдельные состояния. | `SOURCE` + `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L317-L324 — §7.1 «Посадка и депозит»; CONCEPT_SOURCE.md:L280-L283 — §6.2 «Привязка Night Pass к столу»` | `PASS-002`, `DEP-002` |
 | `TOPS-003` | После role/scope check iBota может ответить менеджеру, какие столы, включая VIP, сейчас свободны. | `SOURCE` | `CONCEPT_SOURCE.md:L88-L94 — §1.3 «Пример VIP столов»; CONCEPT_SOURCE.md:L644-L650 — §18.3 «iBota менеджеру зала»` | `TOPS-001`, `AISAFE-001` |
 | `TOPS-004` | Менеджер освобождает стол действием «гости ушли». | `SOURCE` | `CONCEPT_SOURCE.md:L317-L327 — §7.1 «Освобождение стола»` | `TOPS-001` |
 | `TOPS-005` | Lifecycle поддерживает no-show для неподтверждённого прихода. | `SOURCE` | `CONCEPT_SOURCE.md:L317-L327 — §7.1 «No-show»` | `BKG-006` |
@@ -203,7 +203,7 @@ DB/PostgreSQL lifecycle. Выбор стола требует явного со�
 | `LOY-004` | Розыгрыши можно включать и выключать. | `SOURCE` | `CONCEPT_SOURCE.md:L395-L401 — §9.1 «Розыгрыши on/off»` | `ONB-007` |
 | `LOY-005` | Розыгрыш имеет настраиваемые период и условия; закрытый каталог типов условий source не задаёт. | `SOURCE` + `DECISION_REQUIRED` | `CONCEPT_SOURCE.md:L395-L410 — §9.1–9.2 «Период, условия и guest progress»` | `LOY-001` |
 | `LOY-006` | Table loyalty является накопительной и настраиваемой по клубу. | `SOURCE` | `CONCEPT_SOURCE.md:L395-L401 — §9.1 «Лояльность по столам»` | `DEP-001` |
-| `LOY-007` | «Мои ночи» показывает штампы, русские бейджи, активные условия розыгрышей и table-loyalty progress. | `SOURCE` | `CONCEPT_SOURCE.md:L403-L410 — §9.2 «Мои ночи»` | `UX-001` |
+| `LOY-007` | «Мои ночи» показывает собственный подтверждённый вход. Достижения клуба показывают штампы с даты запуска и первые два бейджа. Розыгрыши и вознаграждения требуют отдельного решения. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L403-L410 — §9.2 «Мои ночи»` | `UX-001` |
 | `LOY-008` | iBota объясняет начисление по фактическому check-in/правилу и создаёт подтверждаемый draft badge ladder. | `SOURCE` | `CONCEPT_SOURCE.md:L412-L426 — §9.3 «iBota в геймификации»` | `AIAN-001`, `AIFORM-001` |
 
 ## 14. Support/questions
@@ -221,7 +221,7 @@ DB/PostgreSQL lifecycle. Выбор стола требует явного со�
 
 | Requirement ID | Нормализованное требование | Тип | Source locator | Dependencies |
 |---|---|---|---|---|
-| `MUS-001` | DJ загружает track/set файлами и задаёт обложку, описание, tags, клуб и ночь. | `SOURCE` | `CONCEPT_SOURCE.md:L461-L465 — §11.1 «Файлы и metadata DJ»` | `RBAC-001`, `CAL-001` |
+| `MUS-001` | Управляющий и сотрудник с явным полномочием загружают треки и DJ-сеты в свой клуб. Карточка содержит исполнителя, обложку, воспроизведение и связь с ночью при наличии. | `ACCEPTED_DECISION` | `CONCEPT_SOURCE.md:L461-L465 — §11.1 «Файлы и metadata DJ»` | `RBAC-001`, `CAL-001` |
 | `MUS-002` | Публикация поддерживает включаемую moderation policy. | `SOURCE` | `CONCEPT_SOURCE.md:L461-L465 — §11.1 «Модерация»` | `RBAC-001`, `RBAC-002` |
 | `MUS-003` | Ночь может иметь «главный трек ночи». | `SOURCE` | `CONCEPT_SOURCE.md:L466-L470 — §11.1 «Главный трек ночи»` | `CAL-001` |
 | `MUS-004` | Guest interaction включает голосования и реакции. | `SOURCE` | `CONCEPT_SOURCE.md:L466-L470 — §11.1 «Голосования/реакции»` | `UX-001` |
@@ -426,7 +426,7 @@ iBota не является способом обойти этот порядо�
 | DEC-004 | `ACCEPTED_DECISION` — first-release role boundary | Первый release включает Гостя, Host/Менеджера входа, Менеджера клуба, Админа клуба и Owner; target distinction Менеджера зала сохраняется через mapping `DEC-005`; Promoter, Финансовый менеджер, DJ, Главный админ и Главный менеджер сети сохраняются в target model, но не входят в release; permission matrix этим решением не определяется | Pilot release; role slices | [DEC-004](OPEN_DECISIONS.md#dec-004--mvp-role-set) |
 | DEC-005 | `ACCEPTED_DECISION` — role/RBAC mapping | `GUEST`, `ENTRY_MANAGER`, объединённый для Менеджера зала/клуба `MANAGER`, `CLUB_ADMIN`, `OWNER`; первые три staff roles ограничены CLUB scope, `OWNER` сохраняет GLOBAL scope, а полномочия задаются role + scope + explicit permission; critical actions требуют confirmation/audit, existing `GLOBAL_ADMIN`/`HEAD_MANAGER`/`PROMOTER` не удаляются и не входят в новые first-release flows | Pilot release; RBAC foundation | [DEC-005](OPEN_DECISIONS.md#dec-005--различия-host-entrance-manager-floor-manager-club-manager-и-admin) |
 | DEC-006 | `ACCEPTED_DECISION` — уточнение scope 2026-11-10 | Одна роль Промоутер с явными назначениями и отдельным разрешением бронирования в конкретных клубах той же сети; свои брони и допустимые статусы. Ни membership, ни общий client, ни GLOBAL не дают остальные клубы, финансовую отчётность, вход или посадку | Promoter booking после canonical booking и permission contract; не runtime cutover | [DEC-006](OPEN_DECISIONS.md#dec-006--global-promoter-model) · [§29.18](#business-role-model-20261110) |
-| DEC-007 | `ACCEPTED_DECISION` — canonical guest navigation boundary | Future canonical guest home — новый minimal role-aware shell с target IA Клубы/Календарь/Схема или Столы/Мои брони/Пропуск/Мои ночи/Музыка/Вопросы; section активируется только после accepted dependencies, complete wiring, RBAC и staging smoke; first support slice остаётся private `/start → /ask`, не зависит от Mini App redesign и не активирует iBota; final labels зависят от `DEC-001`, cutover — от `DEC-017` | Guest shell after first slice; private support slice | [DEC-007](OPEN_DECISIONS.md#dec-007--canonical-guest-homenavigation) |
+| DEC-007 | `ACCEPTED_DECISION` — canonical guest navigation boundary | Future canonical guest home — новый minimal role-aware shell с target IA Клубы/Календарь/Схема или Столы/Мои брони/Мои ночи/Музыка/Вопросы; section активируется только после accepted dependencies, complete wiring, RBAC и staging smoke; first support slice остаётся private `/start → /ask`, не зависит от Mini App redesign и не активирует iBota; final labels зависят от `DEC-001`, cutover — от `DEC-017` | Guest shell after first slice; private support slice | [DEC-007](OPEN_DECISIONS.md#dec-007--canonical-guest-homenavigation) |
 | DEC-008 | `ACCEPTED_DECISION` — canonical operational nights | Вариант C для CAL-001–003. Правила согласуют одну операционную ночь на клубную дату с постоянным ID, IANA TZ и фактическими моментами открытия и закрытия. Клубная дата может предшествовать открытию, включая следующее 00:00. Безопасная отмена и допустимый перенос сохраняют ID и историю. Связанные обязательства требуют отдельной процедуры | Основа в кабинете клуба. Гостевой переход и сопоставление legacy записей отдельным этапом | [DEC-008](OPEN_DECISIONS.md#dec-008--canonical-operational-night-definition) |
 | DEC-017 | `ACCEPTED_DECISION` — Mini App implementation strategy | Новый role-aware shell становится canonical; current React можно переиспользовать выборочно только после проверки requirements/API/RBAC/packaging; static `/app` — temporary fallback, не target; итог — один `/app`, один build/package/serve pipeline и один source of assets; navigation после wiring/RBAC/tests/smoke, explicit cutover перед legacy removal; private support flow и bounded staff inbox не зависят от полного redesign | Canonical Mini App cutover; bounded support surface | [DEC-017](OPEN_DECISIONS.md#dec-017--retainreplace-current-mini-app-implementations) |
 | DEC-025 | `ACCEPTED_DECISION` — support taxonomy/RBAC/lifecycle | Guest выбирает одну из семи accepted categories; inbox/view/reply/status доступны только `MANAGER`/`CLUB_ADMIN` в matching CLUB scope через отдельные explicit permissions, `ENTRY_MANAGER` denied, `OWNER` не получает operational reply автоматически, guest видит только own thread; lifecycle `NEW → IN_PROGRESS → RESOLVED → CLOSED` с explicit take/resolve/close, first reply starts work, guest message reopens only `RESOLVED`, `CLOSED` terminal, `WAITING` deferred; staff reply/status/close/delivery result audited without message-body duplication; SLA/priority/escalation/automation/reopen/AI excluded | Private Support Loop | [DEC-025](OPEN_DECISIONS.md#dec-025--support-taxonomy-and-lifecycle) |
@@ -1670,3 +1670,57 @@ DEC-013/014/022/031 сохраняют не закрытые этим уточн
 Рабочая карточка стола и форма новой брони показывают актуальные параметры.
 Изменения настроек сохраняют условия и историю ранее записанных броней.
 Вместимость нельзя уменьшить ниже числа гостей действующей брони или удержания.
+
+
+<a id="guest-entry-support-20261128"></a>
+### 29.23. Гостевой вход, срок ожидания и доступ к обращениям
+
+Гость с бронью называет имя в брони или номер стола. Для списка первичен поиск
+по ФИО. QR персонального электронного приглашения дополняет ручную проверку.
+Внутреннее посещение одно на идентифицированного гостя, клуб и каноническую ночь.
+Бронь, приглашение и attribution промоутера сохраняют собственные связи.
+Факт входа, факт посадки и плановое число гостей хранятся отдельно. Действующие
+legacy-механизмы сохраняются до согласованного перехода.
+
+Перед подтверждением и в активной карточке видны правило ожидания после заявленного
+приезда в минутах, конкретный срок по местному времени клуба и предложение связаться
+при опоздании. Подтверждение сохраняет применимое правило. Управляющий или менеджер
+может продлить действующий срок согласно рабочим полномочиям. Гостевой экран
+учитывает это продление и состояние входа, посадки, освобождения или отмены.
+TTL HOLD указан только для оформления. Карточка показывает адрес через «Как добраться».
+
+Три права DEC‑025 назначаются отдельно активному управляющему или менеджеру
+конкретного клуба. Руководитель, уполномоченный управлять соответствующим
+назначением в клубе, выдаёт и отзывает каждое право независимо. Права перестают
+действовать вместе с источником назначения. Кабинету платформы полномочия
+поддержки автоматически не выдаются.
+
+
+<a id="guest-program-20261129"></a>
+### 29.24. Музыка, приглашения, посещения и достижения
+
+- Музыкальная витрина ограничена опубликованным клубом. Прослушивание
+  доступно гостю по Telegram-идентичности. Название, исполнитель, обложка
+  и привязка к ночи передаются из сохранённого релиза. Управляющий
+  публикует релизы после подтверждения прав. Полномочия загрузки и
+  публикации назначаются отдельно действующему сотруднику того же клуба.
+- Персональная ссылка ведёт к приглашению конкретного клуба и ночи.
+  Принятие связывает приглашение с аккаунтом. Гость читает свои записи
+  с условиями, датой и сроком. Создатель с действующим полномочием или
+  управляющий могут отозвать или перевыпустить приглашение. Прежняя
+  ссылка перестаёт работать при перевыпуске. Telegram-доставка для
+  известного получателя требует отдельного полномочия.
+- Поиск по ФИО и дополнительный QR приглашения сходятся в одном учёте
+  посещений. Гостевая история включает собственные подтверждённые входы
+  с достоверной связью с аккаунтом и канонической ночью. Исправление
+  сохраняет причину, автора, прежнее и новое состояние. По ФИО связь с
+  аккаунтом автоматически не устанавливается.
+- На дату запуска клуба начинают действовать один штамп за ночной вход
+  и бейджи «Первый визит» и «Первый ранний приход». Ранний вход определяется
+  применимым правилом ночи. Корректировка входа меняет историю, штампы и
+  бейджи. Голосования, донаты, обмен штампов и материальные награды
+  ждут отдельных решений.
+- Профиль объединяет личные данные, настройки, «Мои ночи», доступные
+  достижения и обращения. Главная сохраняет клуб, календарь, связь и
+  бронирование и открывает приглашения. Полноценный кабинет промоутера
+  остаётся отдельным этапом.

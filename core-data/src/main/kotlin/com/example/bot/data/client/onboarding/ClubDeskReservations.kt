@@ -37,6 +37,7 @@ internal class ClubDeskReservations(
             .row(
                 """
                 SELECT c.result_status FROM checkins c WHERE c.club_id=? AND c.event_id=?
+                AND (?=FALSE OR c.result_status='DENIED')
                 AND ((c.subject_type='BOOKING' AND (c.subject_id=? OR EXISTS (
                     SELECT 1 FROM bookings b WHERE b.club_id=c.club_id AND b.event_id=c.event_id
                     AND CAST(b.id AS VARCHAR)=c.subject_id AND b.guest_user_id=?)))
@@ -47,10 +48,12 @@ internal class ClubDeskReservations(
                 """.trimIndent(),
                 club,
                 state.eventId,
+                DeskBookingAdmission(state).isVoided(booking),
                 booking["id"],
                 booking["guest_user_id"]?.toLong(),
                 booking["guest_user_id"]?.toLong(),
             )?.get("result_status")
+            ?: "ARRIVED".takeIf { DeskBookingAdmission(state).alreadyVisited(booking) }
 
     fun apply(
         action: String,
@@ -76,7 +79,8 @@ internal class ClubDeskReservations(
         body: JsonObject,
     ): DeskResult {
         val id = body.optionalUuid("bookingId") ?: fail("validation_error")
-        val booking = requireBooking(table, id, setOf("BOOKED"))
+        val statuses = if (action == "mark_arrived") setOf("BOOKED", "SEATED") else setOf("BOOKED")
+        val booking = requireBooking(table, id, statuses)
         if (body.string("expectedUpdatedAt") != booking.instant("updated_at").toString()) fail("version_conflict")
         val fields = BASE + setOf("bookingId", "expectedUpdatedAt")
         if (action == "update_booking" || action == "move_booking") {
@@ -98,10 +102,16 @@ internal class ClubDeskReservations(
                 if (now < deadline || entry(booking) in setOf("ARRIVED", "LATE")) fail("invalid_transition")
                 status(id, "NO_SHOW", null)
             }
+            "mark_arrived" -> {
+                body.only(fields)
+                DeskBookingAdmission(state).mark(id, booking, deadline(booking), entry(booking))
+            }
             "extend_wait" -> {
                 body.only(fields + "waitUntil")
                 val until = instant(body, "waitUntil") ?: fail("validation_error")
-                if (until <= now || until <= (deadline(booking) ?: now) || until > night.end) fail("validation_error")
+                val deadline = deadline(booking)
+                if ((deadline != null && deadline <= now) || entry(booking) != null) fail("invalid_transition")
+                if (until <= (deadline ?: now) || until > night.end) fail("validation_error")
                 sql.update(
                     "UPDATE bookings SET staff_wait_until=?,updated_at=? WHERE id=? AND club_id=?",
                     until,
@@ -190,9 +200,7 @@ internal class ClubDeskReservations(
         val extended = booking["staff_wait_until"]?.let { booking.instant("staff_wait_until") }
         val regular =
             booking["arrival_by"]?.let {
-                val config = sql.row("SELECT retention_minutes FROM client_club_booking_rules WHERE club_id=?", club)
-                val minutes = config?.long("retention_minutes") ?: CabinetBookingRules().retentionMinutes.toLong()
-                minOf(night.end, booking.instant("arrival_by").plusSeconds(minutes * 60))
+                minOf(night.end, booking.instant("arrival_by").plusSeconds(retentionMinutes(booking) * 60))
             }
         return when {
             extended == null -> regular
@@ -200,6 +208,12 @@ internal class ClubDeskReservations(
             else -> maxOf(extended, regular)
         }
     }
+
+    fun retentionMinutes(booking: DbRow): Long =
+        booking["guest_retention_minutes"]?.toLong()
+            ?: sql
+                .row("SELECT retention_minutes FROM client_club_booking_rules WHERE club_id=?", club)
+                ?.long("retention_minutes") ?: CabinetBookingRules().retentionMinutes.toLong()
 
     private fun create(
         table: DeskTable,
@@ -258,7 +272,8 @@ internal class ClubDeskReservations(
         sql
             .row(
                 "SELECT id,guest_user_id,status,arrival_by,updated_at,guests_count,staff_wait_until," +
-                    "min_deposit,staff_booking_deposit_minor " +
+                    "min_deposit,staff_booking_deposit_minor," +
+                    "${sql.guestRetentionColumn()} AS guest_retention_minutes " +
                     "FROM bookings WHERE " +
                     "id=? AND club_id=? AND table_id=? AND event_id=? AND slot_start=? AND slot_end=? " +
                     "AND staff_closed_session_id IS NULL FOR UPDATE",
@@ -336,6 +351,7 @@ internal class ClubDeskReservations(
                 "cancel_booking",
                 "extend_wait",
                 "no_show",
+                "mark_arrived",
                 "stop_sales",
                 "resume_sales",
             )

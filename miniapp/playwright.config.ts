@@ -16,6 +16,7 @@ export default defineConfig({
     'owner-ux-map.spec.ts',
     'owner-map-preview.spec.ts',
     'owner-setup.spec.ts',
+    'guest-cabinet-dist.spec.ts',
   ],
   outputDir: join(
     tmpdir(),

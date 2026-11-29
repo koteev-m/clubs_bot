@@ -1,0 +1,192 @@
+package com.example.bot.routes
+
+import com.example.bot.clubs.InMemoryClubsRepository
+import com.example.bot.data.client.JdbcClientContextRepository
+import com.example.bot.data.client.onboarding.GuestCabinetRepository
+import com.example.bot.data.client.onboarding.GuestProgramAuthority
+import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
+import com.example.bot.data.privacy.PhoneCipher
+import com.example.bot.data.security.ExposedUserRepository
+import com.example.bot.data.support.CabinetSupportPermissions
+import com.example.bot.data.support.SupportRepository
+import com.example.bot.data.support.SupportServiceImpl
+import com.example.bot.plugins.installJsonErrorPages
+import com.example.bot.support.SupportReplyDeliveryServiceImpl
+import com.example.bot.support.SupportReplyTelegramGateway
+import com.example.bot.webapp.TEST_BOT_TOKEN
+import com.pengrad.telegrambot.request.BaseRequest
+import com.pengrad.telegrambot.response.BaseResponse
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.install
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.jetbrains.exposed.sql.Database
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import javax.sql.DataSource
+
+internal const val CABINET_GUEST = 998107L
+internal const val CLUB_DESCRIPTION = "Two halls with live sets"
+
+open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
+    protected fun confirmation(
+        fixture: Fixture,
+        hold: JsonObject,
+        count: Int,
+    ): JsonObject =
+        JsonObject(
+            obj("nightId" to "8802", "holdId" to hold.string("id"), "arrivalAt" to fixture.arrival.toString()) +
+                ("guests" to JsonPrimitive(count)) + ("accepted" to JsonPrimitive(true)),
+        )
+
+    protected fun prepare(
+        source: DataSource,
+        currentNight: Boolean = false,
+    ): Fixture {
+        lateinit var fixture: Fixture
+        withApp(source) {
+            val (club, other) = business(source)
+            val roster = "$C/clubs/$club/managers"
+            claim(invite(roster, RECIPIENT, "CLUB_MANAGER"), SECOND_MANAGER)
+            claim(invite(roster, SECOND_MANAGER, "FLOOR_MANAGER"), THIRD_MANAGER)
+            val hall =
+                ok(
+                    "$C/clubs/$club/halls",
+                    SECOND_MANAGER,
+                    obj("name" to "Зал"),
+                )["halls"]!!.jsonArray.single().jsonObject
+            val path = "$C/clubs/$club/halls/${hall.string("id")}/tables"
+            val ids = mutableListOf<String>()
+            for ((index, minimum) in listOf("0", "8000").withIndex()) {
+                val revision = source.scalar("SELECT layout_revision FROM halls WHERE club_id=$club")
+                val tables =
+                    ok(
+                        path,
+                        SECOND_MANAGER,
+                        JsonObject(
+                            obj(
+                                "label" to "Стол ${index + 1}",
+                                "expectedVersion" to revision,
+                                "minDeposit" to minimum,
+                            ) +
+                                ("tableNumber" to JsonPrimitive(index + 1)) + ("capacity" to JsonPrimitive(6)),
+                        ),
+                    )["halls"]!!.jsonArray.single().jsonObject["tables"]!!.jsonArray
+                ids += tables.last().jsonObject.string("id")
+            }
+            val clientId = source.scalar("SELECT client_id FROM client_clubs WHERE club_id=$club")
+            val timezone = source.scalar("SELECT timezone FROM clubs WHERE id=$club")
+            val date = LocalDate.now(ZoneOffset.UTC).plusDays(1)
+            val start =
+                if (currentNight) {
+                    Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).minusSeconds(120)
+                } else {
+                    date.atTime(20, 0).toInstant(ZoneOffset.UTC)
+                }
+            val end =
+                if (currentNight) {
+                    start.plusSeconds(6 * 3600L)
+                } else {
+                    date.plusDays(1).atTime(6, 0).toInstant(ZoneOffset.UTC)
+                }
+            val arrival =
+                if (currentNight) {
+                    start.plusSeconds(180)
+                } else {
+                    date.plusDays(1).atTime(0, 30).toInstant(ZoneOffset.UTC)
+                }
+            val businessDate = if (currentNight) start.atZone(java.time.ZoneId.of(timezone)).toLocalDate() else date
+            source.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    listOf(
+                        "UPDATE clubs SET description='$CLUB_DESCRIPTION' WHERE id=$club",
+                        "UPDATE tables SET active=TRUE WHERE club_id=$club",
+                        "INSERT INTO events(id,club_id,start_at,end_at) VALUES (8801,$club,'$start','$end')",
+                        "INSERT INTO club_operational_nights(id,client_id,club_id,business_date,timezone," +
+                            "start_at,end_at,source,status,created_at,updated_at) " +
+                            "VALUES (8802,$clientId,$club,'$businessDate','$timezone','$start','$end'," +
+                            "'EXCEPTION','SCHEDULED','$start','$start')",
+                        "INSERT INTO canonical_night_event_links(club_id,canonical_night_id,event_id," +
+                            "legacy_start_at,legacy_end_at) VALUES ($club,8802,8801,'$start','$end')",
+                        "INSERT INTO client_working_night_events(club_id,night_id,event_id) VALUES ($club,8802,8801)",
+                        "INSERT INTO booking_cutover_fences(club_id,canonical_night_id,booking_table_id) " +
+                            "SELECT $club,8802,id FROM tables WHERE club_id=$club",
+                    ).forEach { statement.executeUpdate(it) }
+                }
+            }
+            fixture = Fixture(club, other, ids.first(), ids.last(), start, arrival)
+        }
+        return fixture
+    }
+
+    protected fun withGuestApp(
+        source: DataSource,
+        fixture: Fixture,
+        enabled: Boolean = true,
+        guestTime: Instant = fixture.start.minusSeconds(60),
+        block: suspend ApplicationTestBuilder.() -> Unit,
+    ) = testApplication {
+        application {
+            val clock = Clock.fixed(guestTime, ZoneOffset.UTC)
+            install(ContentNegotiation) { json() }
+            installJsonErrorPages()
+            val cipher = PhoneCipher("disposable checkout fixture key")
+            val clubId = fixture.club.toLong()
+            val cabinet = GuestCabinetRepository(source, clubId.takeIf { enabled }, clock, cipher)
+            guestCabinetRoutes(cabinet) { TEST_BOT_TOKEN }
+            guestProgramRoutes(GuestProgramAuthority(source, clock)) { TEST_BOT_TOKEN }
+            val db = Database.connect(source)
+            val repository = SupportRepository(db, publishedClubId = clubId)
+            val support = SupportServiceImpl(repository)
+            val clubs = InMemoryClubsRepository(emptyList())
+            supportRoutes(
+                supportService = support,
+                staffSupportReadService = support,
+                userRepository = ExposedUserRepository(db),
+                userRolePermissionRepository = CabinetSupportPermissions(source, clubId),
+                clubsRepository = clubs,
+                supportReplyDeliveryService =
+                    SupportReplyDeliveryServiceImpl(
+                        repository,
+                        clubs,
+                        object : SupportReplyTelegramGateway {
+                            override val isConfigured = true
+
+                            override suspend fun send(request: BaseRequest<*, *>): BaseResponse =
+                                mockk {
+                                    every { isOk } returns true
+                                }
+                        },
+                        publishedGuestAppUrl = "https://example.test/app",
+                    ),
+                botTokenProvider = { TEST_BOT_TOKEN },
+                publishedCabinet = cabinet,
+            )
+            clientOnboardingRoutes(
+                JdbcClientContextRepository(source),
+                JdbcClientOnboardingRepository(source, OWNER, phoneCipher = cipher, publishedGuestClubId = clubId),
+                "synthetic_bot",
+                OWNER,
+            ) { TEST_BOT_TOKEN }
+        }
+        block()
+    }
+
+    protected data class Fixture(
+        val club: String,
+        val other: String,
+        val table: String,
+        val otherTable: String,
+        val start: Instant,
+        val arrival: Instant,
+    )
+}

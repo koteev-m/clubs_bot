@@ -121,6 +121,13 @@ internal class ClientWorkingNightPreparation(
             sql
                 .row("SELECT start_at FROM events WHERE club_id=? AND id=? FOR UPDATE", clubId, eventId)
                 ?.instant("start_at")
+        if (start != null && start > now) {
+            sql.update(
+                "DELETE FROM booking_holds WHERE event_id=? AND expires_at<=? AND idempotency_key LIKE 'guest-hold-%'",
+                eventId,
+                now,
+            )
+        }
         val canDetach = start != null && start > now && !sql.hasNightObligations(clubId, nightId, start, eventId)
         if (canDetach) {
             sql.update("DELETE FROM booking_cutover_fences WHERE club_id=? AND canonical_night_id=?", clubId, nightId)

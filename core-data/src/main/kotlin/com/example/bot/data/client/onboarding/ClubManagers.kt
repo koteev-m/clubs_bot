@@ -17,6 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.security.SecureRandom
 import java.time.Instant
+import java.util.UUID
 
 internal const val MANAGER_AUTH_SECONDS = 300L
 
@@ -135,6 +136,20 @@ internal class ClubManagers(
                             put("userId", row["user_id"])
                             put("displayName", row["display_name"] ?: row["username"] ?: row["user_id"])
                             put("version", row["version"])
+                            if (row["role_code"] in supportRoles &&
+                                sources.canRevoke(client, row) &&
+                                sql.supportAccessPresent()
+                            ) {
+                                val assignment = UUID.fromString(row["id"])
+                                put("supportPermissions", strings(ClubSupportAccess(session).permissions(assignment)))
+                            }
+                            val guestGrants = ClubGuestProgramGrants(session)
+                            if (sources.canRevoke(client, row) &&
+                                row.long("user_id") != session.userId &&
+                                guestGrants.canManage(client, club)
+                            ) {
+                                put("guestPermissions", strings(guestGrants.permissions(UUID.fromString(row["id"]))))
+                            }
                             put("permissions", strings(pinnedManagerPolicy(row).permissions.sorted()))
                             if (row["role_code"] == StaffRole.FLOOR_MANAGER.name) {
                                 put("delegations", ManagerDelegations(session).list(row))
@@ -180,6 +195,9 @@ internal class ClubManagers(
                     )
                 }
             }
+            "guest_program_access" ->
+                ClubGuestProgramGrants(session).change(client, club, roles.map { it.name }.toSet(), body)
+            "support_access" -> ClubSupportAccess(session).change(client, club, roles.map { it.name }.toSet(), body)
             "revoke_delegation" -> ManagerDelegations(session).revoke(client, club, body)
             else -> fail("validation_error")
         }

@@ -1,4 +1,5 @@
 import React from 'react';
+import { GuestMusicPlayer } from '../../guest-cabinet/GuestMusicPlayer';
 
 export interface MusicItemProps {
   id: number;
@@ -44,7 +45,7 @@ export const MusicList: React.FC<{
             </div>
           )}
           <div className="mt-2 flex items-center gap-3">
-            {it.audioUrl && <audio controls src={it.audioUrl} className="w-full max-w-xs" />}
+            {it.audioUrl && <GuestMusicPlayer src={it.audioUrl} title={it.title} />}
             <span className="text-xs text-gray-500">❤ {it.likesCount}</span>
             {onToggleLike && (
               <button

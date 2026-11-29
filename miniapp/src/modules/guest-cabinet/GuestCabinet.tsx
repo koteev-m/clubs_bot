@@ -1,0 +1,502 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound } from 'lucide-react';
+import { useTelegram } from '../../app/providers/TelegramProvider';
+import { useInitData } from '../auth/hooks/useInitData';
+import { Checkout, commandError, loadDraft, saveDraft, WaitingNotice, type CheckoutDetails, type Draft } from './GuestCheckout';
+import { dates, distinctDate, money, nightHours, time } from './guest-format';
+import { ClubAddress, ClubNights, GuestCalendar } from './GuestCalendar';
+import { GuestFloor } from './GuestFloor';
+import { GuestQuestions } from './GuestQuestions';
+import { GuestMusic } from './GuestMusic';
+import { GuestInvitations } from './GuestInvitations';
+import { GuestLoyalty, GuestVisits } from './GuestVisits';
+import { errorCode, errorStatus, guestApi, guestError, guestRoot, type Booking, type Floor, type Hold, type Home } from './guest-api';
+import './guest-cabinet.css';
+
+type Theme = 'auto' | 'light' | 'dark';
+const emptyCheckout: CheckoutDetails = { phone: '', accepted: false };
+const id = '[1-9][0-9]{0,18}';
+const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const launchPattern = new RegExp(`^gc_(${id})(?:_(n|b|q)_([0-9a-f-]+))?$`);
+const invitationLaunchPattern = new RegExp(`^gc_(${id})_i_([0-9a-f]{32})$`);
+const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|music|visits|loyalty|invitations|q|[nq]/${id}|(?:b|confirmed)/${uuid})$`);
+
+export function guestLaunch(start: string | undefined) {
+  const invitation = start?.match(invitationLaunchPattern);
+  if (invitation) return { club: invitation[1], route: 'invitations', token: invitation[2] };
+  const match = start?.match(launchPattern);
+  if (!match) return null;
+  return { club: match[1], route: match[2] ? `${match[2]}/${match[3]}` : 'home' };
+}
+
+export default function GuestCabinet({ start, onOwner }: { start?: string; onOwner: () => void }) {
+  const { initData, refreshEpoch = 0 } = useInitData();
+  if (!initData) return <main className="gc-shell"><p role="status">Откройте гостевой кабинет из Telegram.</p></main>;
+  return <GuestAccess key={initData} credential={initData} epoch={refreshEpoch} start={start} onOwner={onOwner} />;
+}
+
+function GuestAccess({ credential, epoch, start, onOwner }: { credential: string; epoch: number; start?: string; onOwner: () => void }) {
+  const launch = guestLaunch(start);
+  const club = launch?.club ?? new URLSearchParams(location.search).get('club');
+  const request = useMemo(() => guestApi(credential), [credential]);
+  const [snapshot, setSnapshot] = useState<{ home: Home; epoch: number }>();
+  const [error, setError] = useState('');
+  const [ownerEpoch, setOwnerEpoch] = useState<number>();
+  const owner = ownerEpoch === epoch;
+  const [attempt, retry] = useState(0);
+  const currentEpoch = useRef(epoch);
+  currentEpoch.current = epoch;
+  const url = guestRoot + (club ? '?club=' + encodeURIComponent(club) : '');
+  const refresh = useCallback(async () => {
+    if (currentEpoch.current !== epoch) return;
+    const home = await request<Home>(url);
+    if (currentEpoch.current === epoch) setSnapshot({ home, epoch });
+  }, [request, url, epoch]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setError('');
+    void request<Home>(url, { signal: controller.signal }).then(
+      (home) => { if (!controller.signal.aborted) setSnapshot({ home, epoch }); },
+      (reason) => { if (!controller.signal.aborted) { setSnapshot(undefined); setError(guestError(reason)); } },
+    );
+    void request<{ platformOwner: boolean }>('/api/platform/access', { signal: controller.signal }).then(
+      (access) => { if (!controller.signal.aborted) setOwnerEpoch(access.platformOwner ? epoch : undefined); },
+      () => { if (!controller.signal.aborted) setOwnerEpoch(undefined); },
+    );
+    return () => controller.abort();
+  }, [attempt, epoch, request, url]);
+
+  if (snapshot?.epoch === epoch) return <GuestSession
+    credential={credential} request={request} home={snapshot.home} initialRoute={launch?.route}
+    invitationToken={launch?.token} refresh={refresh} owner={owner ? onOwner : undefined}
+  />;
+  return <main className="gc-shell" lang="ru">
+    <h1>Гостевой кабинет</h1>
+    {error ? <><p role="alert">{error}</p><button onClick={() => retry((value) => value + 1)}>Повторить</button></>
+      : <p role="status">Загружаем кабинет…</p>}
+    {owner && <button onClick={onOwner}>Владелец платформы</button>}
+  </main>;
+}
+
+function initialRoute(value?: string) {
+  const hash = location.hash.slice(1).split('?')[0];
+  if (routePattern.test(hash)) return hash;
+  const ticket = new URLSearchParams(location.search).get('ticket');
+  if (ticket && routePattern.test('q/' + ticket)) return 'q/' + ticket;
+  return value && routePattern.test(value) ? value : 'home';
+}
+
+function GuestSession({ credential, request, home, initialRoute: first, invitationToken, refresh, owner }: {
+  credential: string;
+  request: ReturnType<typeof guestApi>;
+  home: Home;
+  initialRoute?: string;
+  invitationToken?: string;
+  refresh: () => Promise<void>;
+  owner?: () => void;
+}) {
+  const webApp = useTelegram();
+  const storageKey = `clubs.guest.${home.clubId}.${home.guestId}`;
+  const draftKey = storageKey + '.checkout';
+  const [draft, setDraft] = useState(() => loadDraft(draftKey));
+  const [route, setRoute] = useState(() => initialRoute(first));
+  const [pendingInvitationToken, setPendingInvitationToken] = useState(invitationToken);
+  const [theme, setTheme] = useState<Theme>(() => savedTheme(storageKey));
+  const [floor, setFloor] = useState<Floor>();
+  const [revision, reloadFloor] = useState(0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const [keyboard, setKeyboard] = useState(false);
+  const [cancel, setCancel] = useState(false);
+  const [contact, setContact] = useState<{ from: string; context: string }>();
+  const [checkoutDetails, setCheckoutDetails] = useState<{ key: string; value: CheckoutDetails }>();
+  const lock = useRef(false);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const root = `${guestRoot}/clubs/${home.clubId}`;
+  const [page, selected] = route.split('/');
+  const isCheckout = Boolean(draft && page === 'n' && draft.nightId === selected);
+  const booking = home.bookings.find((item) => item.id === selected);
+
+  const save = useCallback((next: Draft | null) => {
+    if (!active.current) return;
+    saveDraft(draftKey, next);
+    setDraft(next);
+    if (!next) setCheckoutDetails(undefined);
+  }, [draftKey]);
+
+  const go = useCallback((next: string) => {
+    if (!active.current) return;
+    setCancel(false);
+    setError('');
+    if (next !== 'q' && !next.startsWith('q/')) setContact(undefined);
+    if (next !== 'invitations') setPendingInvitationToken(undefined);
+    setRoute(next);
+    history.replaceState(null, '', '#' + next);
+    window.scrollTo(0, 0);
+  }, []);
+
+  const back = useCallback(() => {
+    if (page === 'b' || page === 'confirmed') go('bookings');
+    else if (page === 'n') go('calendar');
+    else if (page === 'loyalty' || page === 'visits') go('profile');
+    else if (page === 'q' && selected) go('q');
+    else if (page === 'q' && contact) go(contact.from);
+    else go('home');
+  }, [contact, go, page, selected]);
+
+  function contactClub(context: string) {
+    setContact({ from: route, context });
+    go('q');
+  }
+
+  useEffect(() => {
+    const hash = () => { setError(''); setCancel(false); setRoute(initialRoute(first)); };
+    window.addEventListener('hashchange', hash);
+    return () => window.removeEventListener('hashchange', hash);
+  }, [first]);
+
+  useEffect(() => {
+    if (!['calendar', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations'].includes(page)) return;
+    webApp.BackButton?.show();
+    webApp.BackButton?.onClick(back);
+    return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
+  }, [webApp, page, back]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let tallest = viewport.height;
+    const resize = () => {
+      tallest = Math.max(tallest, viewport.height);
+      const editable = document.activeElement?.matches('input:not([type="checkbox"]), textarea, select');
+      setKeyboard(Boolean(editable && viewport.scale === 1 && tallest - viewport.height > 120));
+    };
+    viewport.addEventListener('resize', resize);
+    return () => viewport.removeEventListener('resize', resize);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (page !== 'n' || isCheckout) return;
+    const controller = new AbortController();
+    setFloor((current) => current?.night.id === selected ? current : undefined);
+    void request<Floor>(`${root}/nights/${selected}`, { signal: controller.signal }).then(
+      (value) => { if (!controller.signal.aborted) setFloor(value); },
+      (reason) => { if (!controller.signal.aborted) setError(guestError(reason)); },
+    );
+    return () => controller.abort();
+  }, [isCheckout, page, request, revision, root, selected]);
+
+  async function run(action: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (reason) {
+      setError(guestError(reason));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function hold(next: Draft) {
+    save(next);
+    try {
+      const result = await request<Hold>(root + '/holds', {
+        method: 'POST', key: next.holdKey, data: { nightId: next.nightId, tableId: next.table.id },
+      });
+      setNow(Date.now());
+      save({ ...next, hold: result });
+    } catch (reason) {
+      if ([400, 403, 404, 409].includes(errorStatus(reason) ?? 0)) { save(null); reloadFloor((value) => value + 1); }
+      throw reason;
+    }
+  }
+
+  async function finishBooking(result: Booking) {
+    if (!active.current) return;
+    await refresh();
+    if (!active.current) return;
+    save(null);
+    go((result.status === 'BOOKED' ? 'confirmed/' : 'b/') + result.id);
+  }
+
+  async function confirm(arrival: string, phone: string) {
+    if (!draft?.hold) return;
+    const current = draft;
+    await run(async () => {
+      save({ ...current, uncertain: true });
+      try {
+        const result = await request<Booking>(root + '/bookings', {
+          method: 'POST', key: current.confirmKey, data: {
+            nightId: current.nightId, holdId: current.hold!.id, arrivalAt: new Date(arrival).toISOString(), phone,
+            guests: current.guests, accepted: true,
+          },
+        });
+        await finishBooking(result);
+      } catch (reason) {
+        const status = errorStatus(reason);
+        if ((status === 400 || status === 409) && errorCode(reason) !== 'idempotency_conflict') {
+          save({ ...current, uncertain: false });
+        }
+        setError(commandError(reason));
+      }
+    });
+  }
+
+  function recover() {
+    if (!draft) return;
+    void run(async () => {
+      try {
+        const result = await request<Booking>(root + '/booking-result', { key: draft.confirmKey });
+        await finishBooking(result);
+      } catch (reason) {
+        if (errorStatus(reason) === 404) {
+          save({ ...draft, uncertain: false });
+          setError('Подтверждение пока не найдено. Проверьте условия и повторите, если удержание ещё действует.');
+        } else {
+          throw reason;
+        }
+      }
+    });
+  }
+
+  function release() {
+    if (!draft) return;
+    void run(async () => {
+      // Recover a lost HOLD response using the original key before abandoning it.
+      let current = draft.hold;
+      if (!current) {
+        try {
+          current = await request<Hold>(root + '/holds', {
+            method: 'POST', key: draft.holdKey, data: { nightId: draft.nightId, tableId: draft.table.id },
+          });
+        } catch (reason) {
+          if (![400, 404, 409].includes(errorStatus(reason) ?? 0)) throw reason;
+        }
+      }
+      if (current) await request(root + '/holds/' + current.id + '/release', { method: 'POST' });
+      save(null);
+      reloadFloor((value) => value + 1);
+    });
+  }
+
+  const isUpcoming = (item: Booking) => item.upcoming && Date.parse(item.endsAt) > now;
+  const upcoming = home.bookings.filter(isUpcoming).sort((a, b) => Date.parse(a.arrivalAt ?? a.startsAt) - Date.parse(b.arrivalAt ?? b.startsAt));
+  const resume = draft && <button className="gc-row" onClick={() => go('n/' + draft.nightId)}>Продолжить оформление</button>;
+  const homeTab = ['home', 'calendar', 'n', 'q', 'invitations'].includes(page);
+  const openNight = (nightId: string) => go('n/' + nightId);
+  const pageTitles: Record<string, string> = {
+    profile: 'Профиль', bookings: 'Мои брони', calendar: 'Календарь', music: 'Музыка',
+    invitations: 'Приглашения', visits: 'Мои ночи', loyalty: 'Лояльность и достижения',
+  };
+  const title = pageTitles[page] ?? (
+    page === 'q' ? (selected ? 'Обращение' : 'Вопросы клубу') :
+    page === 'n' ? (isCheckout ? 'Оформление' : 'Выбор стола') : home.name);
+  return <main className="gc-shell" lang="ru" data-theme={theme} data-keyboard={keyboard}>
+    {page !== 'b' && page !== 'confirmed' && <header className="gc-header">
+      <h1>{title}</h1>
+      {page === 'home' && (home.address || home.description) && <div className="gc-club-info">
+        {home.address && <ClubAddress address={home.address} />}
+        {home.description && <details className="gc-club-about">
+          <summary>О клубе</summary>
+          <p>{home.description}</p>
+        </details>}
+      </div>}
+      {owner && <button className="gc-link" onClick={owner}>Владелец платформы</button>}
+    </header>}
+    {error && <p role="alert" className="gc-error">{error}</p>}
+    {page === 'home' && <>
+      <ClubNights nights={home.nights} reserve={openNight} calendar={() => go('calendar')}
+        invitations={() => go('invitations')} contact={() => go('q')} hasDraft={Boolean(draft)} />
+      {resume}
+      {upcoming[0] && <section className="gc-home-booking">
+        <h2>Ближайшая бронь</h2>
+        <BookingRow booking={upcoming[0]} open={() => go('b/' + upcoming[0].id)} />
+      </section>}
+    </>}
+    {page === 'calendar' && <GuestCalendar nights={home.nights} open={openNight} back={back} />}
+    {page === 'n' && <>
+      {!isCheckout && <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />К календарю</button></div>}
+      {isCheckout && draft && <Checkout key={draft.holdKey} draft={draft} save={save} now={now} busy={busy}
+        details={checkoutDetails?.key === draft.holdKey ? checkoutDetails.value : emptyCheckout}
+        setDetails={(value) => setCheckoutDetails({ key: draft.holdKey, value })}
+        onHold={() => void run(() => hold(draft))} onConfirm={(arrival, phone) => void confirm(arrival, phone)}
+        onRecover={recover} onRelease={release} contact={() => contactClub(
+          `Оформление стола № ${draft.table.tableNumber}${draft.hold ? ' · ' + nightHours(draft.hold.night) : ''}`
+        )} />}
+      {floor?.night.id === selected && floor
+        ? <div hidden={isCheckout}><GuestFloor key={selected} floor={floor} root={root} credential={credential} busy={busy} onSelect={(table) => {
+          if (draft) { go('n/' + draft.nightId); return; }
+          const next: Draft = { nightId: floor.night.id, table, holdKey: crypto.randomUUID(), confirmKey: crypto.randomUUID(), guests: 1, time: '', instant: '', uncertain: false };
+          void run(() => hold(next));
+        }} /></div>
+        : !isCheckout && (error
+          ? <button onClick={() => { setError(''); reloadFloor((value) => value + 1); }}>Обновить</button>
+          : <p role="status">Загружаем столы…</p>)}
+    </>}
+    {page === 'confirmed' && <section className="gc-card gc-confirmation" aria-labelledby="gc-confirmation-title">
+      {booking?.status === 'BOOKED' ? <>
+        <CheckCircle2 className="gc-confirmation-icon" aria-hidden="true" />
+        <h1 id="gc-confirmation-title">Бронь подтверждена</h1>
+        <p>{home.name} · стол № {booking.tableNumber}</p>
+        <p className="gc-muted">{nightHours(booking)}</p>
+      </> : <h1 id="gc-confirmation-title">Мои брони</h1>}
+      <button className="gc-primary" onClick={() => go('bookings')}>К моим броням</button>
+    </section>}
+    {page === 'bookings' && <section className="gc-card">
+      {resume}
+      <h3>Предстоящие</h3>
+      {upcoming.map((item) => <BookingRow key={item.id} booking={item} open={() => go('b/' + item.id)} />)}
+      {upcoming.length === 0 && <p>Предстоящих броней пока нет.</p>}
+      <h3>История</h3>
+      {home.bookings.filter((item) => !isUpcoming(item)).map((item) => <BookingRow key={item.id} booking={item} open={() => go('b/' + item.id)} />)}
+      {home.bookings.every(isUpcoming) && <p>Здесь появятся прошлые и отменённые брони.</p>}
+      <button className="gc-link" onClick={() => void run(refresh)}>Обновить</button>
+    </section>}
+    {page === 'b' && <>
+      <div className="gc-booking-nav">
+        <button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />Мои брони</button>
+        {owner && <button className="gc-link" onClick={owner}>Владелец платформы</button>}
+      </div>
+      {booking ? <BookingCard booking={booking} name={home.name} address={home.address} now={now} busy={busy}
+        cancelling={cancel} setCancelling={setCancel}
+        contact={() => contactClub(`Бронь стола № ${booking.tableNumber} · ${nightHours(booking)}`)}
+        confirmCancel={() => void run(async () => {
+          await request(root + '/bookings/' + booking.id + '/cancel', { method: 'POST' });
+          await refresh();
+          setCancel(false);
+        })} /> : <section className="gc-card"><h1>Бронь недоступна</h1></section>}
+    </>}
+    {page === 'music' && <GuestMusic clubId={home.clubId} credential={credential} />}
+    {page === 'invitations' && <>
+      <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />На главную</button></div>
+      <GuestInvitations clubId={home.clubId} credential={credential} token={pendingInvitationToken} />
+    </>}
+    {['visits', 'loyalty'].includes(page) && <>
+      <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />К профилю</button></div>
+      {page === 'visits' ? <GuestVisits root={root} request={request} /> : home.loyaltyAvailable
+        ? <GuestLoyalty root={root} request={request} />
+        : <section className="gc-card"><p>Программа клуба пока недоступна.</p></section>}
+    </>}
+    {page === 'q' && <GuestQuestions key={route} request={request} club={home.clubId} zone={home.timezone}
+      context={contact?.context} ticket={selected} canCreate={home.supportReady}
+      open={(ticket) => go('q/' + ticket)} back={back} />}
+    {page === 'profile' && <section className="gc-card gc-profile">
+      <div className="gc-identity">
+        <span className="gc-avatar"><UserRound aria-hidden="true" /></span>
+        <div><h2>{home.guestName || 'Аккаунт Telegram'}</h2>{home.username && <p className="gc-muted">@{home.username}</p>}</div>
+      </div>
+      <label>Тема оформления
+        <select value={theme} onChange={(event) => {
+          const value = event.target.value as Theme;
+          setTheme(value);
+          try { localStorage.setItem(storageKey + '.theme', value); } catch { /* Current session still applies the theme. */ }
+        }}><option value="auto">Как в Telegram</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
+      </label>
+      <div className="gc-profile-actions">
+        <button className="gc-contact-home" onClick={() => go('visits')}><CalendarDays aria-hidden="true" />Мои ночи<ChevronRight aria-hidden="true" /></button>
+        {home.loyaltyAvailable && <button className="gc-contact-home" onClick={() => go('loyalty')}><Award aria-hidden="true" />Лояльность и достижения<ChevronRight aria-hidden="true" /></button>}
+        <button className="gc-contact-home" onClick={() => go('q')}><MessageCircle aria-hidden="true" />Мои обращения<ChevronRight aria-hidden="true" /></button>
+      </div>
+    </section>}
+    <nav className="gc-nav" aria-label="Разделы гостевого кабинета">
+      <button aria-current={homeTab ? 'page' : undefined} onClick={() => go('home')}><HomeIcon />Главная</button>
+      <button aria-current={['bookings', 'b', 'confirmed'].includes(page) ? 'page' : undefined} onClick={() => go('bookings')}><CalendarDays />Мои брони</button>
+      <button aria-current={page === 'music' ? 'page' : undefined} onClick={() => go('music')}><Music2 />Музыка</button>
+      <button aria-current={['profile', 'visits', 'loyalty'].includes(page) ? 'page' : undefined} onClick={() => go('profile')}><UserRound />Профиль</button>
+    </nav>
+  </main>;
+}
+
+function savedTheme(key: string): Theme {
+  try {
+    const value = localStorage.getItem(key + '.theme');
+    if (value === 'light' || value === 'dark') return value;
+  } catch { /* Telegram theme is the default. */ }
+  return 'auto';
+}
+
+function statusLabel(status: string) {
+  const labels: Record<string, string> = { BOOKED: 'Подтверждена', SEATED: 'Гости за столом', RELEASED: 'Стол освобождён', NO_SHOW: 'Гости не пришли', CANCELLED: 'Отменена' };
+  return labels[status] ?? 'Статус уточняется';
+}
+
+function BookingCard({ booking, name, address, now, busy, cancelling, setCancelling, confirmCancel, contact }: {
+  booking: Booking;
+  name: string;
+  address: string | null;
+  now: number;
+  busy: boolean;
+  cancelling: boolean;
+  setCancelling: (value: boolean) => void;
+  confirmCancel: () => void;
+  contact: () => void;
+}) {
+  const { timezone, arrivalAt } = booking;
+  const arrivalDate = arrivalAt && distinctDate(arrivalAt, booking.startsAt, timezone);
+  const active = booking.upcoming && booking.status === 'BOOKED' && !booking.entryStatus;
+  const hasMinimum = Number(booking.minDeposit) !== 0;
+  return <article className="gc-card gc-booking">
+    <div className="gc-booking-heading">
+      <h1>{name}</h1>
+      <span className="gc-status" data-confirmed={booking.status === 'BOOKED'}>{statusLabel(booking.status)}</span>
+    </div>
+    <p className="gc-night-hours gc-muted">{nightHours(booking)}</p>
+    <dl className="gc-booking-facts">
+      <div><dt>Стол</dt><dd>№ {booking.tableNumber}</dd></div>
+      <div><dt>Гостей</dt><dd>{booking.guests}</dd></div>
+      <div><dt>Приезд</dt><dd>{arrivalAt ? time(arrivalAt, timezone) : '—'}</dd>
+        {arrivalDate && <dd className="gc-fact-date">{arrivalDate}</dd>}
+      </div>
+    </dl>
+    {(booking.hallName || booking.bookingName) && <p className="gc-booking-meta">
+      {[booking.hallName, booking.bookingName && `На имя: ${booking.bookingName}`].filter(Boolean).join(' · ')}
+    </p>}
+    <div className="gc-finance">
+      {!hasMinimum && <p>Без минимального депозита</p>}
+      <dl>
+        {hasMinimum && <div><dt>Минимум за стол</dt><dd>{money(booking.minDeposit)}</dd></div>}
+        {booking.agreementMinor != null && <div><dt>Депозит по брони</dt><dd>{money(booking.agreementMinor, true)}</dd></div>}
+        <div><dt>Внесено</dt><dd>{money(booking.receivedMinor, true)}</dd></div>
+      </dl>
+    </div>
+    {active && booking.retentionMinutes != null && booking.waitUntil && <WaitingNotice
+      minutes={booking.retentionMinutes} zone={timezone} until={booking.waitUntil}
+      arrival={arrivalAt} nightEnd={booking.endsAt} reference={booking.startsAt} contact={contact}
+      extended={booking.waitExtended} expired={booking.waitingExpired || Date.parse(booking.waitUntil) <= now}
+    />}
+    {active && <p className="gc-entry-copy">На входе назовите имя в брони или номер стола.</p>}
+    {booking.entryStatus && <p className="gc-entry-copy">{booking.entryStatus === 'DENIED' ? 'Вход не подтверждён' : 'Приход отмечен'}</p>}
+    <div className="gc-booking-actions">
+      {address && <a className="gc-secondary"
+        href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(address)}
+        target="_blank" rel="noopener noreferrer"><MapPin aria-hidden="true" />Как добраться</a>}
+      <button className="gc-secondary" onClick={contact}><MessageCircle aria-hidden="true" />Связаться с клубом</button>
+    </div>
+    {booking.canCancel && <div className="gc-cancellation">{cancelling ? <>
+      <p>Подтвердите отмену. Бронь будет снята со стола.</p>
+      <button className="gc-primary" disabled={busy} onClick={confirmCancel}>Подтвердить отмену</button>
+      <button className="gc-back" onClick={() => setCancelling(false)}>Оставить бронь</button>
+    </> : <button className="gc-back" onClick={() => setCancelling(true)}>Отменить бронь</button>}</div>}
+  </article>;
+}
+
+function BookingRow({ booking, open }: { booking: Booking; open: () => void }) {
+  return <button className="gc-row" onClick={open}>
+    <strong>Стол № {booking.tableNumber} · {statusLabel(booking.status)}</strong>
+    <span>{dates(booking.arrivalAt ?? booking.startsAt, booking.timezone)}</span>
+  </button>;
+}

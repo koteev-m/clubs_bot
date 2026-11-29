@@ -9,6 +9,7 @@ import com.example.bot.data.support.claimReplyDelivery
 import com.example.bot.data.support.finalizeReplyDelivery
 import com.example.bot.telegram.SupportCallbacks
 import com.example.bot.telegram.TelegramClient
+import com.pengrad.telegrambot.model.WebAppInfo
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup
 import com.pengrad.telegrambot.request.BaseRequest
@@ -44,6 +45,7 @@ class SupportReplyDeliveryServiceImpl(
     private val telegramGateway: SupportReplyTelegramGateway,
     private val sendTimeout: Duration = DEFAULT_SEND_TIMEOUT,
     private val cancellationCleanupTimeout: Duration = DEFAULT_CANCELLATION_CLEANUP_TIMEOUT,
+    private val publishedGuestAppUrl: String? = null,
 ) : SupportReplyDeliveryService {
     init {
         require(sendTimeout.toMillis() > 0L)
@@ -181,7 +183,19 @@ class SupportReplyDeliveryServiceImpl(
                 recipientTelegramUserId,
                 buildSupportReplyMessage(clubName, delivery.persistedReplyText),
             )
-        buildSupportRatingKeyboard(delivery.ticketId)?.let(request::replyMarkup)
+        val publishedLink =
+            publishedGuestAppUrl?.takeIf { it.startsWith("https://") }?.let {
+                "${it.substringBefore(
+                    '?',
+                ).substringBefore('#')}?mode=guest-cabinet&club=${delivery.clubId}&ticket=${delivery.ticketId}"
+            }
+        if (publishedLink != null) {
+            request.replyMarkup(
+                InlineKeyboardMarkup(InlineKeyboardButton("Открыть обращение").webApp(WebAppInfo(publishedLink))),
+            )
+        } else if (publishedGuestAppUrl == null) {
+            buildSupportRatingKeyboard(delivery.ticketId)?.let(request::replyMarkup)
+        }
         return request
     }
 

@@ -27,6 +27,7 @@ import io.ktor.server.routing.Route
 import io.ktor.util.AttributeKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import org.slf4j.LoggerFactory
 import java.io.Serial
 
@@ -40,12 +41,13 @@ data class TelegramMiniUser(
     val firstName: String? = null,
     val lastName: String? = null,
     val username: String? = null,
+    @Transient val authenticatedAt: java.time.Instant? = null,
 )
 
 private val logger = LoggerFactory.getLogger("InitDataAuth")
 
 private var validator: (String, String) -> TelegramMiniUser? = { raw, token ->
-    InitDataValidator.validate(raw, token)?.toMiniUser()
+    InitDataValidator.validateWithMetadata(raw, token)?.let { it.user.toMiniUser(it.authenticatedAt) }
 }
 
 internal class MiniAppAuthAbort : RuntimeException() {
@@ -151,10 +153,23 @@ internal fun overrideMiniAppValidatorForTesting(override: (String, String) -> Te
 }
 
 internal fun resetMiniAppValidator() {
-    validator = { raw, token -> InitDataValidator.validate(raw, token)?.toMiniUser() }
+    validator =
+        {
+                raw,
+                token,
+            ->
+            InitDataValidator.validateWithMetadata(raw, token)?.let { it.user.toMiniUser(it.authenticatedAt) }
+        }
 }
 
-private fun TelegramUser.toMiniUser(): TelegramMiniUser = TelegramMiniUser(id = id, username = username)
+private fun TelegramUser.toMiniUser(authenticatedAt: java.time.Instant): TelegramMiniUser =
+    TelegramMiniUser(
+        id = id,
+        firstName = firstName,
+        lastName = lastName,
+        username = username,
+        authenticatedAt = authenticatedAt,
+    )
 
 // -------- helpers --------
 

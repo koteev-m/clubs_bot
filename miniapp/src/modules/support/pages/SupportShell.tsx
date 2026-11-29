@@ -121,7 +121,7 @@ function removeSupportMode() {
 }
 
 /** Operational support surface. Server responses are the only source of authorization scope. */
-export default function SupportShell() {
+export default function SupportShell({ credential, onExit = removeSupportMode }: { credential?: string; onExit?: () => void } = {}) {
   const [clubs, setClubs] = useState<SupportClub[]>([]);
   const [clubsStatus, setClubsStatus] = useState<RequestStatus>('loading');
   const [clubsError, setClubsError] = useState<string | null>(null);
@@ -207,10 +207,11 @@ export default function SupportShell() {
     setClubsStatus('loading');
     setClubsError(null);
 
-    listPermittedSupportClubs(controller.signal)
+    listPermittedSupportClubs(controller.signal, ...(credential ? [credential] as const : []))
       .then((data) => {
         if (requestId !== clubsRequestId.current) return;
         setClubs(data);
+        if (credential && data.length === 1) setSelectedClubId(data[0].id);
         setClubsStatus('ready');
       })
       .catch((error: SupportApiError) => {
@@ -224,7 +225,7 @@ export default function SupportShell() {
       });
 
     return () => controller.abort();
-  }, [clubsRefresh, forbidden, handleForbidden]);
+  }, [clubsRefresh, credential, forbidden, handleForbidden]);
 
   useEffect(() => {
     if (clubsStatus !== 'ready' || selectedClubId === null) return;
@@ -247,7 +248,7 @@ export default function SupportShell() {
         clubId: selectedClubId,
         ...(statusFilter ? { status: statusFilter } : {}),
       },
-      controller.signal,
+      controller.signal, ...(credential ? [credential] as const : []),
     )
       .then((data) => {
         if (requestId !== ticketsRequestId.current) return;
@@ -265,7 +266,7 @@ export default function SupportShell() {
       });
 
     return () => controller.abort();
-  }, [forbidden, handleForbidden, selectedClubId, statusFilter, ticketsRefresh]);
+  }, [credential, forbidden, handleForbidden, selectedClubId, statusFilter, ticketsRefresh]);
 
   useEffect(() => {
     if (forbidden || selectedTicketId === null) return;
@@ -276,7 +277,7 @@ export default function SupportShell() {
     setThreadStatus('loading');
     setThreadError(null);
 
-    getSupportTicket(selectedTicketId, controller.signal)
+    getSupportTicket(selectedTicketId, controller.signal, ...(credential ? [credential] as const : []))
       .then((data) => {
         if (requestId !== threadRequestId.current) return;
         setThread(data);
@@ -293,7 +294,7 @@ export default function SupportShell() {
       });
 
     return () => controller.abort();
-  }, [forbidden, handleForbidden, selectedTicketId, threadRefresh]);
+  }, [credential, forbidden, handleForbidden, selectedTicketId, threadRefresh]);
 
   const handleSelectClub = useCallback(
     (clubId: number | null) => {
@@ -440,7 +441,9 @@ export default function SupportShell() {
     setMutationError(null);
     setMutationSuccess(null);
     try {
-      await takeSupportTicketInWork(thread.ticket.id);
+      await (credential
+        ? takeSupportTicketInWork(thread.ticket.id, undefined, credential)
+        : takeSupportTicketInWork(thread.ticket.id));
       setMutationSuccess('Обращение взято в работу');
       refreshSelectedTicketAndList();
     } catch (error) {
@@ -449,7 +452,7 @@ export default function SupportShell() {
       mutationInFlight.current = false;
       setMutationAction(null);
     }
-  }, [canTakeInWork, handleMutationFailure, refreshSelectedTicketAndList, thread]);
+  }, [canTakeInWork, credential, handleMutationFailure, refreshSelectedTicketAndList, thread]);
 
   const handleReply = useCallback(async () => {
     if (mutationInFlight.current || !thread || !canReply || !isReplyValid) return;
@@ -458,7 +461,9 @@ export default function SupportShell() {
     setMutationError(null);
     setMutationSuccess(null);
     try {
-      const result = await replyToSupportTicket(thread.ticket.id, trimmedReplyText);
+      const result = await (credential
+        ? replyToSupportTicket(thread.ticket.id, trimmedReplyText, undefined, credential)
+        : replyToSupportTicket(thread.ticket.id, trimmedReplyText));
       if (result.deliveryStatus !== 'delivered') {
         setMutationError(replyGenericFailureMessage);
         refreshSelectedTicketAndList();
@@ -473,7 +478,7 @@ export default function SupportShell() {
       mutationInFlight.current = false;
       setMutationAction(null);
     }
-  }, [canReply, handleMutationFailure, isReplyValid, refreshSelectedTicketAndList, thread, trimmedReplyText]);
+  }, [canReply, credential, handleMutationFailure, isReplyValid, refreshSelectedTicketAndList, thread, trimmedReplyText]);
 
   const handleShowResolveConfirmation = useCallback(() => {
     if (mutationInFlight.current || !thread || !canResolve) return;
@@ -496,7 +501,9 @@ export default function SupportShell() {
     setMutationError(null);
     setMutationSuccess(null);
     try {
-      const updatedTicket = await resolveSupportTicket(thread.ticket.id);
+      const updatedTicket = await (credential
+        ? resolveSupportTicket(thread.ticket.id, undefined, credential)
+        : resolveSupportTicket(thread.ticket.id));
       setResolveConfirmationTicketId(null);
       applyStatusMutation(updatedTicket);
       setMutationSuccess('Обращение решено.');
@@ -510,6 +517,7 @@ export default function SupportShell() {
   }, [
     applyStatusMutation,
     canResolve,
+    credential,
     handleMutationFailure,
     refreshSelectedTicketAndList,
     resolveConfirmationTicketId,
@@ -523,7 +531,9 @@ export default function SupportShell() {
     setMutationError(null);
     setMutationSuccess(null);
     try {
-      const updatedTicket = await closeSupportTicket(thread.ticket.id);
+      const updatedTicket = await (credential
+        ? closeSupportTicket(thread.ticket.id, undefined, credential)
+        : closeSupportTicket(thread.ticket.id));
       applyStatusMutation(updatedTicket);
       setMutationSuccess('Обращение закрыто.');
       refreshSelectedTicketAndList();
@@ -533,7 +543,7 @@ export default function SupportShell() {
       mutationInFlight.current = false;
       setMutationAction(null);
     }
-  }, [applyStatusMutation, canClose, handleMutationFailure, refreshSelectedTicketAndList, thread]);
+  }, [applyStatusMutation, canClose, credential, handleMutationFailure, refreshSelectedTicketAndList, thread]);
 
   if (forbidden) {
     return (
@@ -543,9 +553,9 @@ export default function SupportShell() {
         <button
           type="button"
           className="mt-4 rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white"
-          onClick={removeSupportMode}
+          onClick={onExit}
         >
-          Вернуться
+          {credential ? 'К рабочей ночи' : 'Вернуться'}
         </button>
       </main>
     );
@@ -556,8 +566,8 @@ export default function SupportShell() {
       <header className="sticky top-0 z-10 bg-white px-4 py-3 shadow-sm">
         <div className="flex items-center justify-between">
           <h1 className="text-base font-semibold text-gray-900">Поддержка</h1>
-          <button type="button" className="text-sm text-blue-600" onClick={removeSupportMode}>
-            Выйти
+          <button type="button" className="text-sm text-blue-600" onClick={onExit}>
+            {credential ? 'К рабочей ночи' : 'Выйти'}
           </button>
         </div>
       </header>

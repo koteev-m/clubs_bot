@@ -9,7 +9,7 @@ const Screens = lazy(() => import('./PlatformOwnerScreens'));
 type AccessStatus = 'loading' | 'allowed' | 'denied' | 'unauthorized' | 'error';
 
 /** Client state controls presentation only. Server operations need their own authorization. */
-export default function PlatformOwnerAccess() {
+export default function PlatformOwnerAccess({ onGuest }: { onGuest?: () => void } = {}) {
   const { initData, refreshEpoch = 0 } = useInitData();
   const [attempt, setAttempt] = useState(0);
   const [access, setAccess] = useState<{
@@ -106,6 +106,7 @@ export default function PlatformOwnerAccess() {
     mountedCredential.current &&
     mountedCredential.current === lastCredential.current ? (
       <div hidden={status !== 'allowed'}>
+        {onGuest && <button className="block p-3 mx-auto" onClick={onGuest}>Гость</button>}
         <Suspense fallback={loading}>
           <Screens
             key={mountedCredential.current}

@@ -1,0 +1,153 @@
+import axios from 'axios';
+
+export const guestRoot = '/api/guest-cabinet';
+export const supportRoot = '/api/guest-cabinet-support';
+
+export interface Night {
+  id: string;
+  businessDate: string;
+  timezone: string;
+  title: string | null;
+  startsAt: string;
+  endsAt: string;
+  cutoffAt: string;
+}
+
+export interface Booking {
+  id: string;
+  nightId: string | null;
+  businessDate: string | null;
+  timezone: string;
+  startsAt: string;
+  endsAt: string;
+  tableNumber: number;
+  hallName: string | null;
+  guests: number;
+  status: string;
+  upcoming: boolean;
+  arrivalAt: string | null;
+  waitUntil: string | null;
+  retentionMinutes?: number | null;
+  waitExtended?: boolean;
+  waitingExpired?: boolean;
+  bookingName?: string | null;
+  entryStatus?: string | null;
+  minDeposit: string;
+  agreementMinor: string | null;
+  receivedMinor: string;
+  canCancel: boolean;
+}
+
+export interface Home {
+  clubId: string;
+  name: string;
+  description?: string | null;
+  address: string | null;
+  timezone: string;
+  guestName: string | null;
+  username: string | null;
+  guestId: string;
+  supportReady: boolean;
+  loyaltyAvailable?: boolean;
+  holdMinutes: number;
+  retentionMinutes: number;
+  nights: Night[];
+  bookings: Booking[];
+}
+
+export interface Table {
+  id: string;
+  label: string;
+  tableNumber: number;
+  available: boolean;
+  capacity: number;
+  minDeposit: string;
+  x: number | null;
+  y: number | null;
+}
+
+export interface Hall {
+  id: string;
+  name: string;
+  layoutRevision: string;
+  plan: { sha256: string } | null;
+  tables: Table[];
+}
+
+export interface Floor {
+  night: Night;
+  halls: Hall[];
+}
+
+export interface Hold {
+  id: string;
+  expiresAt: string;
+  minDeposit: string;
+  tableId: string;
+  retentionMinutes: number;
+  night: Night;
+}
+
+const transport = axios.create({ timeout: 12000 });
+export function guestApi(credential: string) {
+  return async function request<T>(
+    url: string,
+    options: {
+      method?: 'POST';
+      data?: unknown;
+      signal?: AbortSignal;
+      key?: string;
+    } = {},
+  ): Promise<T> {
+    const response = await transport.request<T>({
+      url,
+      method: options.method ?? 'GET',
+      data: options.data,
+      signal: options.signal,
+      headers: {
+        'X-Telegram-Init-Data': credential,
+        ...(options.key ? { 'Idempotency-Key': options.key } : {}),
+      },
+    });
+    return response.data;
+  };
+}
+
+export function loadPlan(credential: string, url: string, signal: AbortSignal) {
+  return transport.get<Blob>(url, {
+    signal,
+    responseType: 'blob',
+    headers: { 'X-Telegram-Init-Data': credential },
+  }).then(({ data }) => data);
+}
+
+export function errorStatus(error: unknown) {
+  return axios.isAxiosError(error) ? error.response?.status : undefined;
+}
+
+export function errorCode(error: unknown): string | undefined {
+  if (!axios.isAxiosError(error)) return undefined;
+  const data = error.response?.data;
+  return data?.code ?? data?.error?.code;
+}
+
+export function guestError(error: unknown): string {
+  switch (errorCode(error)) {
+    case 'hold_expired': return 'Время оформления истекло. Выберите стол снова.';
+    case 'active_hold': return 'У вас уже есть удержание. Вернитесь к оформлению или дождитесь окончания его срока.';
+    case 'capacity_exceeded': return 'За этим столом не поместится столько гостей.';
+    case 'outside_arrival_window': return 'Выберите будущее время в пределах этой ночи.';
+    case 'table_not_available': return 'Стол или условия брони изменились. Обновите список столов.';
+    case 'arrival_correction_required': return 'Эта отметка исправлена. Восстановление доступно через историю посещений.';
+    case 'version_conflict': return 'Данные изменились. Обновите раздел перед повторным действием.';
+    case 'invalid_state': return 'Действие больше недоступно. Откройте актуальные данные.';
+    case 'validation_error': return 'Проверьте введённые данные.';
+    case 'support_ticket_closed': return 'Обращение закрыто. Для нового вопроса создайте обращение.';
+  }
+  switch (errorStatus(error)) {
+    case 401: return 'Откройте мини-приложение заново из Telegram.';
+    case 403: return 'Действие недоступно.';
+    case 404: return 'Клуб, ночь или запись недоступны.';
+    default: return 'Не удалось получить ответ. Проверьте связь и повторите.';
+  }
+}

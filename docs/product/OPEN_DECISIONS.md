@@ -216,29 +216,29 @@ analytics/quotas или готовая миграция. Следующие opti
 - **Depends on:** `DEC-008`.
 - **Status:** `ACCEPTED_DECISION`.
 
-## `DEC-010` — GuestList MVP: names, links или оба
+## `DEC-010` — поиск по имени и персональные приглашения
 
-- **Context:** backend поддерживает bulk names и invitations, но UI не canonical.
-- **Source tension:** оба варианта заявлены как желаемые.
-- **Code tension:** оба API-фрагмента есть; единый Night Pass отсутствует.
-- **Options:** (A) names/search only; (B) invitation links only; (C) оба, через один list/entry model.
-- **Recommendation:** C, но первый UI increment — names/search; invitation включить только вместе с unified pass.
-- **Consequences:** A быстрее для входа, но без self-service; B исключает гостей без bot activation; C требует ясной dedup identity.
+- **Решение владельца от 2026-11-28:** основной вход по спискам — поиск по ФИО.
+  Электронное персональное приглашение может дополнительно предъявляться через QR.
+- **Инвариант:** оба способа относятся к тому же посещению операционной ночи.
+  Привязка к аккаунту, сроки, отзыв, перевыпуск и доставка приняты в DEC-020.
 - **Depends on:** `DEC-008`.
-- **Blocks:** `DEC-011`, `DEC-020`.
-- **Status:** `DECISION_REQUIRED`.
+- **Status:** `ACCEPTED_DECISION`.
 
-## `DEC-011` — Night Pass format и rotation
+## `DEC-011` — граница Night Pass и ручного входа
 
-- **Context:** current code выдаёт booking, guest-list и promoter invitation QR разными codecs.
-- **Source tension:** один live Night Pass на пользователя/ночь.
-- **Code tension:** QR TTL/rotation primitives есть, canonical subject/user-night pass нет.
-- **Options:** (A) signed opaque user+night token; (B) server-stored random one-time/rotating token; (C) signed token, разрешаемый server-side к canonical pass record.
-- **Recommendation:** C с короткоживущим display token и стабильным server-side pass ID; повторный scan возвращает existing outcome.
-- **Consequences:** A проще, но revoke/forward controls слабее; B требует online DB; C требует both DB and key rotation, но объединяет sources.
-- **Depends on:** `DEC-008`, `DEC-010`, `DEC-020`.
-- **Blocks:** `DEC-013`, `DEC-018`, `DEC-021`.
-- **Status:** `DECISION_REQUIRED`.
+- **Решение владельца от 2026-11-28:** для бронирования стола используется имя в
+  брони или номер стола. Гостевая карточка не выдаёт QR. Обязательный Night Pass
+  исключён из броней и входа.
+- **Внутренний контракт:** одно посещение для идентифицированного гостя на клуб
+  и каноническую ночь, с сохранением связей брони, приглашения и промоутера.
+  Вход и посадка фиксируются раздельно.
+- **QR персонального приглашения:** дополнительный способ входа. Формат,
+  ротация и доставка подчиняются DEC-020.
+- **Уточнение 2026-11-29:** «Мои ночи» показывает только подтверждённый вход,
+  достоверно привязанный к аккаунту. Совпадение ФИО недостаточно.
+  Уполномоченная корректировка меняет историю с сохранением аудита.
+- **Status:** `ACCEPTED_DECISION`.
 
 ## `DEC-012` — financial shift MVP
 
@@ -252,29 +252,32 @@ analytics/quotas или готовая миграция. Следующие opti
 - **Blocks:** none.
 - **Status:** `DECISION_REQUIRED`.
 
-## `DEC-013` — loyalty timing
+## `DEC-013` — первый выпуск лояльности
 
-- **Context:** visits/badges/coupons exist; raffles/table loyalty incomplete; table seating can create a `TABLE_DEPOSIT` visit before entrance; отдельный current `mysteryEligible` flag отсутствует в source.
-- **Source tension:** source включает stamps, early arrival, badges, raffles и table loyalty, но не mystery mechanic.
-- **Code tension:** entrance check-in creates visits, but `AdminTableOpsRoutes.markHasTableIfPossible` independently calls `VisitRepository.tryCheckIn`; unique visit storage therefore does not guarantee entrance-first ordering.
-- **Options:** (A) ship stamps/early/badges after check-in first; (B) wait for complete gamification suite; (C) defer all loyalty.
-- **Recommendation:** A только после unified check-in/Night Pass closes the table-seating bypass; raffles и table loyalty позже; mystery не включать без отдельного решения.
-- **Consequences:** A даёт маленький complete loop, но требует запретить stamp/progress до accepted entrance outcome; B/C откладывают guest retention surface.
-- **Depends on:** `DEC-008`, `DEC-011`, `DEC-021`.
-- **Blocks:** `DEC-022`.
-- **Status:** `DECISION_REQUIRED`.
+- **Принято владельцем 2026-11-29.** У каждого клуба своя программа и дата
+  запуска. Один штамп начисляется за подтверждённое посещение канонической
+  ночи. Ранний вход учитывается по настройкам соответствующей ночи.
+- **Первые бейджи:** «Первый визит» и «Первый ранний приход». Исправление
+  отметки пересчитывает результат. Повторный вход, сканирование и посадка
+  сами по себе не дают дополнительных штампов.
+- **Отдельные решения:** материальные награды, скидки, подарки, обмен
+  штампов, розыгрыши и накопления по столам требуют утверждения.
+- **Depends on:** `DEC-008`, `DEC-011`.
+- **Status:** `ACCEPTED_DECISION`.
 
-## `DEC-014` — DJ/music timing
+## `DEC-014` — музыкальные релизы клуба
 
-- **Context:** backend music implementation unexpectedly broad, UI/role/donations incomplete.
-- **Source tension:** music is one of core blocks and guest sections.
-- **Code tension:** files/playlists/likes/battles/track-of-night wired; DJ role/canonical UI absent.
-- **Options:** (A) include read-only published music early; (B) full DJ module before guest launch; (C) defer music entirely.
-- **Recommendation:** A after core guest entry; retain backend, defer DJ authoring/donations.
-- **Consequences:** B expands RBAC/storage/moderation; C leaves valuable backend unused but reduces first-slice scope.
+- **Принято владельцем 2026-11-29.** Гость слушает опубликованные треки и
+  DJ-сеты открытого клуба. Бронь или факт входа для прослушивания не нужны.
+- **Полномочия:** управляющий клуба подтверждает права и отвечает за
+  публикацию. Загрузка и публикация могут делегироваться явно в клубе.
+  Гость видит обложку, произведение, исполнителя, плеер и привязку к
+  операционной ночи при её наличии.
+- **Первый выпуск:** загрузка → подтверждение прав и публикация →
+  воспроизведение. Голосования, платные механики и донаты зависят от
+  утверждения дальнейшего объёма.
 - **Depends on:** `DEC-004`, `DEC-009`.
-- **Blocks:** none.
-- **Status:** `DECISION_REQUIRED`.
+- **Status:** `ACCEPTED_DECISION`.
 
 ## `DEC-015` — Guest Mode timing
 
@@ -361,17 +364,20 @@ analytics/quotas или готовая миграция. Следующие opti
 - **Blocks:** none.
 - **Status:** `DECISION_REQUIRED`.
 
-## `DEC-020` — meaning and delivery of internal/external invitations
+## `DEC-020` — персональные приглашения и доставка
 
-- **Context:** source asks iBota to offer internal/external invitations without defining either channel.
-- **Source tension:** both variants are named, but eligibility, consent and fallback are unspecified.
-- **Code tension:** current domain stores `TELEGRAM`/`EXTERNAL` and can issue links/tokens, but there is no accepted mapping to source terminology or canonical UI.
-- **Options:** (A) internal = direct Telegram delivery only to a known, eligible bot user; external = promoter-shared deeplink/QR; (B) both are shareable artifacts with different analytics labels; (C) one channel in MVP.
-- **Recommendation:** A, with explicit opt-in/eligibility and external fallback; this is a proposal, not accepted semantics.
-- **Consequences:** A needs user-resolution and delivery-failure handling; B weakens the distinction; C narrows the source flow.
-- **Depends on:** `DEC-010`.
-- **Blocks:** `DEC-011`, `DEC-018`.
-- **Status:** `DECISION_REQUIRED`.
+- **Принято владельцем 2026-11-29.** Основной канал — персональная ссылка
+  промоутера или уполномоченного сотрудника клуба. Telegram-доставка
+  известному пользователю допускается как дополнительный канал при
+  отдельном полномочии.
+- **Владение:** принятие привязывает приглашение к аккаунту. Гость видит
+  свои приглашения, клуб, ночь, условия и текущий статус. Срок ограничен
+  концом канонической ночи или явно заданным более ранним моментом.
+- **Управление:** создатель с действующим полномочием и управляющий
+  клуба могут отзывать и перевыпускать. Перевыпуск аннулирует старую
+  ссылку. Поиск по ФИО остаётся основным, QR приглашения — дополнительным.
+- **Depends on:** `DEC-010`, `DEC-011`.
+- **Status:** `ACCEPTED_DECISION`.
 
 ## `DEC-021` — entrance outcome taxonomy and denial reason
 
@@ -382,7 +388,9 @@ analytics/quotas или готовая миграция. Следующие opti
 - **Recommendation:** A because it reuses current primitives while separating entrance from table state.
 - **Consequences:** A requires validation/migration of nullable reasons; B loses operational detail; C complicates analytics and integrations.
 - **Depends on:** `DEC-004`, `DEC-005`, `DEC-011`.
-- **Blocks:** `DEC-013`, `DEC-022`.
+- **Blocks:** `DEC-022`. Утверждённый первый выпуск истории и штампов
+  использует подтверждённый вход и аудируемую корректировку. Таксономия
+  отказов остаётся отдельным решением.
 - **Status:** `DECISION_REQUIRED`.
 
 ## `DEC-022` — raffle condition catalogue
@@ -490,6 +498,10 @@ analytics/quotas или готовая миграция. Следующие opti
   - Message body остаётся в ticket thread.
   - Message body не дублируется в audit payload.
 - **Consequences:** первый slice получает guest-selected taxonomy, bounded four-state lifecycle, explicit support permissions и audit contract; `WAITING`, escalation/automation/priority/SLA и все AI support functions остаются вне slice, а current code требует отдельной migration и end-to-end implementation.
+- **Уточнение владельца от 2026-11-28:** в актуальной модели три отдельных
+  полномочия назначаются активным `CLUB_MANAGER` и `FLOOR_MANAGER` в точном
+  scope клуба. Каждое право имеет независимый отзыв. Платформенные,
+  сетевые и глобальные роли автоматически их не получают.
 - **Depends on:** `DEC-004`, `DEC-005`, `DEC-007`, `DEC-017`.
 - **Blocks:** none.
 - **Status:** `ACCEPTED_DECISION`.

@@ -271,17 +271,17 @@ The historical CLB-126 evidence closes the local support transport finding; it d
 - **Included IDs:** `CAL-001`–`CAL-005`, `CAT-001`–`CAT-003`, `BKG-001`–`BKG-007`, `HOLD-001`–`HOLD-004`, `TOPS-005`, `RBAC-004`.
 - **Dependencies:** first deliver the calendar adapter/API and minimum club/night/table navigation as a bounded prerequisite within this phase; retain or explicitly replace the currently selected DB booking route; reconcile A3/React DTO; one-active-HOLD invariant; lifecycle/cancellation policy; deposit display policy.
 - **Acceptance boundary:** one user/one active HOLD; atomic table lock; defined TTL; confirm/cancel/no-show/manager extension; restart durability; one consistent DTO; shadowed A3 registration removed or intentionally reworked after decision.
-- **Excluded scope:** online payment unless explicitly selected; iBota; Night Pass beyond a temporary internal booking reference.
+- **Excluded scope:** online payment unless explicitly selected; iBota; a guest-facing booking QR or mandatory pass.
 - **Staging smoke:** two users race one table; one user attempts two holds; TTL expiry; repeat idempotency key; confirm; cancel; manager extension; restart; cutoff boundary across TZ/overnight.
 - **Decision prerequisites:** `DEC-008`, `DEC-009`, `DEC-018`.
 
-### Phase 3 — Unified Night Pass, GuestList and entrance
+### Phase 3 — Guest lists, entrance and unified visits
 
 - **Category:** Product rework + new identity consolidation.
-- **User outcome:** promoter adds/invites guests; each guest sees one pass; Host scans/searches once; attendance and stamp are deduplicated.
+- **User outcome:** сотрудник находит бронь по имени или номеру стола, гостя в списке — по ФИО. QR персонального приглашения дополняет поиск. Одно посещение объединяет известные источники.
 - **Included IDs:** `GL-001`–`GL-003`, `GL-006`, `PASS-001`–`PASS-004`, `CHK-001`–`CHK-003`, `CHK-005`–`CHK-007`, `LOY-001`, `SEC-004`–`SEC-006`, `UX-002`.
-- **Dependencies:** canonical operational night; canonical user identity; pass record/rotation; consolidate check-in routes; staff role mapping; eliminate or gate the `TABLE_DEPOSIT` visit creation path until accepted entrance outcome.
-- **Acceptance boundary:** names and invitations resolve to one user/night pass; repeat/alternate-source scans return existing outcome; search and accepted arrival/denied taxonomy work; visit is created once only after accepted entrance check-in; table seating before entrance cannot create stamp/progress; no second QR is displayed.
+- **Dependencies:** canonical operational night; canonical user identity; optional invitation QR policy; consolidate check-in routes; staff role mapping; eliminate or gate the `TABLE_DEPOSIT` visit creation path until accepted entrance outcome.
+- **Acceptance boundary:** names, bookings and invitations resolve to the same internal visit per guest and club night; repeat/alternate-source searches and scans return existing outcome; search and accepted arrival/denied taxonomy work; visit is created once only after accepted entrance check-in; table seating before entrance cannot create stamp/progress; no second QR is displayed.
 - **Excluded scope:** AI list import, raffle, full offline sync beyond defined manual journal.
 - **Staging smoke:** bulk names; single entry; internal/external invite; booking+list same user; rotating/expired/forwarded token; repeat scans; ARRIVED/LATE/DENIED; table-seat-before-scan produces no visit/stamp; scan-after-table creates one visit; manual search and recovery journal.
 - **Decision prerequisites:** `DEC-004`–`DEC-006`, `DEC-010`, `DEC-011`, `DEC-018`, `DEC-020`, `DEC-021`.
@@ -299,14 +299,20 @@ The historical CLB-126 evidence closes the local support transport finding; it d
 
 ### Phase 5 — Guest retention and content
 
-- **Category:** Reuse with product completion.
-- **User outcome:** confirmed attendance produces understandable progress; guest can consume moderated music/content.
-- **Included IDs:** `LOY-001`–`LOY-007`, `MUS-001`–`MUS-007`, remaining `CAT-002`, `UX-001` sections.
-- **Dependencies:** unified entrance-first check-in with table-seating bypass closed; canonical guest navigation; DJ/moderation/payment decisions; accepted mystery and playlists/favourites boundaries применяются только через отдельные future-phase placements ниже.
-- **Acceptance boundary:** first sub-slice may be stamps/early/badges/My Nights; published music may be read-only. Raffles/table loyalty/donations enter only with separate accepted scope.
-- **Excluded scope:** AI assistant, paid music support unless payment decision covers it.
-- **Staging smoke:** duplicate check-in produces one stamp; early threshold override; badge fingerprint retry; Russian names; published/unpublished file visibility; like/vote idempotency.
-- **Decision prerequisites:** `DEC-013`, `DEC-014`, `DEC-022`, payment portion of `DEC-009`.
+- **Первый утверждённый объём:** «Мои ночи», клубная дата запуска, один штамп
+  за подтверждённую ночь, ранний приход, два первых бейджа; каталог
+  опубликованных треков и DJ-сетов, путь загрузки, права и публикация.
+- **Данные и полномочия:** check-in привязан к канонической ночи и аккаунту.
+  Посадка и старый `TABLE_DEPOSIT` не начисляют штампы. Исправление доступно
+  уполномоченному сотруднику и пересчитывает гостевой результат.
+- **Локальная приёмка:** два способа входа дают один результат; исправление
+  меняет историю и бейджи; чужой клуб и чужие записи недоступны; черновик
+  музыкального релиза и снятый релиз закрыты гостю; опубликованный файл
+  воспроизводится в гостевой Mini App.
+- **Дальнейший объём:** дополнительный музыкальный интерактив, донаты,
+  розыгрыши и материальные поощрения требуют отдельных решений.
+- **Decision prerequisites:** [DEC-011/013/014/020](OPEN_DECISIONS.md),
+  [принятый контракт](PRODUCT_SPEC.md#guest-program-20261129).
 
 ### Phase 6 — Communications and role analytics
 

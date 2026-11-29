@@ -39,17 +39,17 @@ import java.nio.file.Files
 import java.time.Clock
 import java.time.Instant
 
-private const val MAX_AUDIO_SIZE_BYTES = 50L * 1024 * 1024
-private const val MAX_COVER_SIZE_BYTES = 5L * 1024 * 1024
-private const val MULTIPART_OVERHEAD_BYTES = 256L * 1024
-private val AUDIO_CONTENT_TYPES =
+internal const val MAX_AUDIO_SIZE_BYTES = 50L * 1024 * 1024
+internal const val MAX_COVER_SIZE_BYTES = 5L * 1024 * 1024
+internal const val MULTIPART_OVERHEAD_BYTES = 256L * 1024
+internal val AUDIO_CONTENT_TYPES =
     setOf(
         ContentType.Audio.MPEG,
         ContentType.Audio.OGG,
         ContentType("audio", "mp4"),
         ContentType("audio", "aac"),
     )
-private val COVER_CONTENT_TYPES =
+internal val COVER_CONTENT_TYPES =
     setOf(
         ContentType.Image.PNG,
         ContentType.Image.JPEG,

@@ -24,6 +24,8 @@ class JdbcClientOnboardingRepository(
     private val configuredOwnerId: Long?,
     private val clock: Clock = Clock.systemUTC(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val phoneCipher: com.example.bot.data.privacy.PhoneCipher? = null,
+    private val publishedGuestClubId: Long? = null,
 ) : ClientOnboardingRepository {
     override suspend fun read(
         actor: OnboardingActor,
@@ -71,6 +73,8 @@ class JdbcClientOnboardingRepository(
                         sql.user(actor.telegramUserId)?.long("id"),
                         configuredOwnerId,
                         clock,
+                        phoneCipher = phoneCipher,
+                        publishedGuestClubId = publishedGuestClubId,
                     )
                 val invitations = InvitationOperations(session)
                 val applications = ApplicationOperations(session)
@@ -195,7 +199,7 @@ class JdbcClientOnboardingRepository(
                             }
                         sql.lockActor(userId)
                         val session =
-                            OnboardingSession(sql, actor, userId, configuredOwnerId, clock, keyHash)
+                            OnboardingSession(sql, actor, userId, configuredOwnerId, clock, keyHash, phoneCipher)
                         val existing =
                             sql.row(
                                 "SELECT * FROM client_commands WHERE actor_user_id=? AND " +

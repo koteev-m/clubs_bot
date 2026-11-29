@@ -254,7 +254,7 @@ internal class CanonicalBookingCheckin(
                         actorRole = actor.role,
                         entryType = CheckinSubjectType.BOOKING.name,
                         firstCheckinAt = now,
-                        effectiveEarlyCutoffAt = earlyCutoff(sql, clubId, night.legacyStart),
+                        effectiveEarlyCutoffAt = visitEarlyCutoff(sql, clubId, night.legacyStart),
                     ),
                     now,
                     hasTable = true,
@@ -289,24 +289,6 @@ internal class CanonicalBookingCheckin(
             CanonicalCheckinResult.Rejected.ALREADY_ADMITTED
         }
     }
-
-    private fun earlyCutoff(
-        sql: OnboardingSql,
-        clubId: Long,
-        legacyStart: Instant,
-    ): Instant? =
-        sql
-            .row(
-                "SELECT early_cutoff_at FROM operational_night_overrides WHERE club_id=? AND night_start_utc=?",
-                clubId,
-                legacyStart,
-            )?.takeIf { it["early_cutoff_at"] != null }
-            ?.instant("early_cutoff_at")
-            ?: sql
-                .row("SELECT early_window_minutes FROM club_gamification_settings WHERE club_id=?", clubId)
-                ?.get("early_window_minutes")
-                ?.toLong()
-                ?.let { legacyStart.plus(it, ChronoUnit.MINUTES) }
 
     private fun auditAdmission(
         checkin: CheckinRecord,
@@ -351,3 +333,21 @@ internal class CanonicalBookingCheckin(
         val guestId: Long,
     )
 }
+
+internal fun visitEarlyCutoff(
+    sql: OnboardingSql,
+    clubId: Long,
+    legacyStart: Instant,
+): Instant? =
+    sql
+        .row(
+            "SELECT early_cutoff_at FROM operational_night_overrides WHERE club_id=? AND night_start_utc=?",
+            clubId,
+            legacyStart,
+        )?.takeIf { it["early_cutoff_at"] != null }
+        ?.instant("early_cutoff_at")
+        ?: sql
+            .row("SELECT early_window_minutes FROM club_gamification_settings WHERE club_id=?", clubId)
+            ?.get("early_window_minutes")
+            ?.toLong()
+            ?.let { legacyStart.plus(it, ChronoUnit.MINUTES) }

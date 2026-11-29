@@ -1,11 +1,15 @@
 package com.example.bot.routes
 
 import com.example.bot.clubs.ClubsRepository
+import com.example.bot.data.client.onboarding.GuestCabinetRepository
+import com.example.bot.data.client.onboarding.GuestSupportScope
+import com.example.bot.data.client.onboarding.OnboardingFailure
 import com.example.bot.data.security.PermissionCode
 import com.example.bot.data.security.PermissionCodes
 import com.example.bot.data.security.Role
 import com.example.bot.data.security.UserRepository
 import com.example.bot.data.security.UserRolePermissionRepository
+import com.example.bot.data.support.CabinetSupportAuthentication
 import com.example.bot.http.ErrorCodes
 import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.http.respondError
@@ -45,6 +49,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.util.AttributeKey
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
 import kotlin.coroutines.cancellation.CancellationException
@@ -187,12 +192,31 @@ fun Application.supportRoutes(
     supportReplyDeliveryService: SupportReplyDeliveryService,
     opsPublisher: OpsNotificationPublisher = NoopOpsNotificationPublisher,
     botTokenProvider: () -> String = miniAppBotTokenProvider(),
+    publishedCabinet: GuestCabinetRepository? = null,
 ) {
-    if (isProdLikeProfile()) rejectMiniAppInitDataQuery("/api/support")
+    val prefix = if (publishedCabinet == null) "/api/support" else "/api/guest-cabinet-support"
+    if (publishedCabinet != null || isProdLikeProfile()) rejectMiniAppInitDataQuery(prefix)
     routing {
-        route("/api/support") {
+        route(prefix) {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false) { botTokenProvider() }
+
+            val publishedClub = io.ktor.util.AttributeKey<GuestSupportScope>("published.support.club")
+            if (publishedCabinet != null) {
+                intercept(ApplicationCallPipeline.Plugins) {
+                    try {
+                        call.attributes.put(publishedClub, publishedCabinet.supportAccess(call.guestActor()))
+                    } catch (_: OnboardingFailure) {
+                        call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+                        finish()
+                        return@intercept
+                    }
+                    val authenticatedAt = call.attributes[MiniAppUserKey].authenticatedAt
+                    if (authenticatedAt != null) {
+                        withContext(CabinetSupportAuthentication(authenticatedAt)) { proceed() }
+                    }
+                }
+            }
 
             post("/tickets") {
                 val request =
@@ -209,6 +233,13 @@ fun Application.supportRoutes(
                     return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
                 }
 
+                val published = call.attributes.getOrNull(publishedClub)
+                if (published != null && published.clubId != clubId) {
+                    return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+                }
+                if (published != null && !published.canCreate) {
+                    return@post call.respondError(HttpStatusCode.ServiceUnavailable, ErrorCodes.invalid_state)
+                }
                 val userId =
                     call.userIdOrNull(userRepository)
                         ?: return@post call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
@@ -334,6 +365,9 @@ fun Application.supportRoutes(
                     }
 
                     is SupportServiceResult.Failure -> {
+                        if (publishedCabinet != null && result.error == SupportServiceError.TicketForbidden) {
+                            return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.support_ticket_not_found)
+                        }
                         val (status, code) = mapSupportError(result.error)
                         call.respondError(status, code)
                     }
@@ -365,6 +399,25 @@ fun Application.supportRoutes(
                             permission = PermissionCodes.SUPPORT_STATUS_MANAGE,
                             action = "clubs_take_capabilities",
                         ) ?: return@get
+                    val published = call.attributes.getOrNull(publishedClub)
+                    if (published != null) {
+                        val (id, name) = published
+                        val clubs =
+                            if (id in permittedClubIds) {
+                                listOf(
+                                    SupportStaffClubResponse(
+                                        id,
+                                        name,
+                                        id in replyClubIds,
+                                        id in takeClubIds,
+                                        id in takeClubIds,
+                                    ),
+                                )
+                            } else {
+                                emptyList()
+                            }
+                        return@get call.respond(HttpStatusCode.OK, clubs)
+                    }
                     val clubs =
                         call.loadPermittedSupportClubsOrRespond(
                             repository = clubsRepository,
@@ -380,6 +433,10 @@ fun Application.supportRoutes(
                 requireSupportUser(userRepository)
                 get {
                     val clubId = call.parseCanonicalQueryIdOrRespond("clubId", "list") ?: return@get
+                    val published = call.attributes.getOrNull(publishedClub)
+                    if (published != null && published.clubId != clubId) {
+                        return@get call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+                    }
                     val statusRaw = call.request.queryParameters["status"]
                     val status = statusRaw?.let { TicketStatus.fromWire(it) }
                     if (statusRaw != null && status == null) {

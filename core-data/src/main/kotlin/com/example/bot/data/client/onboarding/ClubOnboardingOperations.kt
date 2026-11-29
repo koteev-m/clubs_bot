@@ -139,6 +139,8 @@ internal class ClubOnboardingOperations(
             put("version", association.getValue("profile_version"))
             put("savedAt", association["profile_saved_at"]?.let { association.instant("profile_saved_at").toString() })
             put("permissions", strings(permissions))
+            val guestProgram = session.guestProgramCapabilities(clientId, clubId)
+            if (guestProgram.isNotEmpty()) put("guestProgramPermissions", strings(guestProgram.sorted()))
             session.businessRole(clientId, clubId)?.let { put("businessRole", it) }
             put(
                 "canPreviewBooking",

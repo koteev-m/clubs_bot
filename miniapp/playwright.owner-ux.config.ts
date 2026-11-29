@@ -16,6 +16,8 @@ export default defineConfig({
     'client-guest-booking-preview.spec.ts',
     'owner-setup.spec.ts',
     'owner-profile-access.spec.ts',
+    'guest-cabinet-dist.spec.ts',
+    'guest-program-dist.spec.ts',
   ],
   outputDir: join(tmpdir(), `clubs-owner-ux-${randomUUID()}`),
   use: {
