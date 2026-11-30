@@ -9,12 +9,14 @@ import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.data.music.GuestMusicRepository
 import com.example.bot.data.music.MusicAssetRepositoryImpl
+import com.example.bot.data.privacy.JdbcLegacyClubAccess
 import com.example.bot.data.privacy.PhoneCipher
 import com.example.bot.data.security.ExposedUserRepository
 import com.example.bot.data.support.CabinetSupportPermissions
 import com.example.bot.data.support.SupportRepository
 import com.example.bot.data.support.SupportServiceImpl
 import com.example.bot.plugins.installJsonErrorPages
+import com.example.bot.plugins.installPrivateClubContainment
 import com.example.bot.support.SupportReplyDeliveryServiceImpl
 import com.example.bot.support.SupportReplyTelegramGateway
 import com.example.bot.webapp.TEST_BOT_TOKEN
@@ -149,6 +151,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
             val clock = Clock.fixed(guestTime, ZoneOffset.UTC)
             install(ContentNegotiation) { json() }
             installJsonErrorPages()
+            installPrivateClubContainment(JdbcLegacyClubAccess(source)) { null }
             val cipher = PhoneCipher("disposable checkout fixture key")
             val clubId = fixture.club.toLong()
             val cabinet =

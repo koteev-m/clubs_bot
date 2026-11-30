@@ -2,8 +2,10 @@ package com.example.bot.routes
 
 import com.example.bot.data.client.ClientAudience
 import com.example.bot.data.client.onboarding.GuestPublication
+import com.example.bot.guestPublication
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.async
@@ -15,15 +17,77 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.HexFormat
 import java.util.UUID
 import javax.sql.DataSource
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val ENTRY = "/api/guest-cabinet/entry"
 private const val HOME = "/api/guest-cabinet"
+private const val PLAN_PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII="
 
 open class GuestCatalogueRoutesTest : GuestCabinetRoutesFixture() {
+    @Test
+    fun `stage owner can open the only published working club from the signed catalogue`() =
+        database { source ->
+            val fixture = prepare(source)
+            val publication = guestPublication("OPEN", fixture.other, fixture.club, null, null, "stage", "stage")
+            withGuestApp(source, fixture, publication = publication) {
+                val club = ok(ENTRY, OWNER).clubIds().single()
+                assertEquals(fixture.club, club)
+                assertEquals(club, ok("$HOME?club=$club", OWNER).string("clubId"))
+                assertEquals(club, ok("$HOME?club=$club", FOREIGN).string("clubId"))
+                assertEquals(HttpStatusCode.Unauthorized, client.get("$HOME?club=$club").status)
+                assertEquals(HttpStatusCode.NotFound, requestAs("$HOME?club=${fixture.other}", OWNER).status)
+            }
+        }
+
+    @Test
+    fun `signed hall plan stays bound to its published club and saved revision`() =
+        database { source ->
+            val fixture = prepare(source)
+            val hall = source.scalar("SELECT id FROM halls WHERE club_id=${fixture.club}")
+            val revision = source.scalar("SELECT layout_revision FROM halls WHERE id=$hall")
+            val image = Base64.getDecoder().decode(PLAN_PNG)
+            val sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(image))
+            source.connection.use { connection ->
+                connection
+                    .prepareStatement(
+                        "INSERT INTO hall_plans(hall_id,bytes,content_type,sha256,size_bytes) VALUES (?,?,'image/png',?,?)",
+                    ).use { insert ->
+                        insert.setLong(1, hall.toLong())
+                        insert.setBytes(2, image)
+                        insert.setString(3, sha256)
+                        insert.setInt(4, image.size)
+                        insert.executeUpdate()
+                    }
+            }
+            val publication = GuestPublication(setOf(fixture.club.toLong(), fixture.other.toLong()))
+            withGuestApp(source, fixture, publication = publication) {
+                val plan = "/halls/$hall/plan"
+                val original = "$HOME/clubs/${fixture.club}$plan"
+                val query = "revision=$revision&sha256=$sha256"
+                assertEquals(HttpStatusCode.Unauthorized, client.get("$original?$query").status)
+                val response = requestAs("$original?$query", CABINET_GUEST)
+                assertEquals(HttpStatusCode.OK, response.status)
+                assertContentEquals(image, response.bodyAsBytes())
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("$HOME/clubs/${fixture.other}$plan?$query", CABINET_GUEST).status,
+                )
+                val staleRevision = revision.toLong() + 1
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("$original?revision=$staleRevision&sha256=$sha256", CABINET_GUEST).status,
+                )
+            }
+        }
+
     @Test
     fun `signed catalogue spans clients while the direct link and network remain scoped`() =
         database { source ->
