@@ -273,7 +273,7 @@ private val CHECKIN_HTML = """
           div.innerHTML =
             '<div><b>' + b.clubName + '</b> • ' + dt + '</div>' +
             '<div class="muted">' + (b.eventTitle || '') + '</div>' +
-            '<div>Стол <b>#' + b.tableNumber + '</b> • Гостей: <b>' + b.guestsCount + '</b></div>' +
+            '<div>Стол <b>#' + b.tableNumber + '</b> • Гостей: <b>'  + (b.guestsCount ?? '—') + '</b></div>' +
             '<div class="muted">Итого депозит: ' + fmtMoney(b.totalDeposit) + ' • Статус: ' + b.status + '</div>';
           list.appendChild(div);
         });
@@ -743,7 +743,7 @@ private object Bookings : Table("bookings") {
     val phoneHash = varchar("phone_hash", 64).nullable()
     val anonymizedAt = timestamptz("anonymized_at").nullable()
     val promoterUserId = long("promoter_user_id").nullable()
-    val guestsCount = integer("guests_count")
+    val guestsCount = integer("guests_count").nullable()
     val minDeposit = decimal("min_deposit", 12, 2)
     val totalDeposit = decimal("total_deposit", 12, 2)
     val slotStart = timestamptz("slot_start")
@@ -793,7 +793,7 @@ private object Bookings : Table("bookings") {
     val eventId: Long,
     val tableId: Long,
     val tableNumber: Int,
-    val guestsCount: Int,
+    val guestsCount: Int?,
     val minDeposit: String,
     val totalDeposit: String,
     val qrSecret: String,
@@ -805,7 +805,7 @@ private object Bookings : Table("bookings") {
     val eventTitle: String?,
     val eventStartAt: String,
     val tableNumber: Int,
-    val guestsCount: Int,
+    val guestsCount: Int?,
     val totalDeposit: String,
     val status: String
 )
@@ -906,7 +906,7 @@ private fun randomHex(bytes: Int = 32): String {
 internal fun buildNotifyText(b: BookingCreated, tgUserId: Long, user: String?, display: String?): String = """
 <b>Новая бронь</b>
 Стол: <b>#${b.tableNumber}</b>
-Гостей: <b>${b.guestsCount}</b>
+Гостей: <b>${b.guestsCount ?: "—"}</b>
 Мин. депозит: <b>${b.minDeposit}</b>
 Итого депозит: <b>${b.totalDeposit}</b>
 

@@ -1,5 +1,6 @@
 package com.example.bot.routes
 
+import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingFailure
 import com.example.bot.data.music.GuestMusicDraft
 import com.example.bot.data.music.GuestMusicFile
@@ -36,6 +37,7 @@ private const val MUSIC_ROOT = "/api/guest-club-music"
 fun Application.guestMusicRoutes(
     repository: GuestMusicRepository,
     assets: MusicAssetRepository,
+    requireGuestAccess: (OnboardingActor) -> Unit = {},
     botTokenProvider: () -> String,
 ) {
     rejectMiniAppInitDataQuery(MUSIC_ROOT)
@@ -45,10 +47,11 @@ fun Application.guestMusicRoutes(
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = botTokenProvider)
             get {
                 call.guestReply {
+                    requireGuestAccess(guestActor())
                     respond(repository.catalogue(guestClub(), request.queryParameters["before"]?.let(::guestId)))
                 }
             }
-            musicMedia(repository, assets, staff = false)
+            musicMedia(repository, assets, staff = false, requireGuestAccess)
             route("/staff") {
                 get {
                     call.guestReply {
@@ -113,11 +116,14 @@ private fun Route.musicMedia(
     repository: GuestMusicRepository,
     assets: MusicAssetRepository,
     staff: Boolean,
+    requireGuestAccess: (OnboardingActor) -> Unit = {},
 ) {
     get("/{item}/{media}") {
         call.guestReply {
             val kind = mediaKind(parameters["media"])
-            val id = repository.asset(guestActor(), guestClub(), guestId(parameters["item"]), kind, staff)
+            val actor = guestActor()
+            requireGuestAccess(actor)
+            val id = repository.asset(actor, guestClub(), guestId(parameters["item"]), kind, staff)
             beginAuthorizedMusicTransfer()
             val source = assets.openAssetSource(id) ?: throw OnboardingFailure("not_found")
             source.use { respondClubMusic(it, kind) }

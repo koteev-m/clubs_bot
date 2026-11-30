@@ -224,10 +224,12 @@ class MyBookingsService(
             append(": #")
             append(info.tableNumber)
             append('\n')
-            append(texts.receiptGuests(lang))
-            append(": ")
-            append(info.guests)
-            append('\n')
+            info.guests?.let {
+                append(texts.receiptGuests(lang))
+                append(": ")
+                append(it)
+                append('\n')
+            }
             append(texts.myBookingsCancelAmount(lang))
             append(": ")
             append(amount)
@@ -329,7 +331,7 @@ class MyBookingsService(
         val clubId: Long,
         val clubName: String,
         val tableNumber: Int,
-        val guests: Int,
+        val guests: Int?,
         val totalMinor: Long,
         val slotStart: Instant,
         val slotEnd: Instant,

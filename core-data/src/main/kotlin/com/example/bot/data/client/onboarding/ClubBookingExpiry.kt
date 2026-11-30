@@ -20,7 +20,9 @@ internal fun OnboardingSession.expireLockedClubBookings(
         sql.rows(
             """
             SELECT b.id,b.event_id,b.slot_start,b.slot_end,b.guest_user_id,b.arrival_by,b.staff_wait_until,
-                b.total_deposit,${sql.guestRetentionColumn("b.")} AS guest_retention_minutes
+                b.total_deposit,b.staff_created,b.booking_channel,${sql.guestRetentionColumn(
+                "b.",
+            )} AS guest_retention_minutes
             FROM bookings b
             JOIN canonical_night_event_links l ON l.club_id=b.club_id AND l.event_id=b.event_id
                 AND l.legacy_start_at=b.slot_start AND l.legacy_end_at=b.slot_end
@@ -28,7 +30,7 @@ internal fun OnboardingSession.expireLockedClubBookings(
                 AND f.booking_table_id=b.table_id
             WHERE b.club_id=? AND b.status='BOOKED' AND b.staff_closed_session_id IS NULL
                 AND (b.arrival_by<=? OR b.staff_wait_until<=? OR
-                    (b.slot_end<=? AND (b.arrival_by IS NOT NULL OR b.staff_wait_until IS NOT NULL)))
+                    (b.slot_end<=? AND (b.staff_created=TRUE OR b.booking_channel='MINI_APP' OR b.arrival_by IS NOT NULL)))
             ORDER BY b.event_id,b.id
             """.trimIndent(),
             clubId,

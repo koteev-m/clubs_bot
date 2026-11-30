@@ -71,13 +71,15 @@ export type Booking = {
   guestName?: string | null;
   username?: string | null;
   phone?: string | null;
-  guests: number;
+  guests: number | null;
   arrivalBy?: string | null;
   status: string;
   entryStatus?: string | null;
   minDeposit?: string | null;
   bookingDepositMinor?: string | null;
   source?: string | null;
+  promoterId?: string | null;
+  promoterName?: string | null;
   waitUntil?: string | null;
   note?: string | null;
   conditions?: string | null;
@@ -110,6 +112,7 @@ export type Desk = {
   blocked?: string;
   halls: Hall[];
   bookings: Booking[];
+  promoters?: { id: string; name: string | null }[];
   categories: Categories;
   permissions: string[];
 };
@@ -122,7 +125,7 @@ export type Command = {
   bookingId?: string;
   sessionId?: string;
   mode?: Mode;
-  guests?: number;
+  guests?: number | null;
   note?: string;
   amountMinor?: string;
   method?: Method;
@@ -130,8 +133,10 @@ export type Command = {
   categoryVersion?: string;
   extras?: Record<string, string>;
   guestName?: string;
-  phone?: string;
-  arrivalBy?: string;
+  phone?: string | null;
+  source?: string | null;
+  promoterId?: string | null;
+  arrivalBy?: string | null;
   expectedUpdatedAt?: string;
   bookingDepositMinor?: string;
   destinationTableId?: string;

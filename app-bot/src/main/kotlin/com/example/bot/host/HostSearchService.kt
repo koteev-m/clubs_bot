@@ -22,7 +22,7 @@ data class HostSearchItem(
     val bookingId: String? = null,
     val guestListEntryId: Long? = null,
     val status: String,
-    val guestCount: Int,
+    val guestCount: Int?,
     val arrived: Boolean,
     val tableNumber: Int? = null,
     val arrivalWindowStart: Instant? = null,
@@ -52,11 +52,12 @@ class HostSearchService(
             if (listIds.isEmpty()) {
                 emptyList()
             } else {
-                val page = guestListRepository.searchEntries(
-                    GuestListEntrySearch(listIds = listIds, nameQuery = trimmed),
-                    page = 0,
-                    size = safeLimit,
-                )
+                val page =
+                    guestListRepository.searchEntries(
+                        GuestListEntrySearch(listIds = listIds, nameQuery = trimmed),
+                        page = 0,
+                        size = safeLimit,
+                    )
                 page.items.map { entry ->
                     val list = listMap[entry.listId]
                     entry.toSearchItem(list)
@@ -64,7 +65,8 @@ class HostSearchService(
             }
 
         val bookingResults =
-            bookingRepository.searchByGuestName(clubId, eventId, trimmed, safeLimit)
+            bookingRepository
+                .searchByGuestName(clubId, eventId, trimmed, safeLimit)
                 .map { it.toSearchItem() }
 
         return (guestResults + bookingResults)
@@ -97,8 +99,9 @@ private fun com.example.bot.club.GuestListEntryView.toSearchItem(list: GuestList
         arrivalWindowEnd = list?.arrivalWindowEnd,
     )
 
-private val ARRIVED_STATUSES = setOf(
-    GuestListEntryStatus.ARRIVED,
-    GuestListEntryStatus.LATE,
-    GuestListEntryStatus.CHECKED_IN,
-)
+private val ARRIVED_STATUSES =
+    setOf(
+        GuestListEntryStatus.ARRIVED,
+        GuestListEntryStatus.LATE,
+        GuestListEntryStatus.CHECKED_IN,
+    )

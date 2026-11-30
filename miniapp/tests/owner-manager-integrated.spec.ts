@@ -932,7 +932,7 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     const occupied = [6, 7, 9, 11, 12, 14, 17, 20, 23, 26];
     for (const [index, guestName] of arrivals.entries()) {
       await api(request, floor, operations, {
-        nightId, tableId: demoTables[reserved[index]].id, action: 'create_booking', guestName, guests: 4,
+        nightId, tableId: demoTables[reserved[index]].id, action: 'create_booking', guestName, guests: 4, bookingDepositMinor: '0',
         arrivalBy: new Date(Date.now() + (25 + index * 6) * 60_000).toISOString(),
       });
     }
@@ -992,7 +992,7 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
       const submit = bookingForm.getByRole('button', { name: 'Создать бронь' });
       await expect(submit).toBeInViewport();
       if (tableLabel === 'Стол 3') {
-        const details = bookingForm.getByText('Телефон и пожелания (по желанию)');
+        const details = bookingForm.getByText('Телефон и комментарий (по желанию)');
         await details.click();
         const phone = bookingForm.getByLabel('Телефон для брони (по желанию)');
         await phone.fill('123');
@@ -1214,7 +1214,7 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     expect(released.halls[0].tables[0].sessionId).toBeNull();
     expect(released.halls[0].tables[0].lastSessionId).toBe(shift.halls[0].tables[0].sessionId);
     await api(request, floor, operations, {
-      nightId, tableId: table.id, action: 'create_booking', guestName: 'Алексей', guests: 4,
+      nightId, tableId: table.id, action: 'create_booking', guestName: 'Алексей', guests: 4, bookingDepositMinor: '0',
       arrivalBy: new Date(Date.now() + 3600_000).toISOString(),
     });
     await open(page, floor, '/app?mode=cabinet');
@@ -1331,10 +1331,12 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
 test('working roles keep booking and seating in the selected club after Telegram resumes', async ({
   page, request,
 }) => {
+  await page.setViewportSize({ width: test.info().project.name === 'webkit' ? 320 : 390, height: 844 });
   const platform = await identity(request, 'owner');
   const business = await identity(request, 'recipient');
   const manager = await identity(request, 'foreign');
   const floor = await identity(request, 'second-manager');
+  const promoter = await identity(request, 'staff');
   const issued = await api(request, platform, '/api/platform/onboarding/invitations', {
     clientName: 'Рабочий путь ' + randomUUID().slice(0, 6), recipientLabel: 'Владелец', allowedClubs: 1,
   });
@@ -1354,7 +1356,7 @@ test('working roles keep booking and seating in the selected club after Telegram
   const root = '/api/client/clubs/' + club.id;
   const roster = root + '/managers';
   for (const [issuer, recipient, role] of [
-    [business, manager, 'CLUB_MANAGER'], [manager, floor, 'FLOOR_MANAGER'],
+    [business, manager, 'CLUB_MANAGER'], [manager, floor, 'FLOOR_MANAGER'], [manager, promoter, 'PROMOTER'],
   ]) {
     const current = await api(request, issuer, roster);
     const invitation = await api(request, issuer, roster, {
@@ -1384,7 +1386,7 @@ test('working roles keep booking and seating in the selected club after Telegram
   const nightId = scheduled.nights.find((night: { businessDate: string }) => night.businessDate === date.format(start)).nightId;
   await api(request, floor, root + '/operations', {
     action: 'create_booking', nightId, tableId: hall.tables[0].id, guestName: 'Гость проверки',
-    guests: 2, arrivalBy: new Date(Date.now() + 10 * 60_000).toISOString(),
+    guests: 2, bookingDepositMinor: '0', arrivalBy: new Date(Date.now() + 10 * 60_000).toISOString(),
   });
 
   const nativeBack = () => page.evaluate(() => {
@@ -1413,5 +1415,42 @@ test('working roles keep booking and seating in the selected club after Telegram
     await desk.getByRole('button', { name: 'Посадить гостей', exact: true }).click();
     await expect(desk.getByText(/Посадка · выберите/)).toBeVisible();
     await expect(desk.getByText(club.name, { exact: true })).toBeVisible();
+    if (credential !== floor) continue;
+
+    await nativeBack();
+    await newBooking.click();
+    await desk.getByRole('button', { name: 'Стол 2', exact: true }).click();
+    const form = desk.getByRole('form', { name: 'Создать бронь' });
+    await expect(form.getByLabel('Плановое число гостей')).toHaveValue('');
+    await expect(form.getByLabel('Плановое число гостей')).not.toHaveAttribute('required');
+    await expect(form.getByLabel('Ожидаемый приход', { exact: false })).toHaveValue('');
+    const photo = (name: string) => form.screenshot({
+      path: process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS
+        ? join(process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS, test.info().project.name + '-' + name)
+        : test.info().outputPath(name),
+    });
+    await photo('booking-required.png');
+    await form.getByLabel('Источник бронирования').selectOption('PROMOTER');
+    const picker = form.getByRole('combobox', { name: /^Промоутер/ });
+    await expect(picker.locator('option')).toHaveCount(2);
+    await picker.selectOption({ index: 1 });
+    await form.getByLabel('Имя гостя').fill('Бронь через промоутера');
+    const captureDirectory = process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS;
+    const action = form.getByRole('button', { name: 'Создать бронь', exact: true });
+    if (test.info().project.name === 'webkit') {
+      await picker.evaluate((field) => field.scrollIntoView({ block: 'center' }));
+      const pickerBox = (await picker.boundingBox())!;
+      expect(pickerBox.y + pickerBox.height).toBeLessThanOrEqual((await action.boundingBox())!.y);
+    }
+    if (captureDirectory && test.info().project.name === 'webkit') {
+      await page.screenshot({ path: join(captureDirectory, 'webkit-booking-promoter.png') });
+    } else {
+      await photo('booking-promoter.png');
+    }
+    await action.click();
+    await expect(desk.getByText(/бронь создана/)).toBeVisible();
+    const records = (await api(request, floor, root + '/operations')).bookings;
+    expect(records.find((item: { guestName: string }) => item.guestName === 'Бронь через промоутера'))
+      .toMatchObject({ guests: null, arrivalBy: null, source: 'PROMOTER', bookingDepositMinor: '0' });
   }
 });

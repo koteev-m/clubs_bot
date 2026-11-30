@@ -103,6 +103,7 @@ class WebAppRoutesTest {
                 "/app?mode=cabinet",
                 "/app/?mode=client",
                 "/app?tgWebAppStartParam=ci_" + "a".repeat(43),
+                "/app?tgWebAppStartParam=gc_1_i_" + "a".repeat(32),
                 "/app?startapp=ci_" + "b".repeat(43),
                 "/app/index.html?mode=client",
             ).forEach { path ->

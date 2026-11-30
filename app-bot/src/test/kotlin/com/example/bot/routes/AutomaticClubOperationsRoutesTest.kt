@@ -59,6 +59,7 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "90"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "91"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "92"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "93"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect))
             clock.time = start.plusSeconds(30)
             val maintenance = ClientWorkingNightMaintenance(source, clock)
@@ -108,7 +109,12 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
                         path,
                         THIRD_MANAGER,
                         JsonObject(
-                            command + obj("action" to "create_booking", "guestName" to "Guest") +
+                            command +
+                                obj(
+                                    "action" to "create_booking",
+                                    "guestName" to "Guest",
+                                    "bookingDepositMinor" to "0",
+                                ) +
                                 ("guests" to JsonPrimitive(2)),
                         ),
                     )
@@ -487,18 +493,17 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
                         "nightId" to night,
                         "tableId" to destination,
                         "guestName" to "Blocker",
+                        "bookingDepositMinor" to "3000000",
                     ) +
                         ("guests" to JsonPrimitive(2)),
                 ),
             ).string("bookingId")
-        ok(
-            operations,
-            THIRD_MANAGER,
+        val extendWithoutArrival =
             JsonObject(
                 base(booking, sourceTable, readBooking(booking).string("updatedAt")) +
                     obj("action" to "extend_wait", "waitUntil" to start.plusSeconds(10).toString()),
-            ),
-        )
+            )
+        assertEquals(HttpStatusCode.Conflict, requestAs(operations, THIRD_MANAGER, extendWithoutArrival).status)
         val before = readBooking(booking)
         val command =
             base(booking, sourceTable, before.string("updatedAt")) +

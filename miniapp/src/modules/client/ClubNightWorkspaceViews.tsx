@@ -135,7 +135,7 @@ export function ShiftOverview({ view, timezone, showTables, openBooking, showBoo
             onClick={() => openBooking(booking.id)}>
             <strong>{booking.arrivalBy ? formatTime(booking.arrivalBy, timezone) : '—'}</strong>
             <span><b>{booking.guestName ?? 'Гость без имени'}{table && ' · ' + tableName(table)}</b>
-              <small>Гостей: {booking.guests} · {booking.entryStatus === 'DENIED' ? 'Отказ во входе' :
+              <small>{booking.guests != null && `Гостей: ${booking.guests} · `}{booking.entryStatus === 'DENIED' ? 'Отказ во входе' :
                 booking.entryStatus === 'ARRIVED' || booking.entryStatus === 'LATE' ? 'Пришли' : 'Ожидаем'}</small>
             </span><ChevronRight size={16} aria-hidden="true" />
           </button></li>;

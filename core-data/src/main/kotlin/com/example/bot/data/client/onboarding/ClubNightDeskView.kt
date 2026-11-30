@@ -79,6 +79,23 @@ internal class ClubNightDeskView(
                     },
                 ),
             )
+            if (WRITE_DESK_BOOKING in permissions) {
+                put(
+                    "promoters",
+                    JsonArray(
+                        session.bookingPromoters(clientId, clubId).map { promoter ->
+                            buildJsonObject {
+                                put("id", promoter["id"])
+                                put(
+                                    "name",
+                                    promoter["display_name"]?.takeIf(String::isNotBlank)
+                                        ?: promoter["username"]?.let { "@$it" },
+                                )
+                            }
+                        },
+                    ),
+                )
+            }
             put("bookings", JsonArray(if (state == null) emptyList() else bookingRows.map { reservation(it, state) }))
             if (state != null && !future && hasMoneyView) {
                 put("tableMoney", nightMoney(state))
@@ -307,12 +324,14 @@ internal class ClubNightDeskView(
             SELECT b.id,b.guest_user_id,COALESCE(b.guest_name,u.display_name) AS guest_name,
                 u.username,b.phone_e164,b.encrypted_phone,
                 ${sql.guestRetentionColumn("b.")} AS guest_retention_minutes,
-                b.guests_count,b.arrival_by,b.status,b.min_deposit,
+                b.guests_count,b.arrival_by,b.status,b.min_deposit,b.booking_channel,b.promoter_user_id,
+                p.display_name AS promoter_name,p.username AS promoter_username,
                 b.staff_booking_deposit_minor,b.staff_note,b.staff_cancellation_reason,b.staff_wait_until,b.updated_at,b.staff_created,
                 h.name AS hall_name,ht.id AS hall_table_id,CASE
                     WHEN b.slot_start=e.start_at AND b.slot_end=e.end_at THEN 'true' ELSE 'false' END AS exact_slot
             FROM bookings b JOIN events e ON e.id=b.event_id AND e.club_id=b.club_id
             LEFT JOIN users u ON u.id=b.guest_user_id
+            LEFT JOIN users p ON p.id=b.promoter_user_id
             LEFT JOIN hall_tables ht ON ht.booking_table_id=b.table_id AND ht.booking_club_id=b.club_id
             LEFT JOIN halls h ON h.id=ht.hall_id AND h.club_id=b.club_id
             WHERE b.club_id=? AND b.event_id=? ORDER BY b.created_at DESC,b.id
@@ -337,13 +356,19 @@ internal class ClubNightDeskView(
                     runCatching { state.session.phoneCipher?.decrypt(encrypted) }.getOrNull()
                 },
             )
-            put("guests", row.long("guests_count"))
+            put("guests", row["guests_count"]?.toInt())
             put("arrivalBy", row["arrival_by"]?.let { row.instant("arrival_by").toString() })
             put("status", row["status"])
             put("entryStatus", state.bookings.entry(row))
             put("minDeposit", row["min_deposit"])
             put("bookingDepositMinor", row["staff_booking_deposit_minor"])
-            put("source", if (row.active("staff_created")) "CLUB" else null)
+            put("source", row["booking_channel"])
+            put("promoterId", row["promoter_user_id"])
+            put(
+                "promoterName",
+                row["promoter_name"]?.takeIf(String::isNotBlank)
+                    ?: row["promoter_username"]?.let { "@$it" },
+            )
             put("waitUntil", state.bookings.deadline(row)?.toString())
             put("note", row["staff_note"])
             put("updatedAt", row.instant("updated_at").toString())

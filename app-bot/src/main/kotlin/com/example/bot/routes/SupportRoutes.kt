@@ -205,7 +205,7 @@ fun Application.supportRoutes(
             if (publishedCabinet != null) {
                 intercept(ApplicationCallPipeline.Plugins) {
                     try {
-                        call.attributes.put(publishedClub, publishedCabinet.supportAccess(call.guestActor()))
+                        call.attributes.put(publishedClub, publishedCabinet.supportScope(call.guestActor()))
                     } catch (_: OnboardingFailure) {
                         call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
                         finish()
@@ -219,6 +219,7 @@ fun Application.supportRoutes(
             }
 
             post("/tickets") {
+                if (!call.hasGuestAcceptance(publishedCabinet)) return@post
                 val request =
                     receiveCreateTicketRequestOrNull { call.receive<CreateTicketRequest>() } ?: run {
                         logger.warn("support.ticket.create invalid_json")
@@ -292,6 +293,7 @@ fun Application.supportRoutes(
             }
 
             get("/tickets/my") {
+                if (!call.hasGuestAcceptance(publishedCabinet)) return@get
                 val userId =
                     call.userIdOrNull(userRepository)
                         ?: return@get call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
@@ -300,6 +302,7 @@ fun Application.supportRoutes(
             }
 
             get("/tickets/my/{ticketId}") {
+                if (!call.hasGuestAcceptance(publishedCabinet)) return@get
                 val ticketId = call.parseGuestTicketIdOrRespond() ?: return@get
                 val userId =
                     call.userIdOrNull(userRepository)
@@ -325,6 +328,7 @@ fun Application.supportRoutes(
             }
 
             post("/tickets/{id}/messages") {
+                if (!call.hasGuestAcceptance(publishedCabinet)) return@post
                 val ticketId = call.parameters["id"]?.toLongOrNull()
                 if (ticketId == null || ticketId <= 0) {
                     logger.warn("support.ticket.message validation_error ticket_id={}", call.parameters["id"])
@@ -977,4 +981,13 @@ internal suspend fun receiveCreateTicketRequestOrNull(
         throw error
     } catch (_: Exception) {
         null
+    }
+
+private suspend fun ApplicationCall.hasGuestAcceptance(cabinet: GuestCabinetRepository?): Boolean =
+    try {
+        cabinet?.requireGuestAccess(guestActor())
+        true
+    } catch (_: OnboardingFailure) {
+        respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+        false
     }

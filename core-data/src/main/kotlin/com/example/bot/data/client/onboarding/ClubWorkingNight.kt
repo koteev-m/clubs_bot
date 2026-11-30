@@ -1,5 +1,6 @@
 package com.example.bot.data.client.onboarding
 
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -156,7 +157,7 @@ internal fun JsonObject.optionalCount(
     key: String,
     maximum: Int,
 ): Int? =
-    this[key]?.let { input ->
+    this[key]?.takeUnless { it is JsonNull }?.let { input ->
         (input as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in 1..maximum }
             ?: fail("validation_error")
     }

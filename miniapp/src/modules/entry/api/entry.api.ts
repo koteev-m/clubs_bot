@@ -36,7 +36,7 @@ export interface HostSearchItem {
   bookingId?: string;
   guestListEntryId?: number;
   status: string;
-  guestCount: number;
+  guestCount: number | null;
   arrived: boolean;
   tableNumber?: number;
   arrivalWindowStart?: string;

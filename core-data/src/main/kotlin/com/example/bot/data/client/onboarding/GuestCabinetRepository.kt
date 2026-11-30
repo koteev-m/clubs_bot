@@ -28,9 +28,18 @@ class GuestCabinetRepository(
     private val clock: Clock = Clock.systemUTC(),
     private val phoneCipher: PhoneCipher,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val allowedTelegramIds: Set<Long>? = null,
 ) {
-    suspend fun supportAccess(actor: OnboardingActor): GuestSupportScope =
-        inClub(actor, null) { GuestSupportScope(clubId, checkNotNull(club["name"]), supportReady()) }
+    fun requireGuestAccess(actor: OnboardingActor) {
+        if (!acceptsGuest(actor)) fail("not_found")
+    }
+
+    private fun acceptsGuest(actor: OnboardingActor): Boolean =
+        allowedTelegramIds == null || actor.telegramUserId in allowedTelegramIds
+
+    // Staff support has separate scoped permissions in the support routes.
+    suspend fun supportScope(actor: OnboardingActor): GuestSupportScope =
+        inClub(actor, null, staff = true) { GuestSupportScope(clubId, checkNotNull(club["name"]), supportReady()) }
 
     suspend fun requirePublishedClub(
         actor: OnboardingActor,
@@ -163,9 +172,11 @@ class GuestCabinetRepository(
     private suspend fun <T> inClub(
         actor: OnboardingActor,
         requestedClub: Long?,
+        staff: Boolean = false,
         block: GuestCabinetSession.() -> T,
     ): T =
         withContext(dispatcher) {
+            if (!staff) requireGuestAccess(actor)
             val clubId =
                 publishedClubId?.takeIf { it > 0 && (requestedClub == null || requestedClub == it) }
                     ?: fail("not_found")
@@ -174,7 +185,7 @@ class GuestCabinetRepository(
                 connection.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
                 val sql = OnboardingSql(connection)
                 try {
-                    val userId = sql.provision(actor)
+                    val userId = if (!staff || acceptsGuest(actor)) sql.provision(actor) else null
                     val clientId =
                         sql
                             .row("SELECT client_id FROM client_working_clubs WHERE club_id=?", clubId)
@@ -193,7 +204,7 @@ class GuestCabinetRepository(
                             clientId,
                         ) ?: fail("not_found")
                     val scope = GuestCabinetSession(OnboardingSession(sql, actor, userId, null, clock), clubId, club)
-                    scope.session.expireLockedClubBookings(clubId, club["timezone"])
+                    if (!staff) scope.session.expireLockedClubBookings(clubId, club["timezone"])
                     val result = scope.block()
                     currentCoroutineContext().ensureActive()
                     scope.deadline?.let { if (clock.instant() >= it) fail("hold_expired") }

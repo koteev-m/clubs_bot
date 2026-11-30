@@ -107,8 +107,8 @@ internal class GuestCheckout(
             "INSERT INTO bookings(id,event_id,club_id,table_id,table_number,guest_user_id,guest_name," +
                 "encrypted_phone,phone_hash,guests_count," +
                 "min_deposit,total_deposit,arrival_by,status,qr_secret,idempotency_key,created_at,updated_at," +
-                "slot_start,slot_end,guest_retention_minutes) " +
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,'BOOKED',?,?,?,?,?,?,?)",
+                "slot_start,slot_end,guest_retention_minutes,booking_channel) " +
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,'BOOKED',?,?,?,?,?,?,?,'MINI_APP')",
             id,
             night.working.eventId,
             clubId,

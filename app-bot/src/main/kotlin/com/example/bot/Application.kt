@@ -380,12 +380,19 @@ fun Application.module() {
     // 8) Роуты (все роуты сами внутри вешают withMiniAppAuth на нужные ветки)
     errorCodesRoutes()
     val guestClubId = System.getenv("GUEST_CABINET_CLUB_ID")?.toLongOrNull()?.takeIf { it > 0 }
+    val guestAllowlist =
+        guestAcceptanceAllowlist(
+            System.getenv("GUEST_CABINET_ALLOWED_TELEGRAM_IDS"),
+            System.getenv("APP_ENV"),
+            System.getenv("APP_PROFILE"),
+        )
     val guestCabinet =
         com.example.bot.data.client.onboarding.GuestCabinetRepository(
             checkNotNull(DataSourceHolder.dataSource),
             guestClubId,
             appClock,
             privacyConfig.phoneCipher,
+            allowedTelegramIds = guestAllowlist,
         )
     val guestAuthority = GuestProgramAuthority(checkNotNull(DataSourceHolder.dataSource), appClock)
     guestCabinetRoutes(guestCabinet) { config.bot.token }
@@ -400,6 +407,7 @@ fun Application.module() {
     guestMusicRoutes(
         GuestMusicRepository(checkNotNull(DataSourceHolder.dataSource), guestClubId, guestAuthority, appClock),
         musicAssetsRepository,
+        requireGuestAccess = guestCabinet::requireGuestAccess,
     ) { config.bot.token }
     platformOwnerRoutes(
         configuredOwnerId = config.bot.ownerId,
