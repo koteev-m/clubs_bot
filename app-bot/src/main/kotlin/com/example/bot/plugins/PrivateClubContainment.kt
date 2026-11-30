@@ -81,6 +81,9 @@ private fun ApplicationCall.legacyPathReferences(): List<LegacyReference> {
     return when {
         segments.take(2) == listOf("api", "client") ||
             segments.take(RESOURCE_PREFIX_SIZE) == listOf("api", "platform", "onboarding") -> emptyList()
+        // These APIs enforce publication or current scoped staff rights in their own routes.
+        segments.firstOrNull() == "api" && segments.getOrNull(1) in canonicalGuestCabinetRoots -> emptyList()
+        segments.take(staffGuestProgramPath.size) == staffGuestProgramPath -> emptyList()
         segments.take(2) == listOf("assets", "layouts") ->
             segments.getOrNull(2)?.let { listOf(LegacyReference(LegacyResource.CLUB, it)) }.orEmpty()
         segments.firstOrNull() == "api" -> apiReferences(segments)
@@ -138,6 +141,11 @@ private fun ApplicationCall.apiReferences(segments: List<String>): List<LegacyRe
 }
 
 private const val RESOURCE_PREFIX_SIZE = 3
+
+private val canonicalGuestCabinetRoots =
+    setOf("guest-cabinet", "guest-cabinet-invitations", "guest-cabinet-support", "guest-club-support")
+
+private val staffGuestProgramPath = listOf("api", "guest-program", "staff", "clubs")
 
 private val UUID_ID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 private val queryResources =
