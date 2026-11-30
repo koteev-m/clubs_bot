@@ -17,20 +17,25 @@ class AuditLogger(
         clubId: Long,
         tableId: Long,
         eventId: Long?,
-        guests: Int,
+        guests: Int?,
     ) {
         append(
             clubId = clubId,
             entityType = StandardAuditEntityType.BOOKING,
             action = StandardAuditAction.CREATE,
-            fingerprint = fingerprint(StandardAuditEntityType.BOOKING.value, StandardAuditAction.CREATE.value, bookingId.toString()),
+            fingerprint =
+                fingerprint(
+                    StandardAuditEntityType.BOOKING.value,
+                    StandardAuditAction.CREATE.value,
+                    bookingId.toString(),
+                ),
             entityId = null,
             metadata =
                 buildJsonObject {
                     put("bookingId", bookingId.toString())
                     put("tableId", tableId)
                     eventId?.let { put("eventId", it) }
-                    put("guests", guests)
+                    guests?.let { put("guests", it) }
                 },
         )
     }
@@ -48,7 +53,12 @@ class AuditLogger(
             subjectUserId = subjectUserId,
             entityType = StandardAuditEntityType.BOOKING,
             action = StandardAuditAction.CANCEL,
-            fingerprint = fingerprint(StandardAuditEntityType.BOOKING.value, StandardAuditAction.CANCEL.value, bookingId.toString()),
+            fingerprint =
+                fingerprint(
+                    StandardAuditEntityType.BOOKING.value,
+                    StandardAuditAction.CANCEL.value,
+                    bookingId.toString(),
+                ),
             entityId = null,
             metadata =
                 buildJsonObject {
@@ -107,7 +117,12 @@ class AuditLogger(
             clubId = clubId,
             entityType = StandardAuditEntityType.TABLE_DEPOSIT,
             action = StandardAuditAction.CREATE,
-            fingerprint = fingerprint(StandardAuditEntityType.TABLE_DEPOSIT.value, StandardAuditAction.CREATE.value, depositId.toString()),
+            fingerprint =
+                fingerprint(
+                    StandardAuditEntityType.TABLE_DEPOSIT.value,
+                    StandardAuditAction.CREATE.value,
+                    depositId.toString(),
+                ),
             entityId = null,
             metadata =
                 buildJsonObject {
@@ -139,7 +154,12 @@ class AuditLogger(
             subjectUserId = guestUserId,
             entityType = StandardAuditEntityType.TABLE_SESSION,
             action = StandardAuditAction.CREATE,
-            fingerprint = fingerprint(StandardAuditEntityType.TABLE_SESSION.value, StandardAuditAction.CREATE.value, sessionId.toString()),
+            fingerprint =
+                fingerprint(
+                    StandardAuditEntityType.TABLE_SESSION.value,
+                    StandardAuditAction.CREATE.value,
+                    sessionId.toString(),
+                ),
             entityId = sessionId,
             metadata =
                 buildJsonObject {
@@ -195,7 +215,12 @@ class AuditLogger(
             subjectUserId = guestUserId,
             entityType = StandardAuditEntityType.TABLE_DEPOSIT,
             action = StandardAuditAction.CREATE,
-            fingerprint = fingerprint(StandardAuditEntityType.TABLE_DEPOSIT.value, StandardAuditAction.CREATE.value, depositId.toString()),
+            fingerprint =
+                fingerprint(
+                    StandardAuditEntityType.TABLE_DEPOSIT.value,
+                    StandardAuditAction.CREATE.value,
+                    depositId.toString(),
+                ),
             entityId = depositId,
             metadata =
                 buildJsonObject {
@@ -240,7 +265,12 @@ class AuditLogger(
             subjectUserId = guestUserId,
             entityType = StandardAuditEntityType.TABLE_DEPOSIT,
             action = StandardAuditAction.UPDATE,
-            fingerprint = fingerprint(StandardAuditEntityType.TABLE_DEPOSIT.value, StandardAuditAction.UPDATE.value, depositId.toString()),
+            fingerprint =
+                fingerprint(
+                    StandardAuditEntityType.TABLE_DEPOSIT.value,
+                    StandardAuditAction.UPDATE.value,
+                    depositId.toString(),
+                ),
             entityId = depositId,
             metadata =
                 buildJsonObject {
@@ -266,7 +296,6 @@ class AuditLogger(
         )
     }
 
-
     suspend fun tableDepositUpdateRejectedByClosedShift(
         clubId: Long,
         nightStartUtc: Instant,
@@ -285,7 +314,12 @@ class AuditLogger(
             subjectUserId = guestUserId,
             entityType = StandardAuditEntityType.TABLE_DEPOSIT,
             action = CustomAuditAction("UPDATE_REJECTED_SHIFT_CLOSED"),
-            fingerprint = fingerprint(StandardAuditEntityType.TABLE_DEPOSIT.value, "UPDATE_REJECTED_SHIFT_CLOSED", depositId.toString()),
+            fingerprint =
+                fingerprint(
+                    StandardAuditEntityType.TABLE_DEPOSIT.value,
+                    "UPDATE_REJECTED_SHIFT_CLOSED",
+                    depositId.toString(),
+                ),
             entityId = depositId,
             metadata =
                 buildJsonObject {
@@ -405,7 +439,7 @@ class AuditLogger(
                 fingerprint(
                     StandardAuditEntityType.SHIFT_REPORT.value,
                     "CLOSE",
-                    "club:$clubId:night:${nightStartUtc}:report:$reportId",
+                    "club:$clubId:night:$nightStartUtc:report:$reportId",
                 ),
             entityId = reportId,
             metadata =

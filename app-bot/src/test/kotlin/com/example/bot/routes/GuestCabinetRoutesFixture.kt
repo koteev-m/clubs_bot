@@ -3,8 +3,11 @@ package com.example.bot.routes
 import com.example.bot.clubs.InMemoryClubsRepository
 import com.example.bot.data.client.JdbcClientContextRepository
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
+import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
+import com.example.bot.data.music.GuestMusicRepository
+import com.example.bot.data.music.MusicAssetRepositoryImpl
 import com.example.bot.data.privacy.PhoneCipher
 import com.example.bot.data.security.ExposedUserRepository
 import com.example.bot.data.support.CabinetSupportPermissions
@@ -133,6 +136,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         fixture: Fixture,
         enabled: Boolean = true,
         guestTime: Instant = fixture.start.minusSeconds(60),
+        allowedTelegramIds: Set<Long>? = null,
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) = testApplication {
         application {
@@ -141,10 +145,28 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
             installJsonErrorPages()
             val cipher = PhoneCipher("disposable checkout fixture key")
             val clubId = fixture.club.toLong()
-            val cabinet = GuestCabinetRepository(source, clubId.takeIf { enabled }, clock, cipher)
+            val cabinet =
+                GuestCabinetRepository(
+                    source,
+                    clubId.takeIf { enabled },
+                    clock,
+                    cipher,
+                    allowedTelegramIds = allowedTelegramIds,
+                )
             guestCabinetRoutes(cabinet) { TEST_BOT_TOKEN }
-            guestProgramRoutes(GuestProgramAuthority(source, clock)) { TEST_BOT_TOKEN }
+            val authority = GuestProgramAuthority(source, clock)
+            guestProgramRoutes(authority) { TEST_BOT_TOKEN }
             val db = Database.connect(source)
+            guestInvitationRoutes(
+                GuestInvitationRepository(source, authority, clock),
+                cabinet,
+                "synthetic_bot",
+            ) { TEST_BOT_TOKEN }
+            guestMusicRoutes(
+                GuestMusicRepository(source, clubId.takeIf { enabled }, authority, clock = clock),
+                MusicAssetRepositoryImpl(db),
+                requireGuestAccess = cabinet::requireGuestAccess,
+            ) { TEST_BOT_TOKEN }
             val repository = SupportRepository(db, publishedClubId = clubId)
             val support = SupportServiceImpl(repository)
             val clubs = InMemoryClubsRepository(emptyList())

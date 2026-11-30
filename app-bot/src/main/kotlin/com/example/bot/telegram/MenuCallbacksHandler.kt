@@ -482,15 +482,22 @@ class MenuCallbacksHandler(
             "#${booking.shortId} • ${booking.clubName}",
             "${texts.receiptDate(lang)}: $day, $date · $start–$end",
             "${texts.receiptTable(lang)}: #${booking.tableNumber}",
-            "${texts.receiptGuests(lang)}: ${booking.guests}",
+            booking.guests?.let { "${texts.receiptGuests(lang)}: $it" },
             "${texts.myBookingsCancelAmount(lang)}: $amount",
-        ).joinToString("\n")
+        ).filterNotNull().joinToString("\n")
     }
 
     private fun guestsLabel(
         lang: String?,
-        guests: Int,
-    ): String = if (texts.isEn(lang)) "$guests guests" else "$guests гостей"
+        guests: Int?,
+    ): String =
+        if (guests == null) {
+            "—"
+        } else if (texts.isEn(lang)) {
+            "$guests guests"
+        } else {
+            "$guests гостей"
+        }
 
     private fun encodeShowCallback(
         page: Int,

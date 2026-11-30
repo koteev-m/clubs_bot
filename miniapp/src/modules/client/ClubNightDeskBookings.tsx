@@ -33,6 +33,10 @@ const entryStatuses: Record<string, string> = {
   DENIED: 'Вход запрещён',
   REFUSED: 'Вход запрещён',
 };
+const bookingSources: Record<string, string> = {
+  CLUB: 'Клуб', PHONE: 'Телефон', WEBSITE: 'Сайт', PROMOTER: 'Промоутер', MINI_APP: 'Mini App',
+};
+
 const titles: Record<BookingAction, string> = {
   create_booking: 'Создать бронь',
   update_booking: 'Изменить бронь',
@@ -45,6 +49,11 @@ const titles: Record<BookingAction, string> = {
   resume_sales: 'Возобновить продажи',
 };
 
+function timeInput(value: string) {
+  const digits = value.replace(/\D/g, '').slice(0, 4);
+  return digits.length > 2 ? digits.slice(0, 2) + ':' + digits.slice(2) : digits;
+}
+
 export type BookingDraft = {
   action: BookingAction;
   night: Night;
@@ -52,11 +61,13 @@ export type BookingDraft = {
   booking?: Booking;
   guestName: string;
   phone: string;
+  source: string;
+  promoterId: string;
+  sourceEdited?: boolean;
   guests: string;
   localTime: string;
   hallName?: string;
   deposit: string;
-  depositEdited?: boolean;
   preferredInstant: string;
   arrivalEdited?: boolean;
   note: string;
@@ -82,12 +93,14 @@ export function newBookingDraft(
     hallName,
     deposit: booking?.bookingDepositMinor != null ? minorToRubles(booking.bookingDepositMinor) :
       action === 'create_booking' ? minorToRubles(String(rublesToMinor(table.minDeposit ?? '0') ?? 0n)) : '',
-    guestName: '',
-    phone: '',
-    guests: booking?.guests.toString() ?? '',
+    guestName: booking?.guestName ?? '',
+    phone: booking?.phone ?? '',
+    source: booking?.source ?? '',
+    promoterId: booking?.promoterId ?? '',
+    guests: booking?.guests?.toString() ?? '',
     localTime: instant ? (action === 'extend_wait' ? clubLocalTime(instant, timezone) : clubLocalTime(instant, timezone).slice(11)) : '',
     preferredInstant: instant ?? '',
-    note: '',
+    note: booking?.note ?? '',
     reason: '',
     cancelChoice: '',
     destination: action === 'move_booking' ? table.id : '',
@@ -211,8 +224,8 @@ export function BookingsList({
                 {tables.find((table) => table.id === booking.tableId)?.label && ' · ' + tableName(tables.find((table) => table.id === booking.tableId)!)}
               </strong>
               <span>
-                {bookingStatuses[booking.status] ?? booking.status} · гостей:{' '}
-                {booking.guests}
+                {bookingStatuses[booking.status] ?? booking.status}
+                {booking.guests != null && ` · гостей: ${booking.guests}`}
               </span>
             </button>
           </li>
@@ -258,7 +271,7 @@ function BookingCard({
   const occupiedByBooking = table?.status === 'seated' && table.bookingId === booking.id;
   const canCheckIn = table && (isActive(booking) || (booking.status === 'SEATED' && occupiedByBooking)) &&
     permits(view, permissions.booking) && !entry && !view.future && !view.historical;
-  const canExtend = !entry && !view.future && !view.historical &&
+  const canExtend = Boolean(booking.arrivalBy) && !entry && !view.future && !view.historical &&
     (booking.waitUntil == null || Date.parse(booking.waitUntil) > Date.now());
   const waiting = isActive(booking) && !entry && booking.waitUntil;
   const displayTime = (instant: string) => {
@@ -266,7 +279,7 @@ function BookingCard({
     return day === view.night?.businessDate ? time : dateFormat(day) + ', ' + time;
   };
   const details: Array<[string, string | number]> = [
-    ['Гостей', booking.guests],
+    ...(booking.guests == null ? [] : [['Гостей', booking.guests] as [string, number]]),
     ['Приезд', booking.arrivalBy ? displayTime(booking.arrivalBy) : 'Не указан'],
     ...(waiting ? [['Ожидание до', displayTime(waiting)] as [string, string]] : []),
     ['Депозит по брони', booking.bookingDepositMinor == null ? 'Не согласован' : formatBookingDeposit(booking.bookingDepositMinor)],
@@ -277,7 +290,6 @@ function BookingCard({
   if (booking.minDeposit != null) secondary.push(['Минимум за стол', booking.minDeposit]);
   if (table?.bookingId === booking.id && table.seatedGuests !== undefined)
     secondary.push(['Фактически сели', table.seatedGuests]);
-  if (booking.source) secondary.push(['Источник', booking.source === 'CLUB' ? 'Клуб' : booking.source]);
   if (booking.conditions) secondary.push(['Условия брони', booking.conditions]);
   if (booking.note) secondary.push(['Пожелания', booking.note]);
   if (booking.cancellationReason) secondary.push(['Причина отмены', booking.cancellationReason]);
@@ -296,6 +308,9 @@ function BookingCard({
         {table ? [hall?.name, tableName(table)].filter(Boolean).join(' · ') : 'Стол не найден'}
         {entry && entryStatuses[entry] ? ' · ' + entryStatuses[entry] : ''}
       </p>
+      {(booking.source || booking.promoterName) && <p className="night-work-booking-location">
+        {[booking.source && bookingSources[booking.source], booking.promoterName].filter(Boolean).join(' · ')}
+      </p>}
       {fields(details, 'night-work-booking-summary')}
       <div className="night-work-booking-actions">
         {canChange && (['move_booking','cancel_booking'] as const).map((action) => (
@@ -409,12 +424,15 @@ export function BookingForm({
       body.expectedUpdatedAt = booking.updatedAt;
     }
     if (optionalTime) {
-      const guests = /^\d{1,2}$/.test(draft.guests) ? Number(draft.guests) : 0;
-      if (guests < 1 || guests > Math.min(table.capacity, 50)) {
-        setValidation('Проверьте число гостей с учётом мест за столом.');
-        return;
-      }
-      body.guests = guests;
+      if (draft.guests !== '') {
+        const guests = /^\d{1,2}$/.test(draft.guests) ? Number(draft.guests) : 0;
+        if (guests < 1 || guests > Math.min(table.capacity, 50)) {
+          setValidation('Проверьте число гостей с учётом мест за столом.');
+          return;
+        }
+        body.guests = guests;
+      } else if (booking?.guests != null) body.guests = null;
+      if (!draft.localTime && draft.arrivalEdited) body.arrivalBy = null;
     }
     if (asksTime && (!moving || draft.arrivalEdited) && (draft.localTime || action === 'extend_wait')) {
       const instant = arrival;
@@ -428,7 +446,7 @@ export function BookingForm({
         body.waitUntil = new Date(instant).toISOString();
       else body.arrivalBy = new Date(instant).toISOString();
     }
-    if (action === 'create_booking' || (action === 'update_booking' && draft.depositEdited)) {
+    if (optionalTime) {
       const deposit = rublesToMinor(draft.deposit);
       if (deposit === null || (deposit < minimum && String(deposit) !== booking?.bookingDepositMinor)) {
         setValidation('Укажите депозит не ниже ' + formatBookingDeposit(String(minimum)) + '.');
@@ -436,23 +454,29 @@ export function BookingForm({
       }
       body.bookingDepositMinor = String(deposit);
     }
-    if (action === 'create_booking') {
+    if (optionalTime) {
       if (!draft.guestName.trim()) {
         setValidation('Укажите имя для брони.');
         return;
       }
       body.guestName = draft.guestName.trim();
-      if (draft.phone.trim()) {
+      if (draft.phone !== (booking?.phone ?? '')) {
         const phone = draft.phone.trim().replace(/[ ()-]/g, '');
-        if (!/^\+[1-9]\d{6,14}$/.test(phone)) {
-          setValidation(
-            'Укажите телефон в международном формате с + или оставьте поле пустым.',
-          );
+        if (phone && !/^\+[1-9]\d{6,14}$/.test(phone)) {
+          setValidation('Укажите телефон в международном формате с + или оставьте поле пустым.');
           return;
         }
-        body.phone = phone;
+        body.phone = phone || null;
       }
-      if (draft.note.trim()) body.note = draft.note.trim();
+      if (draft.note !== (booking?.note ?? '')) body.note = draft.note.trim();
+      if (draft.sourceEdited) {
+        if (draft.source === 'PROMOTER' && !view?.promoters?.some(({ id }) => id === draft.promoterId)) {
+          setValidation('Выберите действующего промоутера клуба.');
+          return;
+        }
+        body.source = draft.source || null;
+        body.promoterId = draft.source === 'PROMOTER' ? draft.promoterId : null;
+      }
     }
     if (action === 'move_booking') {
       if (draft.destination !== table.id && !moveOptions.some(({ option }) => option.id === draft.destination)) {
@@ -506,48 +530,36 @@ export function BookingForm({
         </p>
       )}
       <fieldset disabled={blocked}>
-        {action === 'create_booking' && (
-          <>
-            <label className="ob-field">
-              Имя гостя
-              <input
-                value={draft.guestName}
-                maxLength={120}
-                required
-                onChange={(event) => update({ guestName: event.target.value })}
-              />
-            </label>
-          </>
-        )}
-        {optionalTime && (
+        {optionalTime && <>
           <label className="ob-field">
-            Плановое число гостей
-            <input
-              type="number"
-              min={1}
-              max={Math.min(table.capacity, 50)}
-              value={draft.guests}
-              required
-              onChange={(event) => update({ guests: event.target.value })}
-            />
+            Имя гостя
+            <input value={draft.guestName} maxLength={120} required
+              onChange={(event) => update({ guestName: event.target.value })} />
           </label>
-        )}
-        {optionalTime && (
           <label className="ob-field">
             Депозит по брони, ₽
-            <input inputMode="decimal" value={draft.deposit} onChange={(event) => update({ deposit: event.target.value, depositEdited: true })} />
-            <small>Минимум: {formatBookingDeposit(String(minimum))}. Оплата отдельно.</small>
+            <input inputMode="decimal" value={draft.deposit} required
+              onChange={(event) => update({ deposit: event.target.value })} />
+            <small>Минимум: {formatBookingDeposit(String(minimum))}. Внесение денег оформляется отдельно.</small>
           </label>
-        )}
+          <label className="ob-field">
+            Плановое число гостей
+            <input type="number" min={1} max={Math.min(table.capacity, 50)} value={draft.guests}
+              onChange={(event) => update({ guests: event.target.value })} />
+          </label>
+        </>}
         {asksTime && (
           <label className="ob-field">
             {extending ? 'Ожидать до' : 'Ожидаемый приход'} · время клуба
             <input
-              type={extending ? "datetime-local" : "time"}
+              type={extending ? 'datetime-local' : 'text'}
+              inputMode={extending ? undefined : 'numeric'}
+              placeholder={extending ? undefined : 'ЧЧ:ММ'}
+              maxLength={extending ? undefined : 5}
               value={draft.localTime}
               required={action === 'extend_wait' || (moving && Boolean(booking?.arrivalBy))}
               onChange={(event) =>
-                update({ localTime: event.target.value, preferredInstant: '', arrivalEdited: true })
+                update({ localTime: extending ? event.target.value : timeInput(event.target.value), preferredInstant: '', arrivalEdited: true })
               }
             />
           </label>
@@ -596,9 +608,35 @@ export function BookingForm({
               {' · '}{arrival ? arrivalLabel(arrival, timezone) : 'время не задано'}</p>
           </>
         )}
-        {action === 'create_booking' && (
+        {optionalTime && draft.source !== 'MINI_APP' && <>
+          <label className="ob-field">
+            Источник бронирования
+            <select value={draft.source} onChange={(event) => update({
+              source: event.target.value, promoterId: '', sourceEdited: true,
+            })}>
+              <option value="">Не указан</option>
+              {['CLUB', 'PHONE', 'WEBSITE', 'PROMOTER'].map((source) =>
+                <option key={source} value={source}>{bookingSources[source]}</option>)}
+            </select>
+          </label>
+          {draft.source === 'PROMOTER' && <label className="ob-field">
+            Промоутер
+            <select value={draft.promoterId} required onChange={(event) => update({
+              promoterId: event.target.value, sourceEdited: true,
+            })}>
+              <option value="">Выберите промоутера</option>
+              {booking?.promoterId === draft.promoterId &&
+                !view?.promoters?.some(({ id }) => id === draft.promoterId) &&
+                <option value={draft.promoterId}>{booking.promoterName ?? 'Сохранённый промоутер'}</option>}
+              {view?.promoters?.map(({ id, name }) =>
+                <option key={id} value={id}>{name ?? `Промоутер № ${id}`}</option>)}
+            </select>
+            {!view?.promoters?.length && <small>Действующих промоутеров клуба нет.</small>}
+          </label>}
+        </>}
+        {optionalTime && (
           <details>
-            <summary>Телефон и пожелания (по желанию)</summary>
+            <summary>Телефон и комментарий (по желанию)</summary>
             <label className="ob-field">
               Телефон для брони (по желанию)
               <input
@@ -609,7 +647,7 @@ export function BookingForm({
               />
             </label>
             <label className="ob-field">
-              Пожелания (по желанию)
+              Комментарий (по желанию)
               <textarea
                 value={draft.note}
                 maxLength={500}

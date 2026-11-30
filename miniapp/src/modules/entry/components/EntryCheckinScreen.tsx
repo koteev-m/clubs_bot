@@ -136,7 +136,7 @@ export default function EntryCheckinScreen({ clubId, eventId }: EntryCheckinScre
                     {item.kind} · статус: {item.status}
                   </div>
                 </div>
-                <div className="text-xs text-gray-500">Гостей: {item.guestCount}</div>
+                {item.guestCount != null && <div className="text-xs text-gray-500">Гостей: {item.guestCount}</div>}
               </div>
 
               <div className="flex flex-wrap gap-2 items-center">

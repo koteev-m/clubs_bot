@@ -91,7 +91,7 @@ private data class HostSearchItemResponse(
     val bookingId: String? = null,
     val guestListEntryId: Long? = null,
     val status: String,
-    val guestCount: Int,
+    val guestCount: Int?,
     val arrived: Boolean,
     val tableNumber: Int? = null,
     val arrivalWindowStart: String? = null,

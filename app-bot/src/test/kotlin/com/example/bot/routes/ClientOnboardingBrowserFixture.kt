@@ -171,7 +171,11 @@ object ClientOnboardingBrowserFixture {
             }
         val fields =
             mutableMapOf(
-                "user" to WebAppInitDataTestHelper.encodeUser(user),
+                "user" to
+                    WebAppInitDataTestHelper.encodeUser(
+                        user,
+                        firstName = "Даниил".takeIf { persona == "staff" },
+                    ),
                 "auth_date" to Instant.now().epochSecond.toString(),
             )
         if (startParam != null) {

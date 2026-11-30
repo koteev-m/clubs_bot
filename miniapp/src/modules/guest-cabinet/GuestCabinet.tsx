@@ -471,7 +471,7 @@ function BookingCard({ booking, name, address, now, busy, cancelling, setCancell
     <p className="gc-night-hours gc-muted">{nightHours(booking)}</p>
     <dl className="gc-booking-facts">
       <div><dt>Стол</dt><dd>№ {booking.tableNumber}</dd></div>
-      <div><dt>Гостей</dt><dd>{booking.guests}</dd></div>
+      {booking.guests != null && <div><dt>Гостей</dt><dd>{booking.guests}</dd></div>}
       <div><dt>Приезд</dt><dd>{arrivalAt ? time(arrivalAt, timezone) : '—'}</dd>
         {arrivalDate && <dd className="gc-fact-date">{arrivalDate}</dd>}
       </div>

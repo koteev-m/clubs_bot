@@ -78,7 +78,7 @@ internal class ClubDeskReservations(
                 DeskResult()
             }
             "create_booking" -> {
-                body.only(BASE + setOf("guestName", "phone", "guests", "arrivalBy", "note", BOOKING_DEPOSIT_FIELD))
+                body.only(BASE + BOOKING_DETAILS)
                 create(table, body)
             }
             else -> changeBooking(action, table, body)
@@ -98,7 +98,7 @@ internal class ClubDeskReservations(
             return if (action == "move_booking") {
                 move(table, body, id, booking, fields)
             } else {
-                body.only(fields + setOf("arrivalBy", "guests", BOOKING_DEPOSIT_FIELD))
+                body.only(fields + BOOKING_DETAILS)
                 update(table, body, id, booking)
             }
         }
@@ -119,8 +119,8 @@ internal class ClubDeskReservations(
                 body.only(fields + "waitUntil")
                 val until = instant(body, "waitUntil") ?: fail("validation_error")
                 val deadline = deadline(booking)
-                if ((deadline != null && deadline <= now) || entry(booking) != null) fail("invalid_transition")
-                if (until <= (deadline ?: now) || until > night.end) fail("validation_error")
+                if (deadline == null || deadline <= now || entry(booking) != null) fail("invalid_transition")
+                if (until <= deadline || until > night.end) fail("validation_error")
                 sql.update(
                     "UPDATE bookings SET staff_wait_until=?,updated_at=? WHERE id=? AND club_id=?",
                     until,
@@ -141,18 +141,71 @@ internal class ClubDeskReservations(
         booking: DbRow,
     ): DeskResult {
         val previous = booking["staff_booking_deposit_minor"]?.toLong()
-        val agreed = if (BOOKING_DEPOSIT_FIELD in body) body.bookingDepositMinor() else previous
-        if (agreed != null && agreed != previous) {
+        val agreed =
+            if (BOOKING_DEPOSIT_FIELD in
+                body
+            ) {
+                body.bookingDepositMinor()
+            } else {
+                previous ?: fail("validation_error")
+            }
+        if (agreed != previous) {
             val minimum = maxOf(table.minDeposit.depositMinor(), checkNotNull(booking["min_deposit"]).depositMinor())
             if (agreed < minimum) fail("validation_error")
         }
+        val originalSource = DeskBookingSource.from(booking)
+        val source = session.bookingSource(body, club, originalSource)
+        val name =
+            if ("guestName" in
+                body
+            ) {
+                body.text("guestName", MAX_GUEST_NAME, required = true)
+            } else {
+                booking["guest_name"]?.takeUnless(String::isBlank)
+                    ?: fail("validation_error")
+            }
+        val phoneChanged = "phone" in body
+        val newPhone = if (phoneChanged) phone(body) else null
+        if (newPhone != null && booking["anonymized_at"] != null) fail("invalid_transition")
+        val protectedPhone = newPhone?.let { session.phoneCipher?.protect(it) }
+        if (newPhone != null && booking["encrypted_phone"] != null && protectedPhone == null) fail("invalid_transition")
+        val phone = if (phoneChanged) newPhone.takeIf { protectedPhone == null } else booking["phone_e164"]
+        val encryptedPhone = if (phoneChanged) protectedPhone?.encrypted else booking["encrypted_phone"]
+        val phoneHash = if (phoneChanged) protectedPhone?.hash else booking["phone_hash"]
+        val guests = if ("guests" in body) plannedGuests(table, body) else booking["guests_count"]?.toInt()
+        val arrival =
+            if ("arrivalBy" in
+                body
+            ) {
+                arrival(body)
+            } else {
+                booking["arrival_by"]?.let { booking.instant("arrival_by") }
+            }
+        val waitUntil =
+            booking["staff_wait_until"]?.let { booking.instant("staff_wait_until") }.takeIf {
+                arrival !=
+                    null
+            }
+        val note = if ("note" in body) body.text("note", DESK_NOTE_LENGTH).ifBlank { null } else booking["staff_note"]
         sql.update(
-            "UPDATE bookings SET arrival_by=?,guests_count=?,staff_booking_deposit_minor=?,updated_at=? " +
-                "WHERE id=? AND club_id=?",
-            arrival(body),
-            body.optionalCount("guests", minOf(MAX_BOOKING_GUESTS, table.capacity)) ?: fail("validation_error"),
+            """
+            UPDATE bookings SET arrival_by=?,guests_count=?,staff_booking_deposit_minor=?,updated_at=?,
+                guest_name=?,phone_e164=?,encrypted_phone=?,phone_hash=?,staff_note=?,
+                booking_channel=?,promoter_user_id=?,staff_wait_until=?
+            WHERE id=? AND club_id=?
+            """.trimIndent(),
+            arrival,
+            guests,
             agreed,
             now,
+            name,
+            phone,
+            encryptedPhone,
+            phoneHash,
+            note,
+            source.channel,
+            source.promoter,
+            waitUntil,
             id,
             club,
         )
@@ -160,9 +213,10 @@ internal class ClubDeskReservations(
             bookingId = id,
             auditDetails =
                 buildJsonObject {
+                    source.audit(originalSource).forEach { (key, value) -> put(key, value) }
                     if (agreed != previous) {
                         put("previousBookingDepositMinor", previous?.toString())
-                        put(BOOKING_DEPOSIT_FIELD, agreed?.toString())
+                        put(BOOKING_DEPOSIT_FIELD, agreed.toString())
                     }
                 },
         )
@@ -181,7 +235,7 @@ internal class ClubDeskReservations(
         val newArrival = if (body["arrivalBy"] == null) originalArrival else arrival(body) ?: fail("validation_error")
         if (destination == table && originalArrival == newArrival) fail("validation_error")
         if (destination != table) {
-            if (destination.capacity < booking.long("guests_count")) fail("validation_error")
+            if (booking["guests_count"]?.toInt()?.let { it > destination.capacity } == true) fail("validation_error")
             state.requireAvailable(destination)
         }
         sql.update(
@@ -207,18 +261,19 @@ internal class ClubDeskReservations(
 
     fun deadline(booking: DbRow): Instant? {
         val extended = booking["staff_wait_until"]?.let { booking.instant("staff_wait_until") }
-        val regular =
-            booking["arrival_by"]?.let {
-                minOf(night.end, booking.instant("arrival_by").plusSeconds(retentionMinutes(booking) * 60))
-            }
-        return listOfNotNull(extended, regular).maxOrNull()?.coerceIn(night.legacyStart, night.end)
+        val arrival = booking["arrival_by"]?.let { booking.instant("arrival_by") } ?: return null
+        val regular = arrival.plusSeconds(retentionMinutes(booking) * 60)
+        return maxOf(extended ?: regular, regular).coerceIn(night.legacyStart, night.end)
     }
 
     fun expire(
         booking: DbRow,
         checkedAt: Instant,
     ): Boolean {
-        val due = deadline(booking)?.let { checkedAt >= it } == true
+        val until =
+            deadline(booking)
+                ?: night.end.takeIf { booking.active("staff_created") || booking["booking_channel"] == "MINI_APP" }
+        val due = until != null && checkedAt >= until
         if (!due || hasArrived(booking) || state.hasBookingObligations(booking)) {
             return false
         }
@@ -243,19 +298,19 @@ internal class ClubDeskReservations(
     ): DeskResult {
         state.requireAvailable(table)
         val name = body.text("guestName", MAX_GUEST_NAME, required = true)
-        val phone = body.text("phone", MAX_PHONE).ifBlank { null }
-        if (phone != null && !phone.matches(Regex("\\+[1-9][0-9]{6,14}"))) fail("validation_error")
-        val count = body.optionalCount("guests", minOf(MAX_BOOKING_GUESTS, table.capacity)) ?: fail("validation_error")
+        val phone = phone(body)
+        val count = plannedGuests(table, body)
         val minimum = table.minDeposit.depositMinor()
-        val agreed = if (BOOKING_DEPOSIT_FIELD in body) body.bookingDepositMinor() else minimum
+        val agreed = body.bookingDepositMinor()
         if (agreed < minimum) fail("validation_error")
+        val source = session.bookingSource(body, club)
         val id = UUID.randomUUID()
         sql.update(
             "INSERT INTO bookings(id,event_id,club_id,table_id,table_number,guest_name,phone_e164,guests_count," +
                 "min_deposit,total_deposit,arrival_by,status,qr_secret,idempotency_key," +
                 "created_at,updated_at,slot_start,slot_end," +
-                "staff_note,staff_created,staff_booking_deposit_minor) " +
-                "VALUES (?,?,?,?,?,?,?,?,?,0,?,'BOOKED',?,?,?,?,?,?,?,TRUE,?)",
+                "staff_note,staff_created,staff_booking_deposit_minor,booking_channel,promoter_user_id) " +
+                "VALUES (?,?,?,?,?,?,?,?,?,0,?,'BOOKED',?,?,?,?,?,?,?,TRUE,?,?,?)",
             id,
             state.eventId,
             club,
@@ -274,12 +329,28 @@ internal class ClubDeskReservations(
             night.end,
             body.text("note", DESK_NOTE_LENGTH).ifBlank { null },
             agreed,
+            source.channel,
+            source.promoter,
         )
         return DeskResult(
             bookingId = id,
-            auditDetails = buildJsonObject { put(BOOKING_DEPOSIT_FIELD, agreed.toString()) },
+            auditDetails =
+                buildJsonObject {
+                    put(BOOKING_DEPOSIT_FIELD, agreed.toString())
+                    if (source.channel != null) source.audit(null).forEach { (key, value) -> put(key, value) }
+                },
         )
     }
+
+    private fun plannedGuests(
+        table: DeskTable,
+        body: JsonObject,
+    ): Int? = body.optionalCount("guests", minOf(MAX_BOOKING_GUESTS, table.capacity))
+
+    private fun phone(body: JsonObject): String? =
+        body.text("phone", MAX_PHONE).ifBlank { null }?.also {
+            if (!it.matches(Regex("\\+[1-9][0-9]{6,14}"))) fail("validation_error")
+        }
 
     private fun JsonObject.bookingDepositMinor(): Long =
         string(BOOKING_DEPOSIT_FIELD)?.takeIf(BOOKING_DEPOSIT_MINOR::matches)?.toLong() ?: fail("validation_error")
@@ -294,7 +365,9 @@ internal class ClubDeskReservations(
         sql
             .row(
                 "SELECT id,guest_user_id,status,arrival_by,updated_at,guests_count,staff_wait_until," +
-                    "min_deposit,total_deposit,staff_booking_deposit_minor," +
+                    "min_deposit,total_deposit,staff_booking_deposit_minor,staff_created," +
+                    "guest_name,phone_e164,staff_note," +
+                    "booking_channel,promoter_user_id,encrypted_phone,phone_hash,anonymized_at," +
                     "${sql.guestRetentionColumn()} AS guest_retention_minutes " +
                     "FROM bookings WHERE " +
                     "id=? AND club_id=? AND table_id=? AND event_id=? AND slot_start=? AND slot_end=? " +
@@ -364,6 +437,8 @@ internal class ClubDeskReservations(
     companion object {
         private const val BOOKING_DEPOSIT_FIELD = "bookingDepositMinor"
         private val BOOKING_DEPOSIT_MINOR = Regex("0|[1-9][0-9]{0,11}")
+        private val BOOKING_DETAILS =
+            setOf("guestName", "phone", "guests", "arrivalBy", "note", BOOKING_DEPOSIT_FIELD, "source", "promoterId")
         private val BASE = setOf("action", "nightId", "tableId")
         val actions =
             setOf(

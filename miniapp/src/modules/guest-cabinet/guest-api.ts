@@ -22,7 +22,7 @@ export interface Booking {
   endsAt: string;
   tableNumber: number;
   hallName: string | null;
-  guests: number;
+  guests: number | null;
   status: string;
   upcoming: boolean;
   arrivalAt: string | null;

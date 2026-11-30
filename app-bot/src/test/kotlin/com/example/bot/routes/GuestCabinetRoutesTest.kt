@@ -333,7 +333,8 @@ open class GuestCabinetRoutesTest : GuestCabinetRoutesFixture() {
                 connection
                     .prepareStatement(
                         """
-                        INSERT INTO payments(id,booking_id,provider,currency,amount_minor,status,payload,idempotency_key)
+                        INSERT INTO payments(id,booking_id,provider,currency,amount_minor,status,
+                            payload,idempotency_key)
                         VALUES (?,?,'telegram','RUB',1000,'PENDING','pending-expiry-test','pending-expiry-test')
                         """.trimIndent(),
                     ).use { statement ->

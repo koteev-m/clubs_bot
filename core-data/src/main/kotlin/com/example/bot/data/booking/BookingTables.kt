@@ -73,7 +73,7 @@ object BookingsTable : Table("bookings") {
     val phoneHash = varchar("phone_hash", 64).nullable()
     val anonymizedAt = timestampWithTimeZone("anonymized_at").nullable()
     val promoterUserId = long("promoter_user_id").nullable()
-    val guestsCount = integer("guests_count")
+    val guestsCount = integer("guests_count").nullable()
     val minDeposit = decimal("min_deposit", 12, 2)
     val totalDeposit = decimal("total_deposit", 12, 2)
     val slotStart = timestampWithTimeZone("slot_start")

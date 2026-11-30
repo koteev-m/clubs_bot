@@ -503,6 +503,7 @@ it('sends manual booking and booking schedule changes for the exact nightly tabl
   fireEvent.change(within(edit).getByLabelText('Плановое число гостей'), {
     target: { value: '4' },
   });
+  fireEvent.change(within(edit).getByLabelText(/Депозит по брони, ₽/), { target: { value: '0' } });
   fireEvent.click(within(edit).getByRole('button', { name: 'Изменить бронь' }));
   await screen.findByText('Стол 1 · бронь обновлена');
   expect(writes).toHaveBeenCalledWith(
@@ -513,6 +514,8 @@ it('sends manual booking and booking schedule changes for the exact nightly tabl
       bookingId: 'book',
       expectedUpdatedAt: '2026-11-27T18:20:30Z',
       guests: 4,
+      guestName: 'Новый гость',
+      bookingDepositMinor: '0',
     },
     expect.any(String),
   );

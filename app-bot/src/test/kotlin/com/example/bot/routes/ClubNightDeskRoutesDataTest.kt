@@ -230,6 +230,8 @@ open class ClubNightDeskRoutesDataTest : ClientManagerRoutesFixture() {
                                 "nightId" to desk.night,
                                 "tableId" to desk.table,
                                 "guestName" to "Guest A",
+                                "source" to "CLUB",
+                                "bookingDepositMinor" to "0",
                                 "phone" to "+79990000000",
                             ) +
                                 ("guests" to JsonPrimitive(3)),
@@ -327,6 +329,7 @@ open class ClubNightDeskRoutesDataTest : ClientManagerRoutesFixture() {
                             "nightId" to desk.night,
                             "tableId" to desk.table,
                             "guestName" to "Guest",
+                            "bookingDepositMinor" to "0",
                         ) +
                             ("guests" to JsonPrimitive(3)),
                     )
@@ -398,8 +401,9 @@ open class ClubNightDeskRoutesDataTest : ClientManagerRoutesFixture() {
                     assertEquals(HttpStatusCode.BadRequest, requestAs(desk.path, THIRD_MANAGER, command).status)
                 }
                 val key = UUID.randomUUID().toString()
-                val created = ok(desk.path, THIRD_MANAGER, create, key = key)
-                assertEquals(created, ok(desk.path, THIRD_MANAGER, create, key = key))
+                val withAgreement = JsonObject(create + ("bookingDepositMinor" to JsonPrimitive("3000000")))
+                val created = ok(desk.path, THIRD_MANAGER, withAgreement, key = key)
+                assertEquals(created, ok(desk.path, THIRD_MANAGER, withAgreement, key = key))
                 assertEquals("3000000", agreement(desk).string("bookingDepositMinor"))
 
                 val edit = bookingAgreementCommand(desk, "update_booking")

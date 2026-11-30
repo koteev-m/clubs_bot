@@ -99,7 +99,7 @@ private fun GuestCabinetSession.bookingCard(row: DbRow): JsonObject {
         put("endsAt", row.instant("slot_end").toString())
         put("tableNumber", row.long("table_number"))
         put("hallName", row["hall_name"])
-        put("guests", row.long("guests_count"))
+        put("guests", row["guests_count"]?.toInt())
         put("status", if (row["staff_closed_session_id"] != null) "RELEASED" else row["status"])
         put(
             "upcoming",
