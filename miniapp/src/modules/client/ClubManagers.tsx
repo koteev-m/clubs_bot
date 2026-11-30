@@ -1,5 +1,5 @@
-import InvitationDelivery, { copyInputValue, invitationScope } from './InvitationDelivery';
-import { useEffect, useRef, useState } from 'react';
+import InvitationDelivery, { invitationScope } from './InvitationDelivery';
+import { useEffect, useState } from 'react';
 import { OnboardingError } from './onboarding.api';
 import { permissionNames, roleNames, type StaffRole } from './team.types';
 import {
@@ -27,7 +27,6 @@ type Assignment = {
   displayName: string | null;
   recipientLabel?: string | null;
   username?: string | null;
-  telegramUserId?: string | null;
   version: string;
   canRevoke: boolean;
 };
@@ -49,9 +48,7 @@ const staffName = (item: Pick<Assignment, 'recipientLabel' | 'displayName' | 'us
 const staffRole = (role: ManagerRole | StaffRole) => isManagerRole(role) ? businessRoleNames[role] : roleNames[role];
 
 function StaffIdentity({ item, club }: { item: Assignment & { role: ManagerRole | StaffRole }; club: string }) {
-  const id = useRef<HTMLInputElement>(null);
-  const [copyStatus, setCopyStatus] = useState('');
-  return <>
+  return (
     <dl className="ob-team-identity">
       <dt>Имя в приглашении</dt><dd>{item.recipientLabel || 'Не сохранено'}</dd>
       <dt>Имя в Telegram</dt><dd>{item.displayName || 'Не сохранено'}</dd>
@@ -60,15 +57,7 @@ function StaffIdentity({ item, club }: { item: Assignment & { role: ManagerRole 
       <dt>Клуб</dt><dd>{club}</dd>
       <dt>Статус</dt><dd>Действует</dd>
     </dl>
-    {item.telegramUserId && /^[1-9]\d*$/.test(item.telegramUserId) && <div className="ob-team-id">
-      <Field label="Telegram ID"><input ref={id} readOnly value={item.telegramUserId} /></Field>
-      <button type="button" className="ob-button" onClick={async () => {
-        if (!id.current) return;
-        setCopyStatus(await copyInputValue(id.current) ? 'Telegram ID скопирован' : 'Выделите ID и скопируйте вручную');
-      }}>Копировать ID</button>
-      {copyStatus && <span role="status">{copyStatus}</span>}
-    </div>}
-  </>;
+  );
 }
 type ManagerInvitation = Invitation & {
   acceptanceMode: 'manager';

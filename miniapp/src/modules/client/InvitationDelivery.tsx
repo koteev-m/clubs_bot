@@ -23,7 +23,7 @@ export function invitationScope(
   );
 }
 
-export async function copyInputValue(input: HTMLInputElement) {
+async function copyInputValue(input: HTMLInputElement) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(input.value);

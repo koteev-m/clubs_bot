@@ -368,24 +368,6 @@
   font-weight: 600;
 }
 
-.ob-team-detail fieldset,
-.ob-team-id {
+.ob-team-detail fieldset {
   margin-block: .85rem;
-}
-
-.ob-team-id {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem;
-  align-items: end;
-}
-
-.ob-team-id .ob-field {
-  flex: 1 1 6rem;
-  min-width: 0;
-  margin: 0;
-}
-
-.ob-team-id .ob-button {
-  margin: 0;
 }

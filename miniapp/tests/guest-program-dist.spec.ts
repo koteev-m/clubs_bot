@@ -347,10 +347,6 @@ test('a readmitted promoter opens the club and issues invitations without fetchi
 
 test('compact team keeps eighteen active staff, invitations and history distinct', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 735 });
-  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText: (text: string) => { sessionStorage.setItem('copied-telegram-id', text); return Promise.resolve(); } },
-  }));
   const assignments = Array.from({ length: 18 }, (_, i) => ({
     id: String(i + 100), recipientLabel: 'Имя в приглашении ' + (i + 1), displayName: 'Подписанное имя ' + (i + 1),
     username: 'member_' + (i + 1), telegramUserId: String(920000 + i), userId: String(200 + i),
@@ -385,13 +381,14 @@ test('compact team keeps eighteen active staff, invitations and history distinct
   await screenshot(page, 'team-01-roster-320');
   expect(await list.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(320);
   await list.getByRole('button', { name: /Имя в приглашении 1 Менеджер/ }).click();
-  await expect(page.getByText('Подписанное имя 1')).toBeVisible();
-  await expect(page.getByText('@member_1')).toBeVisible();
-  await expect(page.getByLabel('Telegram ID')).toHaveValue('920000');
+  const staffCard = page.getByRole('region', { name: 'Карточка сотрудника' });
+  await expect(staffCard.getByText('Имя в приглашении 1', { exact: true })).toBeVisible();
+  await expect(staffCard.getByText('Подписанное имя 1')).toBeVisible();
+  await expect(staffCard.getByText('@member_1')).toBeVisible();
+  await expect(staffCard.getByText(/Telegram ID|920000/)).toHaveCount(0);
+  await expect(staffCard.getByLabel('Telegram ID')).toHaveCount(0);
+  await expect(staffCard.getByRole('button', { name: 'Копировать ID' })).toHaveCount(0);
   await screenshot(page, 'team-02-member-320');
-  await page.getByRole('button', { name: 'Копировать ID' }).click();
-  await expect(page.getByText('Telegram ID скопирован')).toBeVisible();
-  expect(await page.evaluate(() => sessionStorage.getItem('copied-telegram-id'))).toBe('920000');
   await page.getByRole('button', { name: 'Отозвать назначение' }).click();
   await page.getByLabel('Причина отзыва').fill('Завершил работу');
   await page.getByRole('button', { name: 'Подтвердить отзыв' }).click();
