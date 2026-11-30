@@ -2,6 +2,7 @@ package com.example.bot.data.music
 
 import com.example.bot.data.client.onboarding.DbRow
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
+import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.client.onboarding.fail
@@ -46,6 +47,7 @@ class GuestMusicRepository(
     private val authority: GuestProgramAuthority,
     private val clock: Clock = Clock.systemUTC(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val publication: GuestPublication = GuestPublication(setOfNotNull(publishedClubId)),
 ) {
     suspend fun catalogue(
         club: Long,
@@ -255,12 +257,14 @@ class GuestMusicRepository(
         }
 
     private fun OnboardingSql.guestScope(club: Long) {
-        if (club != publishedClubId) fail("not_found")
-        row(
-            "SELECT c.id FROM clients c WHERE c.is_active=TRUE AND c.archived_at IS NULL AND EXISTS (" +
-                "SELECT 1 FROM client_working_clubs w WHERE w.client_id=c.id AND w.club_id=?)" + updateLock(),
-            club,
-        ) ?: fail("not_found")
+        if (club !in publication.clubIds) fail("not_found")
+        val client =
+            row(
+                "SELECT c.id FROM clients c WHERE c.is_active=TRUE AND c.archived_at IS NULL AND EXISTS (" +
+                    "SELECT 1 FROM client_working_clubs w WHERE w.client_id=c.id AND w.club_id=?)" + updateLock(),
+                club,
+            )?.long("id") ?: fail("not_found")
+        if (!publication.allowsClient(client)) fail("not_found")
         row("SELECT id FROM clubs WHERE id=? AND is_active=FALSE" + updateLock(), club) ?: fail("not_found")
     }
 

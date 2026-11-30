@@ -18,10 +18,6 @@ import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
 
-/**
- * One explicitly configured club per entry. Automatic working readiness is a prerequisite
- * for booking, and is independent of the operator's publication choice.
- */
 class GuestCabinetRepository(
     private val dataSource: DataSource,
     private val publishedClubId: Long?,
@@ -29,17 +25,65 @@ class GuestCabinetRepository(
     private val phoneCipher: PhoneCipher,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val allowedTelegramIds: Set<Long>? = null,
+    private val publication: GuestPublication = GuestPublication(setOfNotNull(publishedClubId), allowedTelegramIds),
 ) {
     fun requireGuestAccess(actor: OnboardingActor) {
-        if (!acceptsGuest(actor)) fail("not_found")
+        if (!publication.accepts(actor)) fail("not_found")
     }
 
-    private fun acceptsGuest(actor: OnboardingActor): Boolean =
-        allowedTelegramIds == null || actor.telegramUserId in allowedTelegramIds
+    suspend fun entry(
+        actor: OnboardingActor,
+        network: Long?,
+    ): JsonObject =
+        withContext(dispatcher) {
+            requireGuestAccess(actor)
+            if (network != null && !publication.allowsClient(network)) fail("not_found")
+            val ids = publication.clubIds.sorted()
+            val client = network ?: publication.clientId
+            val filter = if (client == null) "" else " AND w.client_id=?"
+            val arguments = if (client == null) ids else ids + client
+            val clubs =
+                if (ids.isEmpty()) {
+                    emptyList()
+                } else {
+                    dataSource.connection.use { connection ->
+                        OnboardingSql(connection).rowsWithArguments(
+                            "SELECT c.id,c.name,p.city,p.address,p.unit FROM clubs c " +
+                                "JOIN client_working_clubs w ON w.club_id=c.id " +
+                                "JOIN clients a ON a.id=w.client_id " +
+                                "LEFT JOIN client_direct_club_profiles p ON p.club_id=c.id " +
+                                "WHERE c.is_active=FALSE AND a.is_active=TRUE AND a.archived_at IS NULL " +
+                                "AND c.id IN (${ids.joinToString(",") { "?" }})$filter ORDER BY LOWER(c.name),c.id",
+                            arguments,
+                        )
+                    }
+                }
+            buildJsonObject {
+                put(
+                    "clubs",
+                    JsonArray(
+                        clubs.map { row ->
+                            buildJsonObject {
+                                put("id", row["id"])
+                                put("name", row["name"])
+                                put("address", row.guestAddress())
+                            }
+                        },
+                    ),
+                )
+            }
+        }
 
     // Staff support has separate scoped permissions in the support routes.
-    suspend fun supportScope(actor: OnboardingActor): GuestSupportScope =
-        inClub(actor, null, staff = true) { GuestSupportScope(clubId, checkNotNull(club["name"]), supportReady()) }
+    suspend fun supportScope(
+        actor: OnboardingActor,
+        requestedClub: Long? = null,
+    ): GuestSupportScope =
+        inClub(
+            actor,
+            requestedClub,
+            staff = true,
+        ) { GuestSupportScope(clubId, checkNotNull(club["name"]), supportReady()) }
 
     suspend fun requirePublishedClub(
         actor: OnboardingActor,
@@ -74,16 +118,7 @@ class GuestCabinetRepository(
                         "SELECT city,address,unit FROM client_direct_club_profiles WHERE club_id=?",
                         clubId,
                     )
-                put(
-                    "address",
-                    address?.let {
-                        listOfNotNull(
-                            it["city"],
-                            it["address"],
-                            it["unit"],
-                        ).filter(String::isNotBlank).joinToString(", ")
-                    },
-                )
+                put("address", address?.guestAddress())
                 put("timezone", timezone)
                 put("guestName", actor.displayName)
                 put("username", actor.username)
@@ -177,19 +212,19 @@ class GuestCabinetRepository(
     ): T =
         withContext(dispatcher) {
             if (!staff) requireGuestAccess(actor)
-            val clubId =
-                publishedClubId?.takeIf { it > 0 && (requestedClub == null || requestedClub == it) }
-                    ?: fail("not_found")
+            val clubId = requestedClub ?: publication.clubIds.singleOrNull() ?: fail("not_found")
+            if (clubId !in publication.clubIds) fail("not_found")
             dataSource.connection.use { connection ->
                 connection.autoCommit = false
                 connection.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
                 val sql = OnboardingSql(connection)
                 try {
-                    val userId = if (!staff || acceptsGuest(actor)) sql.provision(actor) else null
                     val clientId =
                         sql
                             .row("SELECT client_id FROM client_working_clubs WHERE club_id=?", clubId)
                             ?.long("client_id") ?: fail("not_found")
+                    if (!publication.allowsClient(clientId)) fail("not_found")
+                    val userId = if (!staff || publication.accepts(actor)) sql.provision(actor) else null
                     sql.row(
                         "SELECT id FROM clients WHERE id=? AND is_active=TRUE AND archived_at IS NULL" +
                             sql.updateLock(),
@@ -217,6 +252,11 @@ class GuestCabinetRepository(
             }
         }
 }
+
+private fun DbRow.guestAddress(): String? =
+    listOfNotNull(this["city"], this["address"], this["unit"]).filter(String::isNotBlank).joinToString(", ").ifEmpty {
+        null
+    }
 
 data class GuestSupportScope(
     val clubId: Long,

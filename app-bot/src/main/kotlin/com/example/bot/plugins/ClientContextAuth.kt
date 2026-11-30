@@ -66,6 +66,7 @@ internal class VerifiedClientIdentity private constructor(
     val connectionKey: String,
     val audience: ClientAudience,
     val username: String?,
+    val displayName: String?,
     val managerAuthenticatedAt: java.time.Instant?,
     private val connection: TrustedBotConnection,
 ) {
@@ -105,6 +106,7 @@ internal class VerifiedClientIdentity private constructor(
                     connection.connectionKey,
                     connection.audience,
                     user.username,
+                    listOfNotNull(user.firstName, user.lastName).joinToString(" ").ifBlank { null },
                     authenticatedAt,
                     connection,
                 )

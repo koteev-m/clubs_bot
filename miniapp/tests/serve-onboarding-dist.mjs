@@ -14,8 +14,10 @@ const server = createServer(async (request, response) => {
   let file;
   if (url.pathname === '/app' || url.pathname === '/app/') {
     const mode = url.searchParams.get('mode');
+    const start = url.searchParams.get('tgWebAppStartParam') ?? url.searchParams.get('startapp');
     file = resolve(
-      ['client', 'platform-owner', 'cabinet', 'guest-cabinet', 'guest-cabinet-support'].includes(mode)
+      (['client', 'platform-owner', 'cabinet', 'guest-cabinet', 'guest-cabinet-support'].includes(mode)
+        || /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_i_[0-9a-f]{32})?)$/.test(start ?? ''))
         ? dist
         : legacy,
       'index.html',

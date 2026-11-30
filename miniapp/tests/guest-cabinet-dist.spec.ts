@@ -10,6 +10,7 @@ const launch = new URLSearchParams({
 });
 const uuid = '7dc17819-60e8-48d7-8a95-1a16f7ddb270';
 const scope = '/api/guest-cabinet';
+const directory = { clubs: [{ id: '1', name: 'Клуб на набережной', address: 'Набережная, 3' }] };
 const start = new Date(Date.now() + 86400000);
 start.setUTCHours(20, 0, 0, 0);
 const end = new Date(start.getTime() + 9 * 3600000);
@@ -50,6 +51,7 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'ligh
       const pathname = new URL(req.url()).pathname;
       expect(req.headers()['x-telegram-init-data']).toBe('synthetic-guest');
       if (pathname === '/api/platform/access') return route.fulfill({ status: 403, json: { code: 'forbidden' } });
+      if (pathname === scope + '/entry') return route.fulfill({ json: directory });
       if (pathname === scope) return route.fulfill({ json: {
         clubId: '1', name: 'Клуб на набережной', address: 'Набережная, 3', timezone: night.timezone,
         guestName: 'Анна', username: 'anna', guestId: '11', holdMinutes: 10, retentionMinutes: 30,
@@ -210,6 +212,7 @@ test('owner switches modes in one Telegram document and rechecks permissions', a
       checks += 1;
       return route.fulfill({ json: { platformOwner: true } });
     }
+    if (path === scope + '/entry') return route.fulfill({ json: directory });
     if (path === scope) return route.fulfill({ json: {
       clubId: '1', name: 'Клуб на набережной', timezone: night.timezone, guestId: '11',
       holdMinutes: 10, retentionMinutes: 30, supportReady: false, nights: [], bookings: [],
@@ -249,6 +252,7 @@ test('wait copy uses the real close, adds the date at midnight and follows booki
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/platform/access') return route.fulfill({ status: 403 });
+    if (path === scope + '/entry') return route.fulfill({ json: directory });
     if (path === scope) return route.fulfill({ json: {
       clubId: '1', name: 'Клуб на набережной', timezone: night.timezone, guestId: '11',
       holdMinutes: 10, retentionMinutes: 30, supportReady: true, nights: [night], bookings: [booking],
@@ -330,6 +334,7 @@ test('packed club journey picks a later night and a table in the second hall', a
     const url = new URL(req.url());
     expect(req.headers()['x-telegram-init-data']).toBe('synthetic-guest');
     if (url.pathname === '/api/platform/access') return route.fulfill({ status: 403, json: { code: 'forbidden' } });
+    if (url.pathname === scope + '/entry') return route.fulfill({ json: directory });
     if (url.pathname === scope) return route.fulfill({ json: {
       clubId: '1', name: 'Клуб на набережной', address: 'Москва, Набережная, 3', timezone: night.timezone,
       description: 'Два зала на набережной. В главном — диджей-сеты, в лаунже — столы у окон.',
@@ -500,6 +505,7 @@ test('owner can return from guest mode when no guest club is configured', async 
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/platform/access') return route.fulfill({ json: { platformOwner: true } });
+    if (path === scope + '/entry') return route.fulfill({ status: 404 });
     if (path === scope) return route.fulfill({ status: 404 });
     return route.fulfill({ json: { items: [], nextCursor: null, clients: 0, archivedClients: 0, clubs: 0, activeMembers: 0, openInvitations: 0 } });
   });
@@ -509,4 +515,91 @@ test('owner can return from guest mode when no guest club is configured', async 
   await expect(page.getByRole('alert')).toHaveText('Клуб, ночь или запись недоступны.');
   await modes.getByRole('button', { name: 'Владелец платформы', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Управление платформой' })).toBeVisible();
+});
+
+test('ordinary cabinet entry opens catalogue and changes only the selected club', async ({ page }) => {
+  const clubs = [{ id: '1', name: 'Клуб на набережной', address: 'Набережная, 3' },
+    { id: '2', name: 'Клуб на площади', address: 'Площадь, 5' }];
+  const homes: string[] = [];
+  await page.route('**/api/**', (route) => {
+    const req = route.request();
+    expect(req.headers()['x-telegram-init-data']).toBe('synthetic-guest');
+    const url = new URL(req.url());
+    if (url.pathname === '/api/platform/access' || url.pathname === '/api/support/staff/clubs')
+      return route.fulfill({ status: 403 });
+    if (url.pathname === '/api/client/context') return route.fulfill({ json: { clients: [] } });
+    if (url.pathname === scope + '/entry')
+      return route.fulfill({ json: { clubs: url.searchParams.get('network') === '3' ? [clubs[1]] : clubs } });
+    if (url.pathname === scope) {
+      const finding = clubs.find(({ id }) => id === url.searchParams.get('club'));
+      if (!finding) return route.fulfill({ status: 404 });
+      homes.push(finding.id);
+      return route.fulfill({ json: {
+        ...finding, clubId: finding.id, timezone: night.timezone, guestId: '11', guestName: finding.name,
+        holdMinutes: 10, retentionMinutes: 30, supportReady: true, nights: [], bookings: [],
+      } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/app?mode=cabinet#' + launch);
+  await expect(page.getByRole('heading', { name: 'Клубы', exact: true })).toBeVisible();
+  expect(homes).toEqual([]);
+  await page.getByRole('button', { name: /Клуб на набережной/ }).click();
+  await expect(page.getByRole('heading', { name: 'Клуб на набережной' })).toBeVisible();
+  await page.getByRole('button', { name: 'К клубам' }).click();
+  await page.getByRole('button', { name: /Клуб на площади/ }).click();
+  await expect(page.getByRole('heading', { name: 'Клуб на площади' })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: 'Клуб на площади' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Клуб на набережной' })).toHaveCount(0);
+  expect(homes).toContain('1');
+  expect(homes.at(-1)).toBe('2');
+  await page.goto('/app?startapp=gc_1#' + launch);
+  await expect(page.getByRole('heading', { name: 'Клуб на набережной' })).toBeVisible();
+  await page.goto('/app?mode=cabinet&tgWebAppStartParam=gn_3#' + launch);
+  await expect(page.getByRole('heading', { name: 'Клуб на площади' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'К клубам' })).toHaveCount(0);
+});
+
+test('a delayed refresh cannot replace the selected club after switching away and back', async ({ page }) => {
+  const clubs = [{ id: '1', name: 'Клуб A', address: null }, { id: '2', name: 'Клуб B', address: null }];
+  let callsA = 0;
+  let signalRefresh!: () => void;
+  let releaseRefresh!: () => void;
+  const refreshing = new Promise<void>((resolve) => { signalRefresh = resolve; });
+  const release = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === scope + '/entry') return route.fulfill({ json: { clubs } });
+    if (url.pathname !== scope) return route.fulfill({ status: 404 });
+    const id = url.searchParams.get('club');
+    if (id === '1') callsA += 1;
+    const step = id === '1' ? callsA : 0;
+    if (step === 2) {
+      signalRefresh();
+      await release;
+    }
+    const name = step === 2 ? 'Устаревший клуб A' : step >= 3 ? 'Актуальный клуб A' : clubs.find((club) => club.id === id)?.name;
+    return route.fulfill({ json: {
+      clubId: id, name, timezone: night.timezone, guestId: '11',
+      holdMinutes: 10, retentionMinutes: 30, supportReady: false, nights: [], bookings: step === 1 ? [{
+        id: uuid, tableNumber: 1, status: 'BOOKED', upcoming: true, endsAt: night.endsAt,
+        startsAt: night.startsAt, waitUntil: new Date(Date.now() + 1200).toISOString(), timezone: night.timezone,
+      }] : [],
+    } });
+  });
+  await page.goto('/app?mode=guest-cabinet#' + launch);
+  await page.getByRole('button', { name: 'Клуб A', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Клуб A', exact: true })).toBeVisible();
+  await refreshing;
+  await page.getByRole('button', { name: 'К клубам' }).click();
+  await page.getByRole('button', { name: 'Клуб B', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Клуб B', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'К клубам' }).click();
+  await page.getByRole('button', { name: 'Клуб A', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Актуальный клуб A' })).toBeVisible();
+  const response = page.waitForResponse((item) => new URL(item.url()).searchParams.get('club') === '1');
+  releaseRefresh();
+  await response;
+  await expect(page.getByRole('heading', { name: 'Актуальный клуб A' })).toBeVisible();
 });

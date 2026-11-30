@@ -30,8 +30,13 @@ internal class GuestCheckout(
         val table = night.working.table(tableId)
         val now = guest.now
         if (now >= night.cutoffAt) fail("table_not_available")
-        if (sql.row("SELECT 1 FROM booking_holds WHERE holder_user_id=? AND expires_at>? LIMIT 1", userId, now) !=
-            null
+        if (sql.row(
+                "SELECT 1 FROM booking_holds h JOIN tables t ON t.id=h.table_id " +
+                    "WHERE h.holder_user_id=? AND t.club_id=? AND h.expires_at>? LIMIT 1",
+                userId,
+                clubId,
+                now,
+            ) != null
         ) {
             fail("active_hold")
         }

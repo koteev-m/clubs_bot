@@ -1,7 +1,11 @@
 import axios from 'axios';
 
 export const guestRoot = '/api/guest-cabinet';
-export const supportRoot = '/api/guest-cabinet-support';
+export const supportRoot = '/api/guest-club-support';
+
+export interface GuestDirectory {
+  clubs: { id: string; name: string; address: string | null }[];
+}
 
 export interface Night {
   id: string;

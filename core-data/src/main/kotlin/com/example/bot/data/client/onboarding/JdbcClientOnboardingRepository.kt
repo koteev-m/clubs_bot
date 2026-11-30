@@ -26,6 +26,7 @@ class JdbcClientOnboardingRepository(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val phoneCipher: com.example.bot.data.privacy.PhoneCipher? = null,
     private val publishedGuestClubId: Long? = null,
+    private val publishedGuestClubIds: Set<Long> = setOfNotNull(publishedGuestClubId),
 ) : ClientOnboardingRepository {
     override suspend fun read(
         actor: OnboardingActor,
@@ -74,7 +75,7 @@ class JdbcClientOnboardingRepository(
                         configuredOwnerId,
                         clock,
                         phoneCipher = phoneCipher,
-                        publishedGuestClubId = publishedGuestClubId,
+                        publishedGuestClubIds = publishedGuestClubIds,
                     )
                 val invitations = InvitationOperations(session)
                 val applications = ApplicationOperations(session)

@@ -264,7 +264,7 @@ class TelegramGuestFallbackHandlerTest {
             assertEquals("Добро пожаловать в Night Concierge!", request.parameters["text"])
             assertEquals(1, buttons.size)
             assertEquals("Открыть Night Concierge", buttons.single().text)
-            assertEquals(TEST_MINI_APP_URL, buttons.single().webApp?.url())
+            assertEquals("$TEST_MINI_APP_URL?mode=cabinet", buttons.single().webApp?.url())
             assertEquals(1, identities.ensureCalls)
             assertEquals(1, identities.size)
             assertEquals(101L, identities.getByTelegramId(101L)?.telegramId)

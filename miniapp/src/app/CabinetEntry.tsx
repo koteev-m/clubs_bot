@@ -10,6 +10,7 @@ import ClientAccess from "../modules/client/ClientAccess";
 import PlatformOwnerAccess from "../modules/platform-owner/PlatformOwnerAccess";
 import SupportShell from "../modules/support/pages/SupportShell";
 import { setInitData } from "../shared/api/http";
+import { guestRoot, type GuestDirectory } from "../modules/guest-cabinet/guest-api";
 
 type Destination = "owner" | "client" | "support" | "guest";
 type CabinetDestination =
@@ -96,8 +97,21 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
           ? lastAuthorized.current.destination
           : undefined,
       )
-        .then((result) => {
+        .then(async (result) => {
           const { destination } = result;
+          if (destination === "guest" && onGuest) {
+            try {
+              const directory = await onboardingRequest<GuestDirectory>(initData, `${guestRoot}/entry`, { signal: controller.signal });
+              if (controller.signal.aborted) return;
+              if (directory.clubs.length) {
+                onGuest();
+                return;
+              }
+            } catch (error) {
+              if (controller.signal.aborted) return;
+              if (!(error instanceof OnboardingError) || error.status !== 404) throw error;
+            }
+          }
           if (controller.signal.aborted) return;
           setInitData(initData);
           lastAuthorized.current = { subject: telegramPresentationSubject(initData), destination };
@@ -132,7 +146,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
         });
     }
     return () => controller.abort();
-  }, [initData, refreshEpoch, attempt]);
+  }, [initData, refreshEpoch, attempt, onGuest]);
   const status =
     access.credential === initData &&
     (access.epoch === refreshEpoch ||

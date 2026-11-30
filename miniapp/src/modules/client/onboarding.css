@@ -309,3 +309,83 @@
   height: 20px;
   accent-color: var(--po-accent);
 }
+
+.ob-team-tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1.13fr) minmax(0, .83fr);
+  gap: .375rem;
+  margin-block: .75rem;
+}
+
+.ob-team-tabs .ob-button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: .1rem;
+  margin: 0;
+  padding: .25rem;
+  font-size: .825rem;
+  line-height: 1.1;
+}
+
+.ob-team-tabs [aria-pressed='true'] {
+  border-color: currentColor;
+  font-weight: 700;
+}
+
+.ob-team-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.ob-team-row {
+  display: grid;
+  width: 100%;
+  gap: .12rem;
+  min-height: 44px;
+  padding: .55rem .65rem;
+  border-bottom: 1px solid var(--po-line, currentColor);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.ob-team-row span {
+  opacity: .85;
+  font-size: .875rem;
+}
+
+.ob-team-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: .4rem .75rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ob-team-identity dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.ob-team-detail fieldset,
+.ob-team-id {
+  margin-block: .85rem;
+}
+
+.ob-team-id {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: end;
+}
+
+.ob-team-id .ob-field {
+  flex: 1 1 6rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.ob-team-id .ob-button {
+  margin: 0;
+}

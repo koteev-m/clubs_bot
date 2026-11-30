@@ -23,7 +23,7 @@ export function invitationScope(
   );
 }
 
-async function copyInvitation(input: HTMLInputElement) {
+export async function copyInputValue(input: HTMLInputElement) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(input.value);
@@ -114,7 +114,7 @@ export default function InvitationDelivery({
         onClick={async () => {
           if (!input.current) return;
           setMessage('');
-          const copied = await copyInvitation(input.current);
+          const copied = await copyInputValue(input.current);
           setMessage(
             copied
               ? 'Ссылка скопирована'

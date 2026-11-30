@@ -11,7 +11,7 @@ import { GuestQuestions } from './GuestQuestions';
 import { GuestMusic } from './GuestMusic';
 import { GuestInvitations } from './GuestInvitations';
 import { GuestLoyalty, GuestVisits } from './GuestVisits';
-import { errorCode, errorStatus, guestApi, guestError, guestRoot, type Booking, type Floor, type Hold, type Home } from './guest-api';
+import { errorCode, errorStatus, guestApi, guestError, guestRoot, type Booking, type Floor, type GuestDirectory, type Hold, type Home } from './guest-api';
 import './guest-cabinet.css';
 
 type Theme = 'auto' | 'light' | 'dark';
@@ -19,14 +19,18 @@ const emptyCheckout: CheckoutDetails = { phone: '', accepted: false };
 const id = '[1-9][0-9]{0,18}';
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const launchPattern = new RegExp(`^gc_(${id})(?:_(n|b|q)_([0-9a-f-]+))?$`);
+const networkLaunchPattern = new RegExp(`^gn_(${id})$`);
+const clubIdPattern = new RegExp(`^${id}$`);
 const invitationLaunchPattern = new RegExp(`^gc_(${id})_i_([0-9a-f]{32})$`);
 const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|music|visits|loyalty|invitations|q|[nq]/${id}|(?:b|confirmed)/${uuid})$`);
 
-export function guestLaunch(start: string | undefined) {
+function guestLaunch(start?: string): { club?: string; route?: string; token?: string; network?: string } {
+  const network = start?.match(networkLaunchPattern);
+  if (network) return { network: network[1] };
   const invitation = start?.match(invitationLaunchPattern);
   if (invitation) return { club: invitation[1], route: 'invitations', token: invitation[2] };
   const match = start?.match(launchPattern);
-  if (!match) return null;
+  if (!match) return {};
   return { club: match[1], route: match[2] ? `${match[2]}/${match[3]}` : 'home' };
 }
 
@@ -38,43 +42,97 @@ export default function GuestCabinet({ start, onOwner }: { start?: string; onOwn
 
 function GuestAccess({ credential, epoch, start, onOwner }: { credential: string; epoch: number; start?: string; onOwner: () => void }) {
   const launch = guestLaunch(start);
-  const club = launch?.club ?? new URLSearchParams(location.search).get('club');
+  const [selection, setSelection] = useState(() => {
+    const query = new URLSearchParams(location.search);
+    const saved = query.get('guestClub');
+    if (query.get('guestDirectory') === '1') return { overridden: true, generation: 0 };
+    if (saved && clubIdPattern.test(saved)) return { club: saved, overridden: true, generation: 0 };
+    return { club: launch.club ?? query.get('club') ?? undefined, overridden: false, generation: 0 };
+  });
   const request = useMemo(() => guestApi(credential), [credential]);
-  const [snapshot, setSnapshot] = useState<{ home: Home; epoch: number }>();
+  const [directory, setDirectory] = useState<{ data: GuestDirectory; epoch: number }>();
+  const [directoryError, setDirectoryError] = useState('');
+  const [snapshot, setSnapshot] = useState<{ home: Home; epoch: number; club: string; generation: number }>();
   const [error, setError] = useState('');
   const [ownerEpoch, setOwnerEpoch] = useState<number>();
   const owner = ownerEpoch === epoch;
   const [attempt, retry] = useState(0);
-  const currentEpoch = useRef(epoch);
-  currentEpoch.current = epoch;
-  const url = guestRoot + (club ? '?club=' + encodeURIComponent(club) : '');
+  const clubs = directory?.epoch === epoch ? directory.data.clubs : undefined;
+  const singleClub = clubs?.length === 1 ? clubs[0].id : undefined;
+  const chosenClub = !launch.network || clubs?.some(({ id }) => id === selection.club) ? selection.club : undefined;
+  const club = chosenClub ?? singleClub;
+  const generation = selection.generation;
+  const current = useRef({ club, epoch, generation });
+  current.current = { club, epoch, generation };
+  const acceptsResult = useCallback(() => current.current.epoch === epoch && current.current.club === club &&
+    current.current.generation === generation, [club, epoch, generation]);
+  const url = club ? `${guestRoot}?club=${encodeURIComponent(club)}` : undefined;
   const refresh = useCallback(async () => {
-    if (currentEpoch.current !== epoch) return;
+    if (!club || !url || !acceptsResult()) return;
     const home = await request<Home>(url);
-    if (currentEpoch.current === epoch) setSnapshot({ home, epoch });
-  }, [request, url, epoch]);
+    if (acceptsResult()) setSnapshot({ home, epoch, club, generation });
+  }, [request, url, club, epoch, generation, acceptsResult]);
+
   useEffect(() => {
     const controller = new AbortController();
-    setError('');
-    void request<Home>(url, { signal: controller.signal }).then(
-      (home) => { if (!controller.signal.aborted) setSnapshot({ home, epoch }); },
-      (reason) => { if (!controller.signal.aborted) { setSnapshot(undefined); setError(guestError(reason)); } },
+    setDirectoryError('');
+    const endpoint = `${guestRoot}/entry` + (launch.network ? `?network=${launch.network}` : '');
+    void request<GuestDirectory>(endpoint, { signal: controller.signal }).then(
+      (data) => { if (!controller.signal.aborted) setDirectory({ data, epoch }); },
+      (reason) => { if (!controller.signal.aborted) { setDirectory(undefined); setDirectoryError(guestError(reason)); } },
     );
     void request<{ platformOwner: boolean }>('/api/platform/access', { signal: controller.signal }).then(
       (access) => { if (!controller.signal.aborted) setOwnerEpoch(access.platformOwner ? epoch : undefined); },
       () => { if (!controller.signal.aborted) setOwnerEpoch(undefined); },
     );
     return () => controller.abort();
-  }, [attempt, epoch, request, url]);
+  }, [attempt, epoch, launch.network, request]);
 
-  if (snapshot?.epoch === epoch) return <GuestSession
-    credential={credential} request={request} home={snapshot.home} initialRoute={launch?.route}
-    invitationToken={launch?.token} refresh={refresh} owner={owner ? onOwner : undefined}
+  useEffect(() => {
+    if (!club || !url) return;
+    const controller = new AbortController();
+    setError('');
+    void request<Home>(url, { signal: controller.signal }).then(
+      (home) => { if (!controller.signal.aborted && acceptsResult()) setSnapshot({ home, epoch, club, generation }); },
+      (reason) => { if (!controller.signal.aborted && acceptsResult()) { setSnapshot(undefined); setError(guestError(reason)); } },
+    );
+    return () => controller.abort();
+  }, [attempt, club, epoch, generation, request, url, acceptsResult]);
+
+  function chooseClub(next?: string) {
+    const address = new URL(location.href);
+    address.searchParams.delete('ticket');
+    address.searchParams.delete('guestClub');
+    address.searchParams.delete('guestDirectory');
+    address.searchParams.set(next ? 'guestClub' : 'guestDirectory', next ?? '1');
+    // Preserve the Telegram fragment when it still holds launch data.
+    if (routePattern.test(address.hash.slice(1))) address.hash = '';
+    history.replaceState(null, '', address);
+    setError('');
+    const nextGeneration = current.current.generation + 1;
+    current.current = { club: next, epoch, generation: nextGeneration };
+    setSnapshot(undefined);
+    setSelection({ club: next, overridden: true, generation: nextGeneration });
+    window.scrollTo(0, 0);
+  }
+
+  const changeClub = clubs?.some(({ id }) => id !== club) ? () => chooseClub() : undefined;
+  if (club && snapshot?.epoch === epoch && snapshot.club === club && snapshot.generation === generation) return <GuestSession
+    key={club} credential={credential} request={request} home={snapshot.home}
+    initialRoute={selection.overridden ? undefined : launch.route}
+    invitationToken={selection.overridden ? undefined : launch.token} refresh={refresh}
+    owner={owner ? onOwner : undefined} changeClub={changeClub}
   />;
+  const failure = club ? error : directoryError;
   return <main className="gc-shell" lang="ru">
-    <h1>Гостевой кабинет</h1>
-    {error ? <><p role="alert">{error}</p><button onClick={() => retry((value) => value + 1)}>Повторить</button></>
-      : <p role="status">Загружаем кабинет…</p>}
+    <header className="gc-header"><h1>{club ? 'Гостевой кабинет' : launch.network ? 'Клубы сети' : 'Клубы'}</h1></header>
+    {failure ? <><p role="alert">{failure}</p><button className="gc-link" onClick={() => retry((value) => value + 1)}>Повторить</button></>
+      : !club && clubs ? (clubs.length ? <section aria-label="Опубликованные клубы">
+        {clubs.map((item) => <button key={item.id} className="gc-row" onClick={() => chooseClub(item.id)}>
+          <strong>{item.name}</strong>{item.address && <span>{item.address}</span>}
+        </button>)}
+      </section> : <p role="status">Пока нет доступных клубов.</p>) : <p role="status">Загружаем гостевой кабинет…</p>}
+    {club && failure && changeClub && <button className="gc-link" onClick={() => chooseClub()}>К клубам</button>}
     {owner && <WorkingModeSwitch current="guest" change={onOwner} />}
   </main>;
 }
@@ -87,7 +145,7 @@ function initialRoute(value?: string) {
   return value && routePattern.test(value) ? value : 'home';
 }
 
-function GuestSession({ credential, request, home, initialRoute: first, invitationToken, refresh, owner }: {
+function GuestSession({ credential, request, home, initialRoute: first, invitationToken, refresh, owner, changeClub }: {
   credential: string;
   request: ReturnType<typeof guestApi>;
   home: Home;
@@ -95,6 +153,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   invitationToken?: string;
   refresh: () => Promise<void>;
   owner?: () => void;
+  changeClub?: () => void;
 }) {
   const webApp = useTelegram();
   const storageKey = `clubs.guest.${home.clubId}.${home.guestId}`;
@@ -147,8 +206,9 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     else if (page === 'loyalty' || page === 'visits') go('profile');
     else if (page === 'q' && selected) go('q');
     else if (page === 'q' && contact) go(contact.from);
+    else if (page === 'home' && changeClub) changeClub();
     else go('home');
-  }, [contact, go, page, selected]);
+  }, [changeClub, contact, go, page, selected]);
 
   function contactClub(context: string) {
     setContact({ from: route, context });
@@ -162,11 +222,11 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   }, [first]);
 
   useEffect(() => {
-    if (!['calendar', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations'].includes(page)) return;
+    if (!(page === 'home' && changeClub) && !['calendar', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations'].includes(page)) return;
     webApp.BackButton?.show();
     webApp.BackButton?.onClick(back);
     return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
-  }, [webApp, page, back]);
+  }, [webApp, page, back, changeClub]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -324,6 +384,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     {owner && <WorkingModeSwitch current="guest" change={owner} />}
     {page !== 'b' && page !== 'confirmed' && <header className="gc-header">
       <h1>{title}</h1>
+      {page === 'home' && changeClub && <button className="gc-link" onClick={changeClub}>К клубам</button>}
       {page === 'home' && (home.address || home.description) && <div className="gc-club-info">
         {home.address && <ClubAddress address={home.address} />}
         {home.description && <details className="gc-club-about">

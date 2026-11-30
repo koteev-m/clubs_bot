@@ -26,7 +26,7 @@ internal suspend fun installDefaultCabinetMenu(
     }
 }
 
-private fun cabinetMenuUrl(value: String?): String? =
+internal fun cabinetMenuUrl(value: String?): String? =
     parseCabinetMenuUri(value)?.takeIf(::isSafeCabinetMenuUri)?.let { it.toASCIIString() + "?mode=cabinet" }
 
 private fun parseCabinetMenuUri(value: String?): URI? =

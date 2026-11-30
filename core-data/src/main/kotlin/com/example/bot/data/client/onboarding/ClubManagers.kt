@@ -12,6 +12,7 @@ import com.example.bot.data.client.assignments.subordinateStaffRoles
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -29,6 +30,16 @@ internal fun OnboardingActor.requireFreshManagerIdentity(now: Instant) {
     ) {
         fail("unauthorized")
     }
+}
+
+internal fun JsonObjectBuilder.putAssignmentIdentity(row: DbRow) {
+    put("id", row["id"] ?: row["invitation_id"])
+    put("role", row["role_code"])
+    put("userId", row["user_id"])
+    put("recipientLabel", row["recipient_label"])
+    put("displayName", row["display_name"])
+    put("username", row["username"])
+    put("telegramUserId", row["telegram_user_id"])
 }
 
 /** Canonical Telegram only. Issue, confirmation and scope revocation share the onboarding client lock. */
@@ -125,16 +136,27 @@ internal class ClubManagers(
                     JsonArray(emptyList())
                 },
             )
+            if (session.businessOwnerRef(client, club) != null) {
+                put("revokedLegacyAssignments", legacy.list(client, club, active = false))
+            }
+            put(
+                "revokedAssignments",
+                JsonArray(
+                    sources.revoked(client, club).filter { it["role_code"] in allowed }.map { row ->
+                        buildJsonObject {
+                            putAssignmentIdentity(row)
+                            put("revokedAt", row.instant("revoked_at").toString())
+                        }
+                    },
+                ),
+            )
             put(
                 "assignments",
                 JsonArray(
                     sources.list(client, club).filter { it["role_code"] in allowed }.map { row ->
                         buildJsonObject {
-                            put("id", row["id"])
+                            putAssignmentIdentity(row)
                             put("canRevoke", sources.canRevoke(client, row))
-                            put("role", row["role_code"])
-                            put("userId", row["user_id"])
-                            put("displayName", row["display_name"] ?: row["username"] ?: row["user_id"])
                             put("version", row["version"])
                             if (row["role_code"] in supportRoles &&
                                 sources.canRevoke(client, row) &&
@@ -322,6 +344,7 @@ internal class ClubManagers(
                 sources.accept(scope, checkNotNull(scope["issuer_ref"]), actor)
                 bump(scope.long("club_id"))
             }
+            sql.updateVerifiedInviteProfile(actor, session.actor)
             return status(id)
         }
         if (row["status"] == "issued" || !freshClaim(row)) {
@@ -338,6 +361,7 @@ internal class ClubManagers(
             session.audit("client.manager.invitation.claim", client, id, row.long("version") + 1)
         }
         reserveReceipt("manager_claim", id, client, requestHash)
+        sql.updateVerifiedInviteProfile(actor, session.actor)
         return status(id)
     }
 
@@ -570,4 +594,22 @@ internal class ClubManagers(
         private val TOKEN = Regex("[A-Za-z0-9_-]{43}")
         private val PENDING = setOf("issued", "claimed")
     }
+}
+
+private fun OnboardingSql.updateVerifiedInviteProfile(
+    userId: Long,
+    actor: OnboardingActor,
+) {
+    val name = actor.displayName?.take(IDENTITY_DISPLAY_LIMIT) ?: return
+    val username = actor.username?.take(IDENTITY_DISPLAY_LIMIT)
+    update(
+        "UPDATE users SET display_name=?,username=? WHERE id=? AND telegram_user_id=? " +
+            "AND (display_name IS DISTINCT FROM ? OR username IS DISTINCT FROM ?)",
+        name,
+        username,
+        userId,
+        actor.telegramUserId,
+        name,
+        username,
+    )
 }

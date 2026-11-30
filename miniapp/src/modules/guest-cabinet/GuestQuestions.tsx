@@ -28,7 +28,7 @@ export function GuestQuestions({
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
-  const root = supportRoot + '/tickets';
+  const root = `${supportRoot}/${club}/tickets`;
   const prefix = !ticket && context ? context + '\n\n' : '';
   useEffect(() => {
     const controller = new AbortController();

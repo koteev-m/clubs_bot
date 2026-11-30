@@ -59,7 +59,7 @@ internal class ClubNightDeskView(
             put("recentNights", JsonArray(history.map { it.nightView() }))
             blocked?.let { put("blocked", it) }
             put("permissions", JsonArray(permissions.sorted().map(::JsonPrimitive)))
-            if (session.publishedGuestClubId == clubId && sql.supportAccessPresent()) {
+            if (clubId in session.publishedGuestClubIds && sql.supportAccessPresent()) {
                 put(
                     "canViewSupport",
                     "support.view" in sql.clubSupportPermissions(clubId, checkNotNull(session.userId), session.now),

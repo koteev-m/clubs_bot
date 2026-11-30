@@ -277,6 +277,7 @@ private fun ApplicationCall.onboardingActor(manager: Boolean = false): Onboardin
     return OnboardingActor(
         identity.telegramUserId,
         identity.connectionKey,
+        displayName = identity.displayName,
         username = identity.username,
         managerAuthenticatedAt = identity.managerAuthenticatedAt,
     )
