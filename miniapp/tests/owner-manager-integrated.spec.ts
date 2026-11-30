@@ -704,6 +704,7 @@ test('verified business owner assigns a network manager who assigns and revokes 
   expect((await api(request, owner, profileUrl)).description).toBe(
     'Сохранено управляющим клуба',
   );
+  await network.getByRole('region', { name: 'Действующие сотрудники' }).getByRole('button').click();
   await network.getByRole('button', { name: 'Отозвать назначение' }).click();
   await network.getByLabel('Причина отзыва').fill('Передача смены');
   await network.getByRole('button', { name: 'Подтвердить отзыв' }).click();

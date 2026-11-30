@@ -478,21 +478,6 @@ open class GuestCabinetRoutesTest : GuestCabinetRoutesFixture() {
             }
         }
 
-    private fun supportGrant(
-        roster: JsonObject,
-        staff: String,
-        permission: String,
-        enabled: Boolean = true,
-    ): JsonObject =
-        JsonObject(
-            obj(
-                "action" to "support_access",
-                "expectedVersion" to roster.string("version"),
-                "assignmentId" to staff,
-                "permission" to permission,
-            ) + ("enabled" to JsonPrimitive(enabled)),
-        )
-
     @Test
     fun `manual arrival stays separate from seats and joins a second booking for the same visit`() =
         database { source ->

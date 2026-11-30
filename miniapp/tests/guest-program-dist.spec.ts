@@ -256,6 +256,7 @@ test('guest programme recovers from an error and shows empty states', async ({ p
   let attempt = 0;
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === published + '/entry') return route.fulfill({ json: { clubs: [{ id: '1', name: club, address: null }] } });
     if (path === published) return route.fulfill({ json: {
       clubId: '1', name: club, guestId: '11', guestName: 'Анна', timezone: night.timezone,
       loyaltyAvailable: false, supportReady: true, holdMinutes: 10, retentionMinutes: 30,
@@ -283,4 +284,118 @@ test('guest programme recovers from an error and shows empty states', async ({ p
   await expect(page.getByRole('button', { name: 'Лояльность и достижения' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Мои ночи' }).click();
   await expect(page.getByText(/Здесь появятся подтверждённые посещения/)).toBeVisible();
+});
+
+test('a readmitted promoter opens the club and issues invitations without fetching calendar or desk', async ({ page }) => {
+  const credential = 'signed-readmitted-promoter';
+  const startParam = 'cm_' + 'a'.repeat(43);
+  const launch = new URLSearchParams({
+    tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+    tgWebAppStartParam: startParam,
+  });
+  const admission = {
+    id: '41', clubId: '1', clientId: '11', clientName: 'Клиент', clubName: club,
+    acceptanceMode: 'manager', acceptanceFlow: 'direct', role: 'PROMOTER', version: '2',
+    status: 'accepted', availableActions: [], permissions: ['client.club.read'],
+    clubs: [{ id: '1', name: club }],
+  };
+  let claimed = false;
+  const forbidden: string[] = [];
+  const staffInvites = invites.replace('/clubs/', '/staff/clubs/');
+  await page.route('**/api/**', (route) => {
+    const req = route.request();
+    expect(req.headers()['x-telegram-init-data']).toBe(credential);
+    const path = new URL(req.url()).pathname;
+    if (path === '/api/client/manager-invitations/resolve') {
+      expect(req.postDataJSON()).toEqual({ token: 'a'.repeat(43) });
+      return route.fulfill({ json: claimed ? admission : {
+        ...admission, status: 'issued', version: '1', availableActions: ['claim'],
+        expiresAt: '2035-01-01T00:00:00Z',
+      } });
+    }
+    if (path === '/api/client/manager-invitations/41/claim') {
+      claimed = true;
+      return route.fulfill({ json: admission });
+    }
+    if (path === '/api/client/clubs/1/profile' && claimed) return route.fulfill({ json: {
+      id: '1', clientId: '11', clientName: 'Клиент', name: club, description: '', timezone: night.timezone,
+      businessRole: 'PROMOTER', permissions: ['client.club.read'], guestProgramPermissions: ['invitations.issue'],
+    } });
+    if (path === staffInvites) {
+      return req.method() === 'POST' ? route.fulfill({ json: { invitation, link: 'https://t.me/example_bot?startapp=gc_1_i_' + token } })
+        : route.fulfill({ json: { canIssue: true, canDeliver: false, canAdmit: false, nights: [night], invitations: [] } });
+    }
+    if (/\/(calendar|operations|preparation|booking-rules|layout)$/.test(path)) forbidden.push(path);
+    return route.fulfill({ status: 404, json: { code: 'not_found' } });
+  });
+  const invitationUrl = '/app?mode=client#' + launch;
+  await page.goto(invitationUrl);
+  await page.getByRole('button', { name: 'Принять приглашение' }).click();
+  await expect(page.getByRole('heading', { name: club, exact: true })).toBeVisible();
+  await expect(page.getByText('Промоутер', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Календарь|настройкам|проверку готовности/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Гостевая программа', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Ночь', exact: true }).selectOption(night.id);
+  await page.getByLabel('ФИО гостя').fill('Гость клуба');
+  await page.getByRole('button', { name: 'Создать приглашение' }).click();
+  await expect(page.getByRole('button', { name: 'Скопировать ссылку' })).toBeVisible();
+  await page.goto('about:blank');
+  await page.goto(invitationUrl);
+  await expect(page.getByRole('heading', { name: club, exact: true })).toBeVisible();
+  expect(forbidden).toEqual([]);
+});
+
+test('compact team keeps eighteen active staff, invitations and history distinct', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 735 });
+  const assignments = Array.from({ length: 18 }, (_, i) => ({
+    id: String(i + 100), recipientLabel: 'Имя в приглашении ' + (i + 1), displayName: 'Подписанное имя ' + (i + 1),
+    username: 'member_' + (i + 1), telegramUserId: String(920000 + i), userId: String(200 + i),
+    role: 'FLOOR_MANAGER', version: '1', canRevoke: true, supportPermissions: i === 0 ? ['support.view'] : [],
+  }));
+  let didRevoke = false;
+  await page.route('**/api/**', (route) => {
+    const req = route.request();
+    if (new URL(req.url()).pathname !== '/api/client/clubs/1/managers') return route.fulfill({ status: 404 });
+    if (req.method() === 'POST') {
+      expect(req.postDataJSON()).toMatchObject({
+        action: 'revoke_assignment', assignmentId: '100', reason: 'Завершил работу', confirmed: true,
+      });
+      didRevoke = true;
+    }
+    return route.fulfill({ json: {
+      clubId: '1', clientId: '11', name: club, canWrite: true, roles: ['FLOOR_MANAGER', 'PROMOTER'],
+      version: didRevoke ? '8' : '7', assignments: didRevoke ? assignments.slice(1) : assignments,
+      invitations: [{
+        id: '71', acceptanceMode: 'manager', clubId: '1', clientId: '11', version: '1',
+        role: 'PROMOTER', status: 'issued', recipientLabel: 'Ждём принятия', availableActions: ['revoke'],
+      }],
+      revokedAssignments: didRevoke ? [{ ...assignments[0], revokedAt: '2026-11-30T09:00:00Z' }] : [],
+    } });
+  });
+  await page.goto('/app?mode=client&screen=managers&resource=1#' + new URLSearchParams({
+    tgWebAppData: 'synthetic-team', tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+  }));
+  const list = page.getByRole('region', { name: 'Действующие сотрудники' });
+  await expect(list.getByRole('button')).toHaveCount(18);
+  await expect(page.getByText('Ждём принятия')).toHaveCount(0);
+  await screenshot(page, 'team-01-roster-320');
+  expect(await list.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(320);
+  await list.getByRole('button', { name: /Имя в приглашении 1 Менеджер/ }).click();
+  const staffCard = page.getByRole('region', { name: 'Карточка сотрудника' });
+  await expect(staffCard.getByText('Имя в приглашении 1', { exact: true })).toBeVisible();
+  await expect(staffCard.getByText('Подписанное имя 1')).toBeVisible();
+  await expect(staffCard.getByText('@member_1')).toBeVisible();
+  await expect(staffCard.getByText(/Telegram ID|920000/)).toHaveCount(0);
+  await expect(staffCard.getByLabel('Telegram ID')).toHaveCount(0);
+  await expect(staffCard.getByRole('button', { name: 'Копировать ID' })).toHaveCount(0);
+  await screenshot(page, 'team-02-member-320');
+  await page.getByRole('button', { name: 'Отозвать назначение' }).click();
+  await page.getByLabel('Причина отзыва').fill('Завершил работу');
+  await page.getByRole('button', { name: 'Подтвердить отзыв' }).click();
+  await expect(list.getByRole('button')).toHaveCount(17);
+  await page.getByRole('button', { name: 'Приглашения · 1' }).click();
+  await expect(page.getByText('Ждём принятия')).toBeVisible();
+  await page.getByRole('button', { name: 'Отозваны · 1' }).click();
+  await expect(page.getByRole('heading', { name: 'Отозванные назначения' })).toBeVisible();
+  await expect(page.getByText('Имя в приглашении 1', { exact: true })).toBeVisible();
 });

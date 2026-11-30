@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   closeSupportTicket,
   getSupportTicket,
@@ -121,7 +121,8 @@ function removeSupportMode() {
 }
 
 /** Operational support surface. Server responses are the only source of authorization scope. */
-export default function SupportShell({ credential, onExit = removeSupportMode }: { credential?: string; onExit?: () => void } = {}) {
+export default function SupportShell({ credential: initData, clubId, onExit = removeSupportMode }: { credential?: string; clubId?: string; onExit?: () => void } = {}) {
+  const credential = useMemo(() => initData && clubId ? { initData, clubId } : initData, [initData, clubId]);
   const [clubs, setClubs] = useState<SupportClub[]>([]);
   const [clubsStatus, setClubsStatus] = useState<RequestStatus>('loading');
   const [clubsError, setClubsError] = useState<string | null>(null);

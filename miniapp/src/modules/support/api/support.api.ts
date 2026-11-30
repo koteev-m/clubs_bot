@@ -134,18 +134,21 @@ function normalizeSupportError(error: unknown): SupportApiError {
   return new SupportApiError('Неизвестная ошибка');
 }
 
-function supportApiRoot(credential?: string) {
+type SupportCredential = string | { initData: string; clubId: string };
+
+function supportApiRoot(credential?: SupportCredential) {
+  if (typeof credential === 'object') return `/api/guest-club-support/${credential.clubId}`;
   if (credential) return '/api/guest-cabinet-support';
   return new URLSearchParams(window.location.search).get('mode') === 'guest-cabinet-support'
     ? '/api/guest-cabinet-support'
     : '/api/support';
 }
 
-function supportAuth(credential?: string) {
-  return credential ? { headers: { 'X-Telegram-Init-Data': credential } } : {};
+function supportAuth(credential?: SupportCredential) {
+  return credential ? { headers: { 'X-Telegram-Init-Data': typeof credential === 'string' ? credential : credential.initData } } : {};
 }
 
-export async function listPermittedSupportClubs(signal?: AbortSignal, credential?: string): Promise<SupportClub[]> {
+export async function listPermittedSupportClubs(signal?: AbortSignal, credential?: SupportCredential): Promise<SupportClub[]> {
   try {
     const response = await http.get<SupportClub[]>(supportApiRoot(credential) + '/staff/clubs', { signal, ...supportAuth(credential) });
     return response.data;
@@ -157,7 +160,7 @@ export async function listPermittedSupportClubs(signal?: AbortSignal, credential
 export async function listSupportTickets(
   params: { clubId: number; status?: SupportTicketStatus },
   signal?: AbortSignal,
-  credential?: string,
+  credential?: SupportCredential,
 ): Promise<SupportTicketSummary[]> {
   try {
     const response = await http.get<SupportTicketSummary[]>(supportApiRoot(credential) + '/tickets', {
@@ -171,7 +174,7 @@ export async function listSupportTickets(
   }
 }
 
-export async function getSupportTicket(ticketId: number, signal?: AbortSignal, credential?: string): Promise<SupportTicketThread> {
+export async function getSupportTicket(ticketId: number, signal?: AbortSignal, credential?: SupportCredential): Promise<SupportTicketThread> {
   try {
     const response = await http.get<SupportTicketThread>(`${supportApiRoot(credential)}/tickets/${ticketId}`, { signal, ...supportAuth(credential) });
     return response.data;
@@ -183,7 +186,7 @@ export async function getSupportTicket(ticketId: number, signal?: AbortSignal, c
 export async function takeSupportTicketInWork(
   ticketId: number,
   signal?: AbortSignal,
-  credential?: string,
+  credential?: SupportCredential,
 ): Promise<SupportTakeInWorkResponse> {
   try {
     const response = await http.post<SupportTakeInWorkResponse>(
@@ -201,7 +204,7 @@ export async function replyToSupportTicket(
   ticketId: number,
   text: string,
   signal?: AbortSignal,
-  credential?: string,
+  credential?: SupportCredential,
 ): Promise<SupportReplyResponse> {
   try {
     const response = await http.post<SupportReplyResponse>(
@@ -224,7 +227,7 @@ export async function replyToSupportTicket(
 export async function resolveSupportTicket(
   ticketId: number,
   signal?: AbortSignal,
-  credential?: string,
+  credential?: SupportCredential,
 ): Promise<SupportStatusMutationResponse> {
   try {
     const response = await http.post<SupportStatusMutationResponse>(
@@ -241,7 +244,7 @@ export async function resolveSupportTicket(
 export async function closeSupportTicket(
   ticketId: number,
   signal?: AbortSignal,
-  credential?: string,
+  credential?: SupportCredential,
 ): Promise<SupportStatusMutationResponse> {
   try {
     const response = await http.post<SupportStatusMutationResponse>(

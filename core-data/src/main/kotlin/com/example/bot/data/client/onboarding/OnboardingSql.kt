@@ -323,7 +323,7 @@ internal class OnboardingSession(
     private val clock: Clock,
     val correlation: String = "",
     val phoneCipher: com.example.bot.data.privacy.PhoneCipher? = null,
-    val publishedGuestClubId: Long? = null,
+    val publishedGuestClubIds: Set<Long> = emptySet(),
 ) {
     // Authorization may wait for database locks. Read time at the check, never before the wait.
     val now: Instant get() = clock.instant()
@@ -464,7 +464,7 @@ internal class OnboardingSession(
     ) = sql.audit(checkNotNull(userId), action, clientId, resourceId, version, now, correlation, additionalMetadata)
 }
 
-private const val IDENTITY_DISPLAY_LIMIT = 255
+internal const val IDENTITY_DISPLAY_LIMIT = 255
 
 private const val DIRECT_INVITATIONS_VERSION = 82
 

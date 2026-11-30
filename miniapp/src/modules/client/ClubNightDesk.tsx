@@ -887,7 +887,7 @@ function NightDesk({
   const table = hall?.tables.find(({ id }) => id === tableId);
   if (supportOpen && fresh && view?.canViewSupport) return (
     <section lang="ru" className="night-desk">
-      <SupportShell credential={credential} onExit={() => setSupportOpen(false)} />
+      <SupportShell credential={credential} clubId={profile.id} onExit={() => setSupportOpen(false)} />
     </section>
   );
   return (

@@ -39,6 +39,12 @@ fun Application.guestCabinetRoutes(
         route(GUEST_API) {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = botTokenProvider)
+            get("/entry") {
+                call.guestReply {
+                    val network = request.queryParameters["network"]?.let(::guestId)
+                    respond(repository.entry(guestActor(), network))
+                }
+            }
             get {
                 call.guestReply {
                     val club = request.queryParameters["club"]?.let(::guestId)

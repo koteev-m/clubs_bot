@@ -29,9 +29,27 @@ internal class ManagerAssignmentWriter(
         club: Long,
     ): List<DbRow> =
         sql.rows(
-            "SELECT a.*,u.display_name,u.username,u.telegram_user_id FROM ($activeManagerSourcesSql) a " +
-                "JOIN users u ON u.id=a.user_id WHERE a.client_id=? AND a.club_id=? ORDER BY a.id",
+            "SELECT a.*,u.display_name,u.username,u.telegram_user_id,i.recipient_label " +
+                "FROM ($activeManagerSourcesSql) a " +
+                "JOIN users u ON u.id=a.user_id JOIN client_manager_invitations i ON i.source_id=a.id " +
+                "WHERE a.client_id=? AND a.club_id=? ORDER BY i.id",
             session.now,
+            client,
+            club,
+        )
+
+    fun revoked(
+        client: Long,
+        club: Long,
+    ): List<DbRow> =
+        sql.rows(
+            "SELECT a.id,a.role_code,a.user_id,a.revoked_at,u.display_name,u.username," +
+                "u.telegram_user_id,i.recipient_label " +
+                "FROM client_role_assignments a JOIN users u ON u.id=a.user_id " +
+                "JOIN client_manager_invitations i ON i.source_id=a.id AND i.client_id=a.client_id " +
+                "AND i.club_id=a.club_id AND i.claimant_user_id=a.user_id AND i.role_code=a.role_code " +
+                "WHERE a.client_id=? AND a.club_id=? AND a.status='REVOKED' AND i.status='accepted' " +
+                "ORDER BY a.revoked_at DESC,i.id DESC",
             client,
             club,
         )

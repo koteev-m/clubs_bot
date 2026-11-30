@@ -380,8 +380,12 @@ fun Application.module() {
     // 8) Роуты (все роуты сами внутри вешают withMiniAppAuth на нужные ветки)
     errorCodesRoutes()
     val guestClubId = System.getenv("GUEST_CABINET_CLUB_ID")?.toLongOrNull()?.takeIf { it > 0 }
-    val guestAllowlist =
-        guestAcceptanceAllowlist(
+    val guestPublication =
+        guestPublication(
+            System.getenv("GUEST_CABINET_ACCESS_MODE"),
+            System.getenv("GUEST_CABINET_PUBLISHED_CLUB_IDS"),
+            System.getenv("GUEST_CABINET_STAGE_DEMO_CLUB_IDS"),
+            guestClubId,
             System.getenv("GUEST_CABINET_ALLOWED_TELEGRAM_IDS"),
             System.getenv("APP_ENV"),
             System.getenv("APP_PROFILE"),
@@ -392,7 +396,7 @@ fun Application.module() {
             guestClubId,
             appClock,
             privacyConfig.phoneCipher,
-            allowedTelegramIds = guestAllowlist,
+            publication = guestPublication,
         )
     val guestAuthority = GuestProgramAuthority(checkNotNull(DataSourceHolder.dataSource), appClock)
     guestCabinetRoutes(guestCabinet) { config.bot.token }
@@ -405,7 +409,13 @@ fun Application.module() {
         telegramGuestInvitationDelivery(guestInvitationGateway),
     ) { config.bot.token }
     guestMusicRoutes(
-        GuestMusicRepository(checkNotNull(DataSourceHolder.dataSource), guestClubId, guestAuthority, appClock),
+        GuestMusicRepository(
+            checkNotNull(DataSourceHolder.dataSource),
+            guestClubId,
+            guestAuthority,
+            appClock,
+            publication = guestPublication,
+        ),
         musicAssetsRepository,
         requireGuestAccess = guestCabinet::requireGuestAccess,
     ) { config.bot.token }
@@ -420,7 +430,7 @@ fun Application.module() {
                 checkNotNull(DataSourceHolder.dataSource),
                 config.bot.ownerId,
                 phoneCipher = privacyConfig.phoneCipher,
-                publishedGuestClubId = guestClubId,
+                publishedGuestClubIds = guestPublication.clubIds,
             ),
         configuredOwnerId = config.bot.ownerId,
         botUsername = config.bot.username,
@@ -552,37 +562,43 @@ fun Application.module() {
         supportReplyDeliveryService = supportReplyDeliveryService,
         opsPublisher = opsNotificationService,
     )
-    if (guestClubId != null) {
+    for (clubId in guestPublication.clubIds) {
         val database by inject<org.jetbrains.exposed.sql.Database>()
         val publishedSupport =
             com.example.bot.data.support
-                .SupportRepository(database, publishedClubId = guestClubId)
+                .SupportRepository(database, publishedClubId = clubId)
         val publishedSupportService =
             com.example.bot.data.support
                 .SupportServiceImpl(publishedSupport)
         val telegramGateway by inject<com.example.bot.support.SupportReplyTelegramGateway>()
-        supportRoutes(
-            supportService = publishedSupportService,
-            staffSupportReadService = publishedSupportService,
-            userRepository = userRepository,
-            userRolePermissionRepository =
-                com.example.bot.data.support.CabinetSupportPermissions(
-                    checkNotNull(DataSourceHolder.dataSource),
-                    guestClubId,
-                    appClock,
-                ),
-            clubsRepository = clubsRepository,
-            supportReplyDeliveryService =
-                com.example.bot.support.SupportReplyDeliveryServiceImpl(
-                    repository = publishedSupport,
-                    clubsRepository = clubsRepository,
-                    telegramGateway = telegramGateway,
-                    publishedGuestAppUrl = config.miniAppUrl,
-                ),
-            opsPublisher = opsNotificationService,
-            botTokenProvider = { config.bot.token },
-            publishedCabinet = guestCabinet,
-        )
+
+        fun installGuestSupport(legacyPath: Boolean = false) =
+            supportRoutes(
+                supportService = publishedSupportService,
+                staffSupportReadService = publishedSupportService,
+                userRepository = userRepository,
+                userRolePermissionRepository =
+                    com.example.bot.data.support.CabinetSupportPermissions(
+                        checkNotNull(DataSourceHolder.dataSource),
+                        clubId,
+                        appClock,
+                    ),
+                clubsRepository = clubsRepository,
+                supportReplyDeliveryService =
+                    com.example.bot.support.SupportReplyDeliveryServiceImpl(
+                        repository = publishedSupport,
+                        clubsRepository = clubsRepository,
+                        telegramGateway = telegramGateway,
+                        publishedGuestAppUrl = config.miniAppUrl,
+                    ),
+                opsPublisher = opsNotificationService,
+                botTokenProvider = { config.bot.token },
+                publishedCabinet = guestCabinet,
+                publishedClubId = clubId,
+                legacyCabinetPath = legacyPath,
+            )
+        installGuestSupport()
+        if (clubId == guestClubId) installGuestSupport(legacyPath = true)
     }
     telegramWebhookRoutes(
         expectedSecret = config.webhook.secretToken,

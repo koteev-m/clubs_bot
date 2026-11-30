@@ -5,6 +5,7 @@ import com.example.bot.data.client.JdbcClientContextRepository
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
+import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.data.music.GuestMusicRepository
 import com.example.bot.data.music.MusicAssetRepositoryImpl
@@ -47,19 +48,22 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         count: Int,
     ): JsonObject =
         JsonObject(
-            obj("nightId" to "8802", "holdId" to hold.string("id"), "arrivalAt" to fixture.arrival.toString()) +
+            obj("nightId" to fixture.night, "holdId" to hold.string("id"), "arrivalAt" to fixture.arrival.toString()) +
                 ("guests" to JsonPrimitive(count)) + ("accepted" to JsonPrimitive(true)),
         )
 
     protected fun prepare(
         source: DataSource,
         currentNight: Boolean = false,
+        customer: Long = RECIPIENT,
+        eventId: Long = 8801,
     ): Fixture {
         lateinit var fixture: Fixture
         withApp(source) {
-            val (club, other) = business(source)
+            val (club, other) = business(source, customer = customer)
+            val nightId = eventId + 1
             val roster = "$C/clubs/$club/managers"
-            claim(invite(roster, RECIPIENT, "CLUB_MANAGER"), SECOND_MANAGER)
+            claim(invite(roster, customer, "CLUB_MANAGER"), SECOND_MANAGER)
             claim(invite(roster, SECOND_MANAGER, "FLOOR_MANAGER"), THIRD_MANAGER)
             val hall =
                 ok(
@@ -113,20 +117,20 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                     listOf(
                         "UPDATE clubs SET description='$CLUB_DESCRIPTION' WHERE id=$club",
                         "UPDATE tables SET active=TRUE WHERE club_id=$club",
-                        "INSERT INTO events(id,club_id,start_at,end_at) VALUES (8801,$club,'$start','$end')",
+                        "INSERT INTO events(id,club_id,start_at,end_at) VALUES ($eventId,$club,'$start','$end')",
                         "INSERT INTO club_operational_nights(id,client_id,club_id,business_date,timezone," +
                             "start_at,end_at,source,status,created_at,updated_at) " +
-                            "VALUES (8802,$clientId,$club,'$businessDate','$timezone','$start','$end'," +
+                            "VALUES ($nightId,$clientId,$club,'$businessDate','$timezone','$start','$end'," +
                             "'EXCEPTION','SCHEDULED','$start','$start')",
                         "INSERT INTO canonical_night_event_links(club_id,canonical_night_id,event_id," +
-                            "legacy_start_at,legacy_end_at) VALUES ($club,8802,8801,'$start','$end')",
-                        "INSERT INTO client_working_night_events(club_id,night_id,event_id) VALUES ($club,8802,8801)",
+                            "legacy_start_at,legacy_end_at) VALUES ($club,$nightId,$eventId,'$start','$end')",
+                        "INSERT INTO client_working_night_events(club_id,night_id,event_id) VALUES ($club,$nightId,$eventId)",
                         "INSERT INTO booking_cutover_fences(club_id,canonical_night_id,booking_table_id) " +
-                            "SELECT $club,8802,id FROM tables WHERE club_id=$club",
+                            "SELECT $club,$nightId,id FROM tables WHERE club_id=$club",
                     ).forEach { statement.executeUpdate(it) }
                 }
             }
-            fixture = Fixture(club, other, ids.first(), ids.last(), start, arrival)
+            fixture = Fixture(club, other, ids.first(), ids.last(), start, arrival, nightId.toString())
         }
         return fixture
     }
@@ -137,6 +141,8 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         enabled: Boolean = true,
         guestTime: Instant = fixture.start.minusSeconds(60),
         allowedTelegramIds: Set<Long>? = null,
+        publication: GuestPublication =
+            GuestPublication(setOfNotNull(fixture.club.toLong().takeIf { enabled }), allowedTelegramIds),
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) = testApplication {
         application {
@@ -151,7 +157,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                     clubId.takeIf { enabled },
                     clock,
                     cipher,
-                    allowedTelegramIds = allowedTelegramIds,
+                    publication = publication,
                 )
             guestCabinetRoutes(cabinet) { TEST_BOT_TOKEN }
             val authority = GuestProgramAuthority(source, clock)
@@ -163,45 +169,81 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                 "synthetic_bot",
             ) { TEST_BOT_TOKEN }
             guestMusicRoutes(
-                GuestMusicRepository(source, clubId.takeIf { enabled }, authority, clock = clock),
+                GuestMusicRepository(
+                    source,
+                    clubId.takeIf { enabled },
+                    authority,
+                    clock = clock,
+                    publication = publication,
+                ),
                 MusicAssetRepositoryImpl(db),
                 requireGuestAccess = cabinet::requireGuestAccess,
             ) { TEST_BOT_TOKEN }
-            val repository = SupportRepository(db, publishedClubId = clubId)
-            val support = SupportServiceImpl(repository)
-            val clubs = InMemoryClubsRepository(emptyList())
-            supportRoutes(
-                supportService = support,
-                staffSupportReadService = support,
-                userRepository = ExposedUserRepository(db),
-                userRolePermissionRepository = CabinetSupportPermissions(source, clubId),
-                clubsRepository = clubs,
-                supportReplyDeliveryService =
-                    SupportReplyDeliveryServiceImpl(
-                        repository,
-                        clubs,
-                        object : SupportReplyTelegramGateway {
-                            override val isConfigured = true
+            for (scope in publication.clubIds + clubId) {
+                val repository = SupportRepository(db, publishedClubId = scope)
+                val support = SupportServiceImpl(repository)
+                val clubs = InMemoryClubsRepository(emptyList())
 
-                            override suspend fun send(request: BaseRequest<*, *>): BaseResponse =
-                                mockk {
-                                    every { isOk } returns true
-                                }
-                        },
-                        publishedGuestAppUrl = "https://example.test/app",
-                    ),
-                botTokenProvider = { TEST_BOT_TOKEN },
-                publishedCabinet = cabinet,
-            )
+                fun installSupport(
+                    selected: Long?,
+                    legacy: Boolean = false,
+                ) = supportRoutes(
+                    supportService = support,
+                    staffSupportReadService = support,
+                    userRepository = ExposedUserRepository(db),
+                    userRolePermissionRepository = CabinetSupportPermissions(source, scope),
+                    clubsRepository = clubs,
+                    supportReplyDeliveryService =
+                        SupportReplyDeliveryServiceImpl(
+                            repository,
+                            clubs,
+                            object : SupportReplyTelegramGateway {
+                                override val isConfigured = true
+
+                                override suspend fun send(request: BaseRequest<*, *>): BaseResponse =
+                                    mockk {
+                                        every { isOk } returns true
+                                    }
+                            },
+                            publishedGuestAppUrl = "https://example.test/app",
+                        ),
+                    botTokenProvider = { TEST_BOT_TOKEN },
+                    publishedCabinet = cabinet,
+                    publishedClubId = selected,
+                    legacyCabinetPath = legacy,
+                )
+                installSupport(scope)
+                if (scope == clubId) installSupport(scope, legacy = true)
+            }
             clientOnboardingRoutes(
                 JdbcClientContextRepository(source),
-                JdbcClientOnboardingRepository(source, OWNER, phoneCipher = cipher, publishedGuestClubId = clubId),
+                JdbcClientOnboardingRepository(
+                    source,
+                    OWNER,
+                    phoneCipher = cipher,
+                    publishedGuestClubIds = publication.clubIds,
+                ),
                 "synthetic_bot",
                 OWNER,
             ) { TEST_BOT_TOKEN }
         }
         block()
     }
+
+    protected fun supportGrant(
+        roster: JsonObject,
+        staff: String,
+        permission: String,
+        enabled: Boolean = true,
+    ): JsonObject =
+        JsonObject(
+            obj(
+                "action" to "support_access",
+                "expectedVersion" to roster.string("version"),
+                "assignmentId" to staff,
+                "permission" to permission,
+            ) + ("enabled" to JsonPrimitive(enabled)),
+        )
 
     protected data class Fixture(
         val club: String,
@@ -210,5 +252,6 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         val otherTable: String,
         val start: Instant,
         val arrival: Instant,
+        val night: String,
     )
 }

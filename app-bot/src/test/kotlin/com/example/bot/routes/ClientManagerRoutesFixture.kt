@@ -27,6 +27,7 @@ open class ClientManagerRoutesFixture : ClientOnboardingRoutesTestBase(legacyCli
     protected suspend fun ApplicationTestBuilder.business(
         source: DataSource,
         confirmed: Boolean = true,
+        customer: Long = RECIPIENT,
     ): Pair<String, String> {
         val invited =
             ok(
@@ -39,20 +40,20 @@ open class ClientManagerRoutesFixture : ClientOnboardingRoutesTestBase(legacyCli
             )
         ok(
             "$C/invitations/${invited.string("id")}/claim",
-            RECIPIENT,
+            customer,
             obj(
                 "token" to invited.string("token"),
                 "expectedVersion" to "1",
             ),
         )
         val business = invited.string("clientId")
-        val user = source.scalar("SELECT id FROM users WHERE telegram_user_id=$RECIPIENT")
+        val user = source.scalar("SELECT id FROM users WHERE telegram_user_id=$customer")
         if (confirmed) ok("$P/clients/$business/members/$user/business-owner", OWNER, obj("expectedVersion" to "1"))
 
         suspend fun create(name: String) =
             ok(
                 "$C/clients/$business/clubs",
-                RECIPIENT,
+                customer,
                 obj("venueName" to name, "countryCode" to "RU", "cityId" to "524901", "address" to "Synthetic address"),
             ).string("id")
         return create("First") to create("Second")

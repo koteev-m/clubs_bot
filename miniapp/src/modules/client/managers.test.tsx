@@ -53,9 +53,8 @@ it('uses the availability of this source and does not offer to revoke a protecte
     }),
   );
   render(<ClientAccess initialToken={null} />);
-  const row = (await screen.findByText(assignment.displayName)).closest(
-    'article',
-  )!;
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(assignment.displayName) }));
+  const row = screen.getByRole('region', { name: 'Карточка сотрудника' });
   expect(
     within(row).queryByRole('button', { name: 'Отозвать назначение' }),
   ).toBeNull();
@@ -76,9 +75,8 @@ it('rechecks the roster after an operation is refused and keeps independently al
       });
     });
   render(<ClientAccess initialToken={null} />);
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Отозвать назначение' }),
-  );
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(assignment.displayName) }));
+  fireEvent.click(screen.getByRole('button', { name: 'Отозвать назначение' }));
   fireEvent.change(screen.getByLabelText('Причина отзыва'), {
     target: { value: 'Отзыв' },
   });
@@ -89,6 +87,7 @@ it('rechecks the roster after an operation is refused and keeps independently al
     ).toHaveLength(2),
   );
   await screen.findByRole('button', { name: 'Пригласить управляющего' });
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(assignment.displayName) }));
   expect(
     screen.queryByRole('button', { name: 'Отозвать назначение' }),
   ).toBeNull();
@@ -115,9 +114,8 @@ it('revokes only the selected historical club assignment and preserves the indep
     });
   });
   render(<ClientAccess initialToken={null} />);
-  const row = (await screen.findByText(source.displayName)).closest(
-    'article',
-  )!;
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(source.displayName) }));
+  const row = screen.getByRole('region', { name: 'Карточка сотрудника' });
   fireEvent.click(within(row).getByRole('button', { name: /Отозвать/ }));
   fireEvent.change(screen.getByLabelText('Причина отзыва'), {
     target: { value: 'Завершил работу' },
@@ -235,6 +233,7 @@ it('confirms only the selected configuration section and shows the package when 
 
   render(<ClientAccess initialToken={null} />);
   await screen.findByRole('heading', { name: 'Команда клуба' });
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(assignment.displayName) }));
   fireEvent.click(screen.getByRole('button', { name: /Выдать доступ.*Формирование операционной ночи/ }));
   await screen.findByRole('button', { name: /Отозвать доступ.*Формирование операционной ночи/ });
   expect(writes).toEqual([{
@@ -246,6 +245,7 @@ it('confirms only the selected configuration section and shows the package when 
     permission,
   }]);
   expect(screen.getByRole('button', { name: /Выдать доступ.*Календарь и расписание/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
   fireEvent.click(screen.getByRole('button', { name: 'Пригласить сотрудника' }));
   await screen.findByText('Запись полученного депозита');
   expect((screen.getByLabelText('Роль сотрудника') as HTMLSelectElement).value).toBe('FLOOR_MANAGER');

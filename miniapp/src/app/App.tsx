@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import GuestShell from '../modules/guest/pages/GuestShell';
 import EntryConsole from '../modules/entry/pages/EntryConsole';
 import { telegramPresentationSubject } from '../modules/auth/telegramPresentationSubject';
@@ -17,6 +17,7 @@ import { useTelegram } from './providers/TelegramProvider';
 import CabinetEntry from './CabinetEntry';
 
 const GuestCabinet = lazy(() => import('../modules/guest-cabinet/GuestCabinet'));
+const guestStart = /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_i_[0-9a-f]{32})?)$/;
 
 // Vite removes the unguarded preview entry from production builds.
 const PlatformOwnerPreview = import.meta.env.DEV
@@ -39,11 +40,14 @@ export default function App() {
   const workingMode = (initData && workingOverride?.subject === telegramPresentationSubject(initData)) || (!initData && document.hidden)
     ? workingOverride?.mode
     : undefined;
-  const setWorkingMode = (mode: WorkingMode) => {
+  const setWorkingMode = useCallback((mode: WorkingMode) => {
     if (initData) setWorkingOverride({ mode, subject: telegramPresentationSubject(initData) });
-  };
-  const mode = new URLSearchParams(launch.search).get('mode');
+  }, [initData]);
+  const openGuest = useCallback(() => setWorkingMode('guest'), [setWorkingMode]);
   const { start } = launch;
+  const search = new URLSearchParams(launch.search);
+  const mode = search.get('mode');
+  const guestLaunch = start ?? search.get('tgWebAppStartParam') ?? search.get('startapp') ?? undefined;
   const [clientEntry, setClientEntry] = useState(() =>
     readClientEntry(
       launch.search,
@@ -84,11 +88,11 @@ export default function App() {
     );
   }
   if (workingMode === 'platform-owner' || (entry === 'protected' && workingMode !== 'guest')) {
-    return <PlatformOwnerAccess onGuest={() => setWorkingMode('guest')} />;
+    return <PlatformOwnerAccess onGuest={openGuest} />;
   }
-  if (workingMode === 'guest' || mode === 'guest-cabinet' || start?.startsWith('gc_')) {
+  if (workingMode === 'guest' || mode === 'guest-cabinet' || ((!mode || mode === 'cabinet') && guestLaunch && guestStart.test(guestLaunch))) {
     return <Suspense fallback={<main lang="ru" aria-busy="true">Загружаем гостевой кабинет…</main>}>
-      <GuestCabinet start={start} onOwner={() => setWorkingMode('platform-owner')} />
+      <GuestCabinet start={guestLaunch} onOwner={() => setWorkingMode('platform-owner')} />
     </Suspense>;
   }
   if (clientEntry.client)
@@ -100,7 +104,7 @@ export default function App() {
       />
     );
   if (mode === 'cabinet')
-    return <CabinetEntry onGuest={() => setWorkingMode('guest')} />;
+    return <CabinetEntry onGuest={openGuest} />;
   return <ExistingApp />;
 }
 

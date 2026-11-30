@@ -1,0 +1,206 @@
+package com.example.bot.routes
+
+import com.example.bot.data.client.ClientAudience
+import com.example.bot.data.client.onboarding.GuestPublication
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import java.util.UUID
+import javax.sql.DataSource
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private const val ENTRY = "/api/guest-cabinet/entry"
+private const val HOME = "/api/guest-cabinet"
+
+open class GuestCatalogueRoutesTest : GuestCabinetRoutesFixture() {
+    @Test
+    fun `signed catalogue spans clients while the direct link and network remain scoped`() =
+        database { source ->
+            val first = prepare(source)
+            val second = prepare(source, customer = 998207, eventId = 8901)
+            val clientId = source.scalar("SELECT client_id FROM client_working_clubs WHERE club_id=${first.club}")
+            val publication = GuestPublication(setOf(first.club.toLong(), first.other.toLong(), second.club.toLong()))
+            withGuestApp(source, first, publication = publication) {
+                assertEquals(HttpStatusCode.Unauthorized, client.get(ENTRY).status)
+                assertEquals(setOf(first.club, first.other, second.club), ok(ENTRY, CABINET_GUEST).clubIds())
+                assertEquals(setOf(first.club, first.other), ok("$ENTRY?network=$clientId", FOREIGN).clubIds())
+                assertEquals(first.club, ok("$HOME?club=${first.club}", FOREIGN).string("clubId"))
+                assertEquals(second.club, ok("$HOME?club=${second.club}", FOREIGN).string("clubId"))
+                assertEquals(HttpStatusCode.NotFound, requestAs("$HOME?club=${second.other}", CABINET_GUEST).status)
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("$HOME/clubs/${second.club}/nights/${first.night}", CABINET_GUEST).status,
+                )
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("/api/guest-club-music/${second.other}", CABINET_GUEST).status,
+                )
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("/api/guest-cabinet-invitations/clubs/${second.other}", CABINET_GUEST).status,
+                )
+            }
+            val brandedClubs = setOf(first.club.toLong(), second.club.toLong())
+            val bound = publication.copy(audience = ClientAudience.Client(clientId.toLong(), brandedClubs))
+            withGuestApp(source, first, publication = bound) {
+                assertEquals(setOf(first.club), ok(ENTRY, CABINET_GUEST).clubIds())
+                assertEquals(HttpStatusCode.NotFound, requestAs("$HOME?club=${first.other}", CABINET_GUEST).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs("$HOME?club=${second.club}", CABINET_GUEST).status)
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("/api/guest-club-music/${second.club}", CABINET_GUEST).status,
+                )
+                val support = "/api/guest-club-support/${second.club}/tickets/my"
+                assertEquals(HttpStatusCode.NotFound, requestAs(support, CABINET_GUEST).status)
+            }
+            val secondClient = source.scalar("SELECT client_id FROM client_working_clubs WHERE club_id=${second.club}")
+            val secondBrand = publication.copy(audience = ClientAudience.Client(secondClient.toLong(), brandedClubs))
+            withGuestApp(source, first, publication = secondBrand) {
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("/api/guest-cabinet-support/tickets/my", CABINET_GUEST).status,
+                )
+                val support = "/api/guest-club-support/${second.club}/tickets/my"
+                assertEquals(HttpStatusCode.OK, requestAs(support, CABINET_GUEST).status)
+            }
+        }
+
+    @Test
+    fun `ticket responses and direct IDs stay in the selected club for the same signed guest`() =
+        database { source ->
+            val fixture = prepare(source)
+            val second = prepare(source, customer = 998208, eventId = 8901)
+            val publication = GuestPublication(setOf(fixture.club.toLong(), second.club.toLong()))
+            withGuestApp(source, fixture, publication = publication) {
+                val guest = CABINET_GUEST
+                ok("$HOME?club=${fixture.club}", guest)
+                ok("$HOME?club=${second.club}", guest)
+                val rootA = "/api/guest-club-support/${fixture.club}/tickets"
+                val rootB = "/api/guest-club-support/${second.club}/tickets"
+                val payload =
+                    JsonObject(
+                        obj("topic" to "booking", "text" to "Test question") +
+                            ("clubId" to JsonPrimitive(fixture.club.toLong())),
+                    )
+                val roster = "$C/clubs/${fixture.club}/managers"
+                val assignment =
+                    ok(
+                        roster,
+                        SECOND_MANAGER,
+                    ).getValue("assignments").jsonArray.single().jsonObject.string("id")
+                for (permission in listOf("support.view", "support.reply", "support.status.manage")) {
+                    ok(roster, SECOND_MANAGER, supportGrant(ok(roster, SECOND_MANAGER), assignment, permission))
+                }
+                assertEquals(HttpStatusCode.Created, requestAs(rootA, guest, payload).status)
+                val created = source.scalar("SELECT id FROM tickets")
+                assertEquals(HttpStatusCode.OK, requestAs("$rootA/my/$created", guest).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs("$rootB/my/$created", guest).status)
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs(
+                        "$rootB/$created/messages",
+                        guest,
+                        obj(
+                            "text" to "Cross-club",
+                        ),
+                    ).status,
+                )
+                assertEquals(HttpStatusCode.NotFound, requestAs(rootB, guest, payload).status)
+                assertEquals(
+                    HttpStatusCode.OK,
+                    requestAs("/api/guest-cabinet-support/tickets/my/$created", guest).status,
+                )
+            }
+        }
+
+    @Test
+    fun `independent accounts compete for one table and holds do not leak across clubs`() =
+        database { source ->
+            val first = prepare(source)
+            val second = prepare(source, customer = 998209, eventId = 8901)
+            val publication = GuestPublication(setOf(first.club.toLong(), second.club.toLong()))
+            withGuestApp(source, first, publication = publication) {
+                val root = "$HOME/clubs/${first.club}"
+                val secondRoot = "$HOME/clubs/${second.club}"
+                val signedGuests = listOf(CABINET_GUEST, FOREIGN)
+                val body = obj("nightId" to first.night, "tableId" to first.table)
+                val responses =
+                    coroutineScope {
+                        signedGuests
+                            .map { guest ->
+                                async { requestAs("$root/holds", guest, body, key = UUID.randomUUID().toString()) }
+                            }.map { it.await() }
+                    }
+                assertEquals(setOf(HttpStatusCode.OK, HttpStatusCode.Conflict), responses.map { it.status }.toSet())
+                val winner = signedGuests[responses.indexOfFirst { it.status == HttpStatusCode.OK }]
+                val stranger = signedGuests.first { it != winner }
+                val winningResponse = responses.single { it.status == HttpStatusCode.OK }
+                val wonHold = Json.parseToJsonElement(winningResponse.bodyAsText()).jsonObject
+                val key = UUID.randomUUID().toString()
+                val hold =
+                    ok(
+                        "$secondRoot/holds",
+                        winner,
+                        obj("nightId" to second.night, "tableId" to second.table),
+                        key = key,
+                    )
+                assertEquals(
+                    HttpStatusCode.Conflict,
+                    requestAs(
+                        "$root/holds",
+                        winner,
+                        obj(
+                            "nightId" to first.night,
+                            "tableId" to first.otherTable,
+                        ),
+                        key = UUID.randomUUID().toString(),
+                    ).status,
+                )
+                val competingConfirmations =
+                    coroutineScope {
+                        signedGuests
+                            .map { guest ->
+                                async { requestAs("$root/bookings", guest, confirmation(first, wonHold, 2)) }
+                            }.map { it.await().status }
+                    }
+                assertEquals(HttpStatusCode.OK, competingConfirmations[signedGuests.indexOf(winner)])
+                assertEquals(HttpStatusCode.Conflict, competingConfirmations[signedGuests.indexOf(stranger)])
+                val booking = ok("$secondRoot/bookings", winner, confirmation(second, hold, 2), key = key)
+                val replay =
+                    client.get("$root/booking-result") {
+                        header("X-Telegram-Init-Data", signed(winner))
+                        header("Idempotency-Key", key)
+                    }
+                assertEquals(HttpStatusCode.NotFound, replay.status)
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("$root/bookings/${booking.string("id")}/cancel", winner, obj()).status,
+                )
+                assertEquals(1, ok("$HOME?club=${first.club}", winner)["bookings"]!!.jsonArray.size)
+                assertTrue(ok("$HOME?club=${first.club}", stranger)["bookings"]!!.jsonArray.isEmpty())
+                assertTrue(ok("$HOME?club=${second.club}", stranger)["bookings"]!!.jsonArray.isEmpty())
+            }
+        }
+
+    private fun JsonObject.clubIds(): Set<String> =
+        getValue("clubs").jsonArray.map { it.jsonObject.string("id") }.toSet()
+}
+
+@Tag("it")
+class GuestCatalogueRoutesPostgresIT : GuestCatalogueRoutesTest() {
+    override fun databaseAt(
+        target: String?,
+        block: (DataSource) -> Unit,
+    ) = withClientManagerPostgres(target, block)
+}

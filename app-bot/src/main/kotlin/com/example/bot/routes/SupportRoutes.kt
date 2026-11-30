@@ -193,8 +193,15 @@ fun Application.supportRoutes(
     opsPublisher: OpsNotificationPublisher = NoopOpsNotificationPublisher,
     botTokenProvider: () -> String = miniAppBotTokenProvider(),
     publishedCabinet: GuestCabinetRepository? = null,
+    publishedClubId: Long? = null,
+    legacyCabinetPath: Boolean = false,
 ) {
-    val prefix = if (publishedCabinet == null) "/api/support" else "/api/guest-cabinet-support"
+    val prefix =
+        when {
+            publishedCabinet == null -> "/api/support"
+            publishedClubId == null || legacyCabinetPath -> "/api/guest-cabinet-support"
+            else -> "/api/guest-club-support/$publishedClubId"
+        }
     if (publishedCabinet != null || isProdLikeProfile()) rejectMiniAppInitDataQuery(prefix)
     routing {
         route(prefix) {
@@ -205,7 +212,10 @@ fun Application.supportRoutes(
             if (publishedCabinet != null) {
                 intercept(ApplicationCallPipeline.Plugins) {
                     try {
-                        call.attributes.put(publishedClub, publishedCabinet.supportScope(call.guestActor()))
+                        call.attributes.put(
+                            publishedClub,
+                            publishedCabinet.supportScope(call.guestActor(), publishedClubId),
+                        )
                     } catch (_: OnboardingFailure) {
                         call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
                         finish()

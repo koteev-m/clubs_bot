@@ -120,7 +120,7 @@ class TelegramGuestFallbackHandler(
 
         val cabinetUrl = miniAppUrl?.let { clientCabinetUrl(telegramUserId, it) }
         val request = SendMessage(message.chat().id(), if (cabinetUrl != null) CABINET_WELCOME_TEXT else WELCOME_TEXT)
-        val launchUrl = cabinetUrl ?: miniAppUrl
+        val launchUrl = cabinetUrl ?: cabinetMenuUrl(miniAppUrl) ?: miniAppUrl
         launchUrl?.let { url ->
             request.replyMarkup(
                 InlineKeyboardMarkup(

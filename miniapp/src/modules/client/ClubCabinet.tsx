@@ -447,6 +447,7 @@ function Cabinet({
   const businessRole = profile?.businessRole;
   const clubManager = businessRole === 'CLUB_MANAGER';
   const floorManager = businessRole === 'FLOOR_MANAGER';
+  const limitedStaff = businessRole === 'PROMOTER' || businessRole === 'ENTRANCE_MANAGER' || businessRole === 'FINANCE_MANAGER';
   const permits = (permission: string) => profile?.permissions.includes('client.club.operations.' + permission);
   const floorSettings = profile?.permissions.some((permission) => [
     'client.club.profile.write', 'client.club.layout.write', 'client.club.calendar.write',
@@ -591,7 +592,7 @@ function Cabinet({
                     {permits('financial_reports.read') && (
                     <BusinessOverview credential={credential} profile={profile} financialOnly />
                   )}
-                  {!clubManager && (!floorManager || floorSettings) && (
+                  {!limitedStaff && !clubManager && (!floorManager || floorSettings) && (
                       <button
                         type="button"
                         className="ob-button"
@@ -676,7 +677,7 @@ function Cabinet({
                       profile={profile}
                     />
                   )}
-                  {!clubManager && !floorManager && (
+                  {!limitedStaff && !clubManager && !floorManager && (
                     <NextNight
                       key={profile.id + ':' + profile.timezone}
                       credential={credential}
@@ -685,7 +686,7 @@ function Cabinet({
                       showCurrent={false}
                     />
                   )}
-                  {!floorManager && <section className="po-card ob-card">
+                  {!limitedStaff && !floorManager && <section className="po-card ob-card">
                     <h2>Готовность клуба</h2>
                     {!profile.description.trim() && (
                       <p>В профиле клуба пока нет описания.</p>

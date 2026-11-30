@@ -17,18 +17,18 @@ internal class LegacyStaffAssignments(
     fun list(
         client: Long,
         club: Long,
+        active: Boolean = true,
     ): JsonArray =
         JsonArray(
-            sources(client, club).map { staff ->
+            sources(client, club, active).map { staff ->
                 buildJsonObject {
-                    put("id", staff["invitation_id"])
-                    put("role", staff["role_code"])
-                    put("userId", staff["user_id"])
-                    put("displayName", staff["display_name"] ?: staff["username"] ?: staff["user_id"])
+                    putAssignmentIdentity(staff)
+                    if (!active) put("revokedAt", staff.instant("updated_at").toString())
                     put("version", staff["version"])
                     put(
                         "canRevoke",
-                        !protected(client, staff) &&
+                        active &&
+                            !protected(client, staff) &&
                             !sql.blocksLegacyClubAuthorityWrite(client, club, staff.long("user_id")) &&
                             contributed(staff) != null,
                     )
@@ -96,15 +96,18 @@ internal class LegacyStaffAssignments(
     private fun sources(
         client: Long,
         club: Long,
+        active: Boolean = true,
     ): List<DbRow> =
         sql.rows(
-            "SELECT s.*,i.staff_role,i.inviter_user_id,u.telegram_user_id,u.display_name,u.username " +
+            "SELECT s.*,i.staff_role,i.inviter_user_id,i.recipient_label," +
+                "u.telegram_user_id,u.display_name,u.username " +
                 "FROM client_club_staff s JOIN client_invitations i ON i.client_id=s.client_id " +
                 "AND i.club_id=s.club_id AND i.id=s.invitation_id AND i.claimant_user_id=s.user_id " +
-                "JOIN users u ON u.id=s.user_id WHERE s.client_id=? AND s.club_id=? AND s.is_active=TRUE " +
+                "JOIN users u ON u.id=s.user_id WHERE s.client_id=? AND s.club_id=? AND s.is_active=? " +
                 "AND i.purpose='staff' AND i.status='accepted' ORDER BY s.invitation_id",
             client,
             club,
+            active,
         )
 
     private fun protected(
