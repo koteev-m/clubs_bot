@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight, MapPin, MessageCircle, Ticket } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MapPin, MessageCircle, Ticket } from 'lucide-react';
 import { localDay, nightHours, time } from './guest-format';
 import type { Night } from './guest-api';
 
@@ -44,18 +44,18 @@ export function ClubNights({ nights, reserve, calendar, invitations, contact, ha
       <p className="gc-muted">{nightHours(nearest)}</p>
       <button className={hasDraft ? 'gc-secondary' : 'gc-primary'} onClick={() => reserve(nearest.id)}>Выбрать стол</button>
     </section>}
-    <div className="gc-home-shortcuts" data-invitations="true">
-      <button onClick={calendar}><CalendarDays aria-hidden="true" />Календарь</button>
-      <button onClick={invitations}><Ticket aria-hidden="true" />Приглашения</button>
-      <button onClick={contact}><MessageCircle aria-hidden="true" />Связаться с клубом</button>
-    </div>
     {later.length > 0 && <section className="gc-upcoming-nights">
-      <h2>Предстоящие ночи</h2>
+      <h2>Другие даты</h2>
       <ul className="gc-calendar-list">
         {later.slice(0, 2).map((night) => <NightRow key={night.id} night={night} open={reserve} />)}
       </ul>
     </section>}
     {!nearest && <p className="gc-muted">Пока нет ночей со свободными столами.</p>}
+    {nearest && <button className="gc-link gc-all-dates" onClick={calendar}>Все даты →</button>}
+    <div className="gc-home-shortcuts">
+      <button onClick={invitations}><Ticket aria-hidden="true" />Приглашения<ChevronRight aria-hidden="true" /></button>
+      <button onClick={contact}><MessageCircle aria-hidden="true" />Связаться с клубом<ChevronRight aria-hidden="true" /></button>
+    </div>
   </div>;
 }
 

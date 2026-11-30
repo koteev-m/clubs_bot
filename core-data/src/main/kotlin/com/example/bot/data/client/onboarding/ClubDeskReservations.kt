@@ -150,7 +150,8 @@ internal class ClubDeskReservations(
                 previous ?: fail("validation_error")
             }
         if (agreed != previous) {
-            val minimum = maxOf(table.minDeposit.depositMinor(), checkNotNull(booking["min_deposit"]).depositMinor())
+            val minimum =
+                maxOf(state.deposit(table).rule.baseMinor, checkNotNull(booking["min_deposit"]).depositMinor())
             if (agreed < minimum) fail("validation_error")
         }
         val originalSource = DeskBookingSource.from(booking)
@@ -300,7 +301,8 @@ internal class ClubDeskReservations(
         val name = body.text("guestName", MAX_GUEST_NAME, required = true)
         val phone = phone(body)
         val count = plannedGuests(table, body)
-        val minimum = table.minDeposit.depositMinor()
+        val deposit = state.deposit(table)
+        val minimum = deposit.rule.minimum(count)
         val agreed = body.bookingDepositMinor()
         if (agreed < minimum) fail("validation_error")
         val source = session.bookingSource(body, club)
@@ -309,8 +311,9 @@ internal class ClubDeskReservations(
             "INSERT INTO bookings(id,event_id,club_id,table_id,table_number,guest_name,phone_e164,guests_count," +
                 "min_deposit,total_deposit,arrival_by,status,qr_secret,idempotency_key," +
                 "created_at,updated_at,slot_start,slot_end," +
-                "staff_note,staff_created,staff_booking_deposit_minor,booking_channel,promoter_user_id) " +
-                "VALUES (?,?,?,?,?,?,?,?,?,0,?,'BOOKED',?,?,?,?,?,?,?,TRUE,?,?,?)",
+                "staff_note,staff_created,staff_booking_deposit_minor,booking_channel," +
+                "promoter_user_id,deposit_rule_snapshot) " +
+                "VALUES (?,?,?,?,?,?,?,?,?,0,?,'BOOKED',?,?,?,?,?,?,?,TRUE,?,?,?,?)",
             id,
             state.eventId,
             club,
@@ -319,7 +322,7 @@ internal class ClubDeskReservations(
             name,
             phone,
             count,
-            table.minDeposit.toBigDecimal(),
+            minimum.depositRubles(),
             arrival(body),
             UUID.randomUUID().toString().replace("-", ""),
             "staff-booking-$id",
@@ -331,6 +334,7 @@ internal class ClubDeskReservations(
             agreed,
             source.channel,
             source.promoter,
+            deposit.snapshot().toString(),
         )
         return DeskResult(
             bookingId = id,

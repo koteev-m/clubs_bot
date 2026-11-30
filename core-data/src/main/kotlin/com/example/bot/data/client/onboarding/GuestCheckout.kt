@@ -57,7 +57,10 @@ internal class GuestCheckout(
             night.working.eventId,
             table.bookingId,
             userId,
-            table.minDeposit.toBigDecimal(),
+            night.working
+                .deposit(table)
+                .rule.baseMinor
+                .depositRubles(),
             night.start,
             night.end,
             expires,
@@ -74,14 +77,15 @@ internal class GuestCheckout(
         key: UUID,
     ): JsonObject {
         val phone = request.phone?.trim()?.takeIf(String::isNotEmpty)
-        if (!request.accepted || request.guests !in 1..MAX_GUEST_BOOKING_PARTY) fail("validation_error")
+        if (request.guests !in 1..MAX_GUEST_BOOKING_PARTY) fail("validation_error")
         if (phone != null && !phone.matches(PHONE)) fail("validation_error")
         val contactHash = phone?.let { phoneCipher.hash(it) }.orEmpty()
         val receipt =
             GuestReceipt(
                 "CONFIRM",
                 key,
-                "${request.nightId}:${request.holdId}:${request.guests}:${request.arrivalAt}:$contactHash",
+                "${request.nightId}:${request.holdId}:${request.guests}:${request.arrivalAt}:$contactHash:" +
+                    "${request.depositVersion}:${request.expectedDepositMinor}",
             )
         replay(receipt)?.let { return guest.bookingView(it) }
 
@@ -99,11 +103,13 @@ internal class GuestCheckout(
         if (request.guests > table.capacity) fail("capacity_exceeded")
         val retention = hold.long("guest_retention_minutes").toInt()
         if (retention != guest.rules.retentionMinutes) fail("table_not_available")
-        val minimum = checkNotNull(hold["min_deposit"]).toBigDecimal()
-        if (minimum.compareTo(table.minDeposit.toBigDecimal()) != 0 ||
-            !night.working.available(table, request.holdId)
+        if (!night.working.available(table, request.holdId)) fail("table_not_available")
+        val deposit = night.working.deposit(table)
+        val minimum = deposit.rule.minimum(request.guests)
+        if (request.depositVersion != deposit.quote(table.capacity).string("version") ||
+            request.expectedDepositMinor != minimum
         ) {
-            fail("table_not_available")
+            fail("deposit_changed")
         }
 
         val protectedPhone = phone?.let { phoneCipher.protect(it) }
@@ -112,8 +118,9 @@ internal class GuestCheckout(
             "INSERT INTO bookings(id,event_id,club_id,table_id,table_number,guest_user_id,guest_name," +
                 "encrypted_phone,phone_hash,guests_count," +
                 "min_deposit,total_deposit,arrival_by,status,qr_secret,idempotency_key,created_at,updated_at," +
-                "slot_start,slot_end,guest_retention_minutes,booking_channel) " +
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,'BOOKED',?,?,?,?,?,?,?,'MINI_APP')",
+                "slot_start,slot_end,guest_retention_minutes,booking_channel," +
+                "staff_booking_deposit_minor,deposit_rule_snapshot) " +
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,'BOOKED',?,?,?,?,?,?,?,'MINI_APP',?,?)",
             id,
             night.working.eventId,
             clubId,
@@ -127,7 +134,7 @@ internal class GuestCheckout(
             protectedPhone?.encrypted,
             protectedPhone?.hash,
             request.guests,
-            minimum,
+            minimum.depositRubles(),
             request.arrivalAt,
             UUID.randomUUID().toString().replace("-", ""),
             "guest-booking-$id",
@@ -136,6 +143,8 @@ internal class GuestCheckout(
             night.start,
             night.end,
             retention,
+            minimum,
+            deposit.snapshot().toString(),
         )
         check(sql.update("DELETE FROM booking_holds WHERE id=? AND holder_user_id=?", request.holdId, userId) == 1)
         record(receipt, id)
@@ -172,7 +181,16 @@ internal class GuestCheckout(
             put("id", getValue("id"))
             put("tableId", physicalTableId.toString())
             put("expiresAt", instant("expires_at").toString())
-            put("minDeposit", getValue("min_deposit"))
+            val table = night.working.table(physicalTableId)
+            val deposit = night.working.deposit(table)
+            put(
+                "minDeposit",
+                deposit.rule.baseMinor
+                    .depositRubles()
+                    .toPlainString(),
+            )
+            put("capacity", table.capacity)
+            put("depositRule", deposit.quote(table.capacity))
             put("retentionMinutes", long("guest_retention_minutes"))
             put("night", night.view())
         }

@@ -57,6 +57,8 @@ type HallEditorScreenProps<Id extends LayoutId = number> = {
   reportDirty?: (dirty: boolean) => void;
   onBackReady?: (back: (() => void) | null) => void;
   onBack: () => void;
+  onDepositSettings?: (table: Id) => void;
+  hasDepositSettings?: (table: Id) => boolean;
 };
 
 const adminEditorApi: HallEditorApi = {
@@ -91,6 +93,8 @@ function HallEditorSession<Id extends LayoutId = number>({
   reservedTableLocations,
   reportDirty,
   onBackReady,
+  onDepositSettings,
+  hasDepositSettings,
 }: HallEditorScreenProps<Id>) {
   const api = suppliedApi ?? (adminEditorApi as unknown as HallEditorApi<Id>);
   const addToast = useUiStore((state) => state.addToast);
@@ -797,7 +801,11 @@ function HallEditorSession<Id extends LayoutId = number>({
                 </p>
               )}
             </div>
-            {physical && selectedTable.bookingLinked && (
+            {physical && selectedTable.bookingLinked && hasDepositSettings?.(selectedTable.id) && (
+              <button type="button" className="ob-button" disabled={isReadOnly}
+                onClick={() => onDepositSettings?.(selectedTable.id)}>Настройки стола и депозита</button>
+            )}
+            {physical && selectedTable.bookingLinked && !hasDepositSettings?.(selectedTable.id) && (
               <label className="block text-sm text-gray-600">
                 Минимальный депозит за стол, ₽
                 <input

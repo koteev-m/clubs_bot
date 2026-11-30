@@ -21,6 +21,7 @@ export interface CalendarView extends Rules {
   version: string;
   canWrite: boolean;
   canMaterialize?: boolean;
+  canManageDeposits?: boolean;
   nights: CalendarNight[];
   cancelledNights?: CalendarNight[];
   invalidDates: string[];

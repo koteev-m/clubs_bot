@@ -1,3 +1,4 @@
+import { DepositCondition } from './GuestCheckout';
 import { useEffect, useState } from 'react';
 import { ChevronRight, LayoutGrid, List } from 'lucide-react';
 import { businessDate, minimum, nightHours } from './guest-format';
@@ -40,9 +41,9 @@ export function GuestFloor({
         hall={hall} root={root} credential={credential} busy={busy} onSelect={onSelect} showList={() => setMap(false)}
       /> : <ul className="gc-table-list" aria-label={`Столы · ${hall.name}`}>
         {hall.tables.map((table) => <li key={table.id}>
-          <button className="gc-row" disabled={!table.available || busy} onClick={() => onSelect(table)}>
+          <button className="gc-row" disabled={!table.available || busy} onClick={() => onSelect({ ...table, hallName: hall.name })}>
             <strong>№ {table.tableNumber} · {table.label}</strong>
-            <span>До {table.capacity} гостей · {minimum(table.minDeposit)}</span>
+            <span>До {table.capacity} гостей · {table.depositRule ? <DepositCondition rule={table.depositRule} /> : minimum(table.minDeposit)}</span>
             {table.available ? <ChevronRight aria-hidden="true" /> : <small>Сейчас недоступен</small>}
           </button>
         </li>)}
@@ -93,9 +94,16 @@ function HallPlan({ hall, root, credential, busy, onSelect, showList }: {
         className="gc-marker" key={table.id} disabled={busy || !table.available} data-available={table.available}
         aria-label={`Стол ${table.tableNumber}, ${table.available ? 'доступен' : 'недоступен'}`}
         style={{ left: `${table.x! * 100}%`, top: `${table.y! * 100}%` }}
-        onClick={() => onSelect(table)}>{table.tableNumber}</button>)}
+        onClick={() => onSelect({ ...table, hallName: hall.name })}>{table.tableNumber}</button>)}
     </div>
     <p className="gc-map-legend"><span>Свободен</span><span>Недоступен</span></p>
+    <details className="gc-map-deposits">
+      <summary>Условия депозитов</summary>
+      <dl>{hall.tables.filter((table) => table.available).map((table) => <div key={table.id}>
+        <dt>Стол № {table.tableNumber} · до {table.capacity} гостей</dt>
+        <dd>{table.depositRule ? <DepositCondition rule={table.depositRule} /> : minimum(table.minDeposit)}</dd>
+      </div>)}</dl>
+    </details>
     {hall.tables.some((table) => !hasCoordinates(table)) && <p className="gc-muted">В списке есть столы без отметок на схеме.</p>}
   </>;
 }

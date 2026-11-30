@@ -231,3 +231,43 @@
   background: transparent;
 }
 .gc-staff-program .ob-actions { gap: .35rem; }
+
+.gc-shell[data-theme="dark"], .gc-shell[data-theme="auto"][data-telegram-theme="dark"] {
+  --gc-bg: #090a0c;
+  --gc-card: #151618;
+  --gc-text: #f7f7f8;
+  --gc-muted: #d0d0d2;
+  --gc-accent: #f7f7f8;
+  --gc-accent-text: #f7f7f8;
+  --gc-button-text: #101113;
+  --gc-line: #77797e;
+}
+.gc-shell .gc-checkout { width: 100%; }
+.gc-checkout .gc-back { display: flex; align-items: center; width: fit-content; min-height: 36px; }
+.gc-checkout-table { margin-block: 10px; font-size: 1rem; }
+.gc-shell .gc-checkout-table p { margin-block: 1px; }
+.gc-shell .gc-checkout .gc-timer { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--gc-line); border-radius: 10px; background: var(--gc-card); }
+.gc-checkout .gc-timer strong { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.gc-checkout svg { flex: 0 0 auto; width: 19px; }
+.gc-checkout-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.gc-checkout label { font-weight: 650; gap: 4px; }
+.gc-checkout input { background: var(--gc-card); }
+.gc-checkout .gc-arrival-date { font-weight: normal; }
+.gc-deposit { border-radius: 11px; border: 1px solid var(--gc-line); background: var(--gc-card); padding: 9px 12px; }
+.gc-checkout .gc-deposit p { margin-block: 3px 7px; }
+.gc-deposit-line, .gc-deposit-total { display: flex; justify-content: space-between; gap: 8px; }
+.gc-deposit-line { border-top: 1px solid var(--gc-line); padding-block-start: 5px; }
+.gc-deposit-total { padding-block-start: 6px; font-size: 1.05rem; }
+.gc-deposit-line > :last-child, .gc-deposit-total > :last-child { flex: 0 0 auto; }
+.gc-deposit-total > :last-child { font-size: 1.2rem; }
+.gc-checkout-wait { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 7px; }
+.gc-individual { padding-block-start: 7px; border-top: 1px solid var(--gc-line); }
+.gc-checkout .gc-no-payment { text-align: center; }
+.gc-home-shortcuts { grid-template-columns: 1fr; gap: 0; margin-block: 7px; }
+.gc-home-shortcuts button { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-radius: 0; background: none; border-bottom: 1px solid var(--gc-line); }
+.gc-home-shortcuts button svg:last-child { margin-inline-start: auto; }
+.gc-resume, .gc-home-booking { margin-bottom: 12px; }
+.gc-all-dates { width: 100%; text-align: end; }
+.gc-map-deposits { margin-top: 8px; }
+.gc-map-deposits summary { min-height: 40px; padding-block: 8px; cursor: pointer; }
+.gc-map-deposits dl > div { padding: 6px 0; border-top: 1px solid var(--gc-line); }

@@ -22,7 +22,7 @@ internal class ClubLayoutOperations(
         val clientId = session.requireClubGrant(clubId, WRITE_LAYOUT.takeIf { write })
         session.requireFloorSection(clientId, clubId, READ_FLOOR_LAYOUT)
         val writable = session.hasClubGrant(clientId, clubId, WRITE_LAYOUT)
-        val views = ClubLayoutViews(sql)
+        val views = ClubLayoutViews(sql, session.now)
         return buildJsonObject {
             put("id", clubId.toString())
             put("clubId", clubId.toString())

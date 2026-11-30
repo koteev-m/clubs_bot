@@ -31,7 +31,14 @@ internal fun GuestCabinetSession.halls(night: GuestNight): List<JsonObject> =
                     }
                 buildJsonObject {
                     TABLE_FIELDS.forEach { field -> put(field, part.getValue(field)) }
-                    put("minDeposit", table.minDeposit)
+                    val deposit = night.working.deposit(table)
+                    put(
+                        "minDeposit",
+                        deposit.rule.baseMinor
+                            .depositRubles()
+                            .toPlainString(),
+                    )
+                    put("depositRule", deposit.quote(table.capacity))
                     put("available", night.cutoffAt > now && night.working.available(table))
                 }
             }
@@ -126,6 +133,10 @@ private fun GuestCabinetSession.bookingCard(row: DbRow): JsonObject {
         put("bookingName", row["guest_name"])
         put("minDeposit", row["min_deposit"])
         put("agreementMinor", row["staff_booking_deposit_minor"])
+        put(
+            "depositRule",
+            row["deposit_rule_snapshot"]?.let(kotlinx.serialization.json.Json::parseToJsonElement) ?: JsonNull,
+        )
         put("receivedMinor", received.toString())
         put("canCancel", eligible)
     }
@@ -160,7 +171,7 @@ private val RECEIVED_OPERATIONS = setOf("INITIAL", "TOPUP")
 private const val OWNED_BOOKING =
     "SELECT b.id,b.event_id,b.guest_user_id,b.status,b.staff_closed_session_id,b.table_number,b.guests_count," +
         "b.slot_start,b.slot_end,b.arrival_by,b.staff_wait_until,b.min_deposit," +
-        "b.staff_booking_deposit_minor,b.guest_retention_minutes,b.guest_name," +
+        "b.staff_booking_deposit_minor,b.guest_retention_minutes,b.guest_name,b.deposit_rule_snapshot," +
         "n.id AS night_id,n.business_date,n.timezone AS night_timezone,h.name AS hall_name " +
         "FROM bookings b LEFT JOIN canonical_night_event_links l ON l.club_id=b.club_id AND l.event_id=b.event_id " +
         "LEFT JOIN club_operational_nights n ON n.club_id=l.club_id AND n.id=l.canonical_night_id " +

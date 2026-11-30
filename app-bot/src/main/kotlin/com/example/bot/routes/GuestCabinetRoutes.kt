@@ -182,7 +182,8 @@ private data class GuestConfirmRequest(
     val guests: Int,
     val arrivalAt: String,
     val phone: String? = null,
-    val accepted: Boolean,
+    val depositVersion: String,
+    val expectedDepositMinor: String,
 ) {
     fun toConfirmation(): GuestConfirmation {
         val arrival =
@@ -191,7 +192,11 @@ private data class GuestConfirmRequest(
             } catch (_: DateTimeException) {
                 throw OnboardingFailure("validation_error")
             }
-        return GuestConfirmation(guestId(nightId), guestUuid(holdId), guests, arrival, phone, accepted)
+        val expected =
+            expectedDepositMinor.toLongOrNull()?.takeIf {
+                it >= 0 && it.toString() == expectedDepositMinor && PLAN_DIGEST.matches(depositVersion)
+            } ?: throw OnboardingFailure("validation_error")
+        return GuestConfirmation(guestId(nightId), guestUuid(holdId), guests, arrival, phone, depositVersion, expected)
     }
 }
 

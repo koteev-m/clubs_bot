@@ -275,10 +275,11 @@ data class GuestConfirmation(
     val guests: Int,
     val arrivalAt: Instant,
     val phone: String?,
-    val accepted: Boolean,
+    val depositVersion: String,
+    val expectedDepositMinor: Long,
 )
 
-internal const val DEFAULT_GUEST_HOLD_MINUTES = 10
+internal const val DEFAULT_GUEST_HOLD_MINUTES = 5
 internal const val MAX_GUEST_BOOKING_PARTY = 50
 
 internal class GuestCabinetSession(

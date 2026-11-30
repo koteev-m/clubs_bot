@@ -48,11 +48,22 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         fixture: Fixture,
         hold: JsonObject,
         count: Int,
-    ): JsonObject =
-        JsonObject(
-            obj("nightId" to fixture.night, "holdId" to hold.string("id"), "arrivalAt" to fixture.arrival.toString()) +
-                ("guests" to JsonPrimitive(count)) + ("accepted" to JsonPrimitive(true)),
+    ): JsonObject {
+        val rule = hold.getValue("depositRule").jsonObject
+        val included = rule.string("includedGuests").toIntOrNull() ?: count
+        val amount =
+            rule.string("baseMinor").toLong() + (count - included).coerceAtLeast(0) * rule.string("extraMinor").toLong()
+        return JsonObject(
+            obj(
+                "nightId" to fixture.night,
+                "holdId" to hold.string("id"),
+                "arrivalAt" to fixture.arrival.toString(),
+                "depositVersion" to rule.string("version"),
+                "expectedDepositMinor" to amount.toString(),
+            ) +
+                ("guests" to JsonPrimitive(count)),
         )
+    }
 
     protected fun prepare(
         source: DataSource,

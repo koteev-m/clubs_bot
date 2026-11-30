@@ -1,3 +1,4 @@
+import type { DepositRule } from '../../shared/bookingDeposit';
 import { AdminApiError } from '../admin/api/admin.api';
 import {
   ClubHallsApi,
@@ -18,6 +19,8 @@ export interface ClientLayoutTable {
   capacity: number;
   zoneId?: string | null;
   bookingDeposit?: string | null;
+  depositRule?: DepositRule;
+  nightDepositRules?: { id: string; date: string; rule: DepositRule | null }[];
   bookingLinked?: boolean;
   bookingLinkStatus?:
     | 'ACTIVE_LINK'
@@ -516,6 +519,8 @@ export function createClientLayoutApi(
   return {
     halls,
     editor,
+    updateDeposit: (hallId: string, tableId: string, fields: { capacity?: number; depositRule: DepositRule | null; nightId?: string }) =>
+      patchTable(hallId, tableId, fields),
     zones: {
       create: (
         id: string,
