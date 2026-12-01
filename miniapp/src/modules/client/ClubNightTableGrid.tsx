@@ -5,7 +5,8 @@ import type { Hall, Table, TableStatus } from './clubNightDesk.types';
 
 export const tableStatus: Record<TableStatus, string> = {
   free: 'Свободен',
-  reserved: 'Бронь',
+  reserved: 'Забронировано',
+  holding: 'Оформляется',
   seated: 'Занят',
   stopped: 'Стоп продаж',
   unavailable: 'Недоступен',
@@ -14,6 +15,7 @@ export const tableStatus: Record<TableStatus, string> = {
 const filters = [
   [undefined, 'Все'],
   ['free', 'Свободные'],
+  ['holding', 'Оформляются'],
   ['reserved', 'Брони'],
   ['seated', 'Занятые'],
 ] as const;

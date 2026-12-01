@@ -1,7 +1,7 @@
 import { type ClubProfile } from './onboarding.types';
 import { useRemote } from './onboarding.hooks';
 import { RemoteState } from './OnboardingShared';
-import { OnboardingError } from './onboarding.api';
+import { isFinancialReportDenial, OnboardingError } from './onboarding.api';
 type Metrics = {
   clubId: string;
   nights: { businessDate: string; bookings: number | null; checkins: number | null }[];
@@ -10,6 +10,7 @@ type Metrics = {
     closedAt: string;
     people: number;
     totalRevenueMinor: string;
+    closedDeposits?: { original: { amountMinor: string }; current: { amountMinor: string } };
   }[];
 };
 const counter = (value: unknown) =>
@@ -40,9 +41,10 @@ export default function BusinessOverview({
   profile: ClubProfile;
   financialOnly?: boolean;
 }) {
+  const path = '/api/client/clubs/' + profile.id + (financialOnly ? '/operations/financial-reports' : '/business-overview');
   const remote = useRemote<Metrics>(
     credential,
-    '/api/client/clubs/' + profile.id + (financialOnly ? '/operations/financial-reports' : '/business-overview'),
+    path,
     undefined,
     {
       onSuccess: (view) => {
@@ -69,6 +71,9 @@ export default function BusinessOverview({
           throw new OnboardingError(503, 'invalid_response');
       },
     },
+  );
+  if (isFinancialReportDenial(remote.error, path)) return (
+    <p className="po-notice" role="status">Для просмотра финансовых отчётов нужно отдельное разрешение клуба.</p>
   );
   if (!remote.data) return <RemoteState {...remote} />;
   const { reports, nights } = remote.data;
@@ -109,6 +114,10 @@ export default function BusinessOverview({
               <p>Закрыта {formatTime.format(Date.parse(report.closedAt))}</p>
               <p>Посетителей: {report.people}</p>
               <p>Итоговая выручка: {formatMinor(report.totalRevenueMinor)}</p>
+              {report.closedDeposits && <>
+                <p>Поступления по столам на закрытии: {formatMinor(report.closedDeposits.original.amountMinor)}</p>
+                <p>Поступления по столам с поправками: {formatMinor(report.closedDeposits.current.amountMinor)}</p>
+              </>}
             </div>
           ))}
         </section>

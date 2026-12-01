@@ -82,7 +82,12 @@ test('private calendar configures nights on mobile and resolves a lost response 
             nextDay: false,
             ...row,
           })),
-          holidays: body.holidays,
+          holidays: body.holidays.map((row: object) => ({
+            open: null,
+            close: null,
+            nextDay: false,
+            ...row,
+          })),
           nights: [
             {
               businessDate: '2026-11-13',
@@ -138,8 +143,24 @@ test('private calendar configures nights on mobile and resolves a lost response 
   await page
     .getByRole('button', { name: 'Отменить ночь', exact: true })
     .click();
-  await page.getByLabel('Дата праздника').fill('2026-11-04');
-  await page.getByRole('button', { name: 'Добавить праздничную ночь' }).click();
+  const holidays = page.getByRole('region', { name: 'Праздничные даты' });
+  await expect(holidays.getByText(
+    'Настройте работу клуба в праздник: добавьте ночь, измените часы или отметьте, что клуб закрыт.',
+  )).toBeVisible();
+  await holidays.getByLabel('Дата праздника').fill('2026-11-04');
+  await holidays.getByRole('button', { name: 'Клуб работает', exact: true }).click();
+  await holidays.getByLabel('Дата праздника').fill('2026-11-07');
+  await holidays.getByRole('button', { name: 'Клуб закрыт', exact: true }).click();
+  await expect(holidays.getByRole('group', { name: '04.11.2026' }).getByLabel('Режим')).toHaveValue('open');
+  await expect(holidays.getByRole('group', { name: '07.11.2026' }).getByLabel('Режим')).toHaveValue('closed');
+  await holidays.evaluate((node) => {
+    const main = node.closest('main')!;
+    main.scrollTop += node.getBoundingClientRect().top - main.getBoundingClientRect().top - 12;
+  });
+  await page.screenshot({
+    path: test.info().outputPath('calendar-holidays-light-320.png'),
+    fullPage: true,
+  });
   expect(
     await page.locator('.po-main').evaluate((node) => node.scrollWidth),
   ).toBeLessThanOrEqual(320);
@@ -208,7 +229,10 @@ test('private calendar configures nights on mobile and resolves a lost response 
     expectedVersion: '1',
     timezone: 'Europe/London',
     exceptions: [{ date: '2026-11-06', mode: 'closed' }],
-    holidays: [{ date: '2026-11-04', mode: 'open' }],
+    holidays: [
+      { date: '2026-11-04', mode: 'open' },
+      { date: '2026-11-07', mode: 'closed' },
+    ],
     weekly: [{ day: 5, startNextDay: true, nextDay: false }],
   });
   await page.setViewportSize({ width: 390, height: 844 });

@@ -10,7 +10,7 @@ import { ClubAddress, ClubNights, GuestCalendar } from './GuestCalendar';
 import { GuestFloor } from './GuestFloor';
 import { GuestQuestions } from './GuestQuestions';
 import { GuestMusic } from './GuestMusic';
-import { GuestInvitations } from './GuestInvitations';
+import { GuestInvitations, guestInvitationRoot, type GuestInvitationCard } from './GuestInvitations';
 import { GuestLoyalty, GuestVisits } from './GuestVisits';
 import { errorCode, errorStatus, guestApi, guestError, guestRoot, type Booking, type Floor, type GuestDirectory, type Hold, type Home } from './guest-api';
 import './guest-cabinet.css';
@@ -168,6 +168,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const [invitationUntil, setInvitationUntil] = useState(0);
   const [keyboard, setKeyboard] = useState(false);
   const [cancel, setCancel] = useState(false);
   const [contact, setContact] = useState<{ from: string; context: string }>();
@@ -246,6 +247,28 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (page !== 'home') {
+      setInvitationUntil(0);
+      return;
+    }
+    const controller = new AbortController();
+    void request<{ invitations: GuestInvitationCard[] }>(`${guestInvitationRoot}/clubs/${home.clubId}`, {
+      signal: controller.signal,
+    }).then(
+      ({ invitations }) => {
+        if (controller.signal.aborted) return;
+        const latestExpiry = invitations.reduce((latest, invitation) => {
+          const expires = Date.parse(invitation.expiresAt);
+          return invitation.status === 'ACCEPTED' && expires > latest ? expires : latest;
+        }, 0);
+        setInvitationUntil(latestExpiry);
+      },
+      () => { if (!controller.signal.aborted) setInvitationUntil(0); },
+    );
+    return () => controller.abort();
+  }, [home.clubId, page, request]);
 
   useEffect(() => {
     const now = Date.now();
@@ -383,6 +406,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
       && ` · осталось ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`}</p>
     <button className="gc-primary" onClick={() => go('n/' + activeDraft.nightId)}>Продолжить оформление</button>
   </section>;
+  const description = home.description?.trim();
   const homeTab = ['home', 'calendar', 'n', 'q', 'invitations'].includes(page);
   const openNight = (nightId: string) => go('n/' + nightId);
   const pageTitles: Record<string, string> = {
@@ -397,12 +421,9 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     {page !== 'b' && page !== 'confirmed' && !isCheckout && <header className="gc-header">
       <h1>{title}</h1>
       {page === 'home' && changeClub && <button className="gc-link" onClick={changeClub}>К клубам</button>}
-      {page === 'home' && (home.address || home.description) && <div className="gc-club-info">
+      {page === 'home' && (home.address || description) && <div className="gc-club-info">
         {home.address && <ClubAddress address={home.address} />}
-        {home.description && <details className="gc-club-about">
-          <summary>О клубе</summary>
-          <p>{home.description}</p>
-        </details>}
+        {description && <p className="gc-club-description">{description}</p>}
       </div>}
     </header>}
     {error && <p role="alert" className="gc-error">{error}</p>}
@@ -413,7 +434,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
         <BookingRow booking={upcoming[0]} open={() => go('b/' + upcoming[0].id)} />
       </section>}
       <ClubNights nights={home.nights} reserve={openNight} calendar={() => go('calendar')}
-        invitations={() => go('invitations')} contact={() => go('q')} hasDraft={Boolean(activeDraft)} />
+        invitations={invitationUntil > now ? () => go('invitations') : undefined} contact={() => go('q')} hasDraft={Boolean(activeDraft)} />
     </>}
     {page === 'calendar' && <GuestCalendar nights={home.nights} open={openNight} back={back} />}
     {page === 'n' && <>

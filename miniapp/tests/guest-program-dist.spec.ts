@@ -25,6 +25,7 @@ const music = '/api/guest-club-music/1';
 for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'light' }]) {
   test(`guest programme works at ${variant.width} in the ${variant.theme} theme`, async ({ page }) => {
     await page.setViewportSize({ width: variant.width, height: 800 });
+    await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
     await page.addInitScript((theme) => localStorage.setItem('clubs.guest.1.11.theme', theme), variant.theme);
     const cover = await sampleCover(page);
     const audio = readFileSync(new URL('./fixtures/guest-program-silent.mp3', import.meta.url));
@@ -115,6 +116,33 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'ligh
     expect(await page.locator('.gc-shell').evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(variant.width);
   });
 }
+
+test('home invitation shortcut disappears on expiry even when other invitations remain', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const checkpoint = new Date('2026-12-01T12:00:00Z');
+  await page.clock.setFixedTime(checkpoint);
+  const expiry = new Date(checkpoint.getTime() + 1000);
+  await page.route('**/api/**', (route) => {
+    switch (new URL(route.request().url()).pathname) {
+      case published: return route.fulfill({ json: {
+        clubId: '1', name: club, address: 'Москва, Набережная, 3', description: '   ',
+        guestId: '11', guestName: 'Анна', timezone: night.timezone, nights: [], bookings: [],
+      } });
+      case invites: return route.fulfill({ json: { invitations: [
+        { ...invitation, status: 'REVOKED' }, { ...invitation, status: 'USED' },
+        { ...invitation, status: 'ACCEPTED', expiresAt: expiry.toISOString() },
+      ] } });
+      default: return route.fulfill({ status: 404 });
+    }
+  });
+  await page.goto('/app?mode=guest-cabinet&club=1#' + new URLSearchParams({
+    tgWebAppData: 'synthetic-guest', tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+  }));
+  await expect(page.getByRole('button', { name: 'Приглашения' })).toBeVisible();
+  await page.clock.setFixedTime(expiry);
+  await expect(page.locator('.gc-home-shortcuts button')).toHaveText(['Связаться с клубом']);
+  await expect(page.locator('.gc-club-description')).toHaveCount(0);
+});
 
 async function screenshot(page: Page, name: string) {
   const folder = process.env.CLB_GUEST_PROGRAM_SCREENSHOTS;
@@ -278,7 +306,11 @@ test('guest programme recovers from an error and shows empty states', async ({ p
   await page.getByRole('button', { name: 'Повторить' }).click();
   await expect(page.getByText(/нет опубликованных треков/)).toBeVisible();
   await page.getByRole('button', { name: 'Главная', exact: true }).click();
-  await page.getByRole('button', { name: 'Приглашения' }).click();
+  await expect(page.getByRole('button', { name: 'Приглашения' })).toHaveCount(0);
+  await expect(page.locator('.gc-club-info')).toHaveCount(0);
+  await expect(page.locator('.gc-home-shortcuts button')).toHaveText(['Связаться с клубом']);
+  await expect(page.getByRole('button', { name: 'Связаться с клубом' })).toHaveClass('gc-secondary');
+  await page.evaluate(() => { location.hash = 'invitations'; });
   await expect(page.getByText('Своих приглашений пока нет')).toBeVisible();
   await page.getByRole('button', { name: 'Профиль', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Лояльность и достижения' })).toHaveCount(0);
@@ -336,6 +368,7 @@ test('a readmitted promoter opens the club and issues invitations without fetchi
   await expect(page.getByRole('button', { name: /Календарь|настройкам|проверку готовности/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Гостевая программа', exact: true }).click();
   await page.getByRole('combobox', { name: 'Ночь', exact: true }).selectOption(night.id);
+  await expect(page.getByRole('checkbox', { name: 'Доставить в Telegram' })).toHaveCount(0);
   await page.getByLabel('ФИО гостя').fill('Гость клуба');
   await page.getByRole('button', { name: 'Создать приглашение' }).click();
   await expect(page.getByRole('button', { name: 'Скопировать ссылку' })).toBeVisible();

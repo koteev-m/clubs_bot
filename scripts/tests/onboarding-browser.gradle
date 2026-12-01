@@ -1,4 +1,5 @@
-// Disposable local browser fixture; test classes, H2 memory database, loopback only.
+// Disposable loopback browser fixture using test classes and H2 by default.
+// Set CLB_BROWSER_DATABASE=postgresql to use a disposable PostgreSQL 16 container.
 // Usage: ./gradlew -I scripts/tests/onboarding-browser.gradle :app-bot:runOnboardingBrowserFixture --no-configuration-cache
 gradle.projectsEvaluated {
     def app = gradle.rootProject.findProject(':app-bot')

@@ -2,6 +2,7 @@ package com.example.bot.data.client
 
 import com.example.bot.data.client.assignments.activeManagerSourcesSql
 import com.example.bot.data.client.onboarding.MANAGER_AUTH_SECONDS
+import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.security.PermissionCodes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -39,11 +40,32 @@ class JdbcClientContextRepository(
         return ClientClubDetail(row.clientId, club.id, club.name)
     }
 
+    override suspend fun contextWithSession(
+        audience: ClientAudience,
+        session: ClientWorkSession,
+    ): List<ClientContext> =
+        select(session.telegramUserId, audience, null, null, session)
+            .groupBy { it.clientId }
+            .map { (clientId, rows) ->
+                ClientContext(clientId, rows.first().clientName, rows.mapNotNull { it.club })
+            }
+
+    override suspend fun clubWithSession(
+        audience: ClientAudience,
+        clubId: Long,
+        session: ClientWorkSession,
+    ): ClientClubDetail? {
+        val row = select(session.telegramUserId, audience, clubId, null, session).singleOrNull() ?: return null
+        val club = checkNotNull(row.club)
+        return ClientClubDetail(row.clientId, club.id, club.name)
+    }
+
     private suspend fun select(
         telegramUserId: Long,
         audience: ClientAudience,
         clubId: Long?,
         managerAuthenticatedAt: Instant?,
+        workSession: ClientWorkSession? = null,
     ): List<ContextRow> =
         withContext(dispatcher) {
             require(telegramUserId > 0) { "Invalid Telegram user ID" }
@@ -59,11 +81,19 @@ class JdbcClientContextRepository(
             val clientRestriction = if (restriction == null) "" else " AND c.id = ?"
             val detailRestriction = if (clubId == null) "" else " AND authorized.club_id = ?"
             val now = Instant.now()
-            val fresh =
-                audience == ClientAudience.Platform &&
-                    managerAuthenticatedAt != null &&
-                    managerAuthenticatedAt <= now &&
-                    now < managerAuthenticatedAt.plusSeconds(MANAGER_AUTH_SECONDS)
+            val freshUntil =
+                if (workSession != null) {
+                    dataSource.connection.use { connection ->
+                        val store = OnboardingSql(connection)
+                        val user = store.user(telegramUserId)?.get("id")?.toLong() ?: return@use null
+                        readWorkSessionExpiry(store, workSession.fingerprint, user, now)
+                            ?.let { minOf(it, workSession.validUntil) }
+                    }
+                } else {
+                    managerAuthenticatedAt?.takeIf { it <= now }?.plusSeconds(MANAGER_AUTH_SECONDS)
+                }
+            val fresh = audience == ClientAudience.Platform && freshUntil != null && now < freshUntil
+            if (workSession != null && !fresh) return@withContext emptyList()
             val sources = if (fresh) visibleClubSourcesSql else COMPATIBLE_CLUB_SOURCES_SQL
             val sql =
                 """
@@ -123,7 +153,7 @@ class JdbcClientContextRepository(
                             }
                         }.takeUnless {
                             fresh &&
-                                Instant.now() >= checkNotNull(managerAuthenticatedAt).plusSeconds(MANAGER_AUTH_SECONDS)
+                                Instant.now() >= checkNotNull(freshUntil)
                         }.orEmpty()
                 } finally {
                     connection.rollback()

@@ -1,7 +1,7 @@
 import { ClubGuestProgramStaff } from './ClubGuestProgramStaff';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRemote } from './onboarding.hooks';
-import { authorityLost, OnboardingError } from './onboarding.api';
+import { authorityLost, endWorkingSession, OnboardingError } from './onboarding.api';
 import { businessRoleNames, ClubProfile } from './onboarding.types';
 import { CalendarView, validCalendarView } from './calendar';
 import type { ClientLayout } from './layout.api';
@@ -33,6 +33,7 @@ type Section =
   | 'deposit-configuration'
   | 'operational-reports'
   | 'financial-report-access'
+  | 'closed-correction-access'
   | 'settings'
   | 'readiness'
   | 'management'
@@ -480,6 +481,11 @@ function Cabinet({
       ...(permits('team.manage') ? [{ label: 'Команда клуба', run: () => safeOpen('managers') }] : []),
       ...(permits('analytics.read') ? [{ label: 'Операционные показатели', run: () => safeOpen('operational-reports') }] : []),
       ...(programPermissions.length > 0 ? [{ label: 'Гостевая программа', run: () => { if (canLeave()) setGuestProgramOpen(true); } }] : []),
+      { label: 'Завершить рабочую сессию', run: () => {
+        if (canLeave() && window.confirm('Завершить рабочую сессию?')) {
+          void endWorkingSession(credential).catch(() => window.alert('Не удалось завершить сессию. Повторите попытку.'));
+        }
+      } },
       { label: 'Другие кабинеты', run: () => { if (canLeave()) (leaveClub ?? back)(); } },
     ];
     return (
@@ -633,6 +639,11 @@ function Cabinet({
                     {businessRole === 'BUSINESS_OWNER' && (
                       <button type="button" className="ob-button" onClick={() => safeOpen('financial-report-access')}>
                         Допуск к финансовым итогам
+                      </button>
+                    )}
+                    {businessRole === 'BUSINESS_OWNER' && (
+                      <button type="button" className="ob-button" onClick={() => safeOpen('closed-correction-access')}>
+                        Исправления закрытой смены
                       </button>
                     )}
                     {profile.permissions.includes('client.club.team.manage') &&

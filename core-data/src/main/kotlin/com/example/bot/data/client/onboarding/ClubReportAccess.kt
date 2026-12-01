@@ -1,6 +1,8 @@
 package com.example.bot.data.client.onboarding
 
 import com.example.bot.data.client.assignments.activeManagerSourcesSql
+import com.example.bot.data.client.assignments.managerSourcePermissions
+import com.example.bot.data.client.assignments.managerSourcesSql
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,30 +15,34 @@ internal const val READ_FINANCIAL_REPORTS = "client.club.operations.financial_re
 internal class ClubReportAccess(
     private val session: OnboardingSession,
     private val clubId: Long,
+    private val corrections: Boolean = false,
 ) {
     private val sql get() = session.sql
-    private val sources
-        get() = "$activeManagerSourcesSql AND a.client_id=? AND a.club_id=? AND a.role_code='CLUB_MANAGER'"
+    private val table
+        get() = if (corrections) "client_closed_correction_access" else "client_club_financial_report_access"
+    private val sources: String
+        get() {
+            val eligible = if (corrections) "('CLUB_MANAGER','FLOOR_MANAGER')" else "('CLUB_MANAGER')"
+            val activeSources = if (corrections) session.managerSourcesSql() else activeManagerSourcesSql
+            return "$activeSources AND a.client_id=? AND a.club_id=? AND a.role_code IN $eligible"
+        }
 
     fun list(): JsonObject {
         val client = owner()
+        if (corrections && !sql.closedCorrectionsPresent) fail("not_found")
         return buildJsonObject {
             put("clubId", clubId.toString())
             put("clientId", client.toString())
             put(
                 "assignments",
                 JsonArray(
-                    sql.rows(sources + " ORDER BY a.id", session.now, client, clubId).map { source ->
+                    sql.rows(sources + " ORDER BY a.id", session.now, client, clubId).mapNotNull { source ->
                         val id = java.util.UUID.fromString(source["id"])
+                        val grant = grant(client, id)
+                        if (corrections && !eligibleForCorrection(source) && grant?.active("active") != true) {
+                            return@mapNotNull null
+                        }
                         val user = sql.row("SELECT display_name,username FROM users WHERE id=?", source.long("user_id"))
-                        val grant =
-                            sql.row(
-                                "SELECT active,version FROM client_club_financial_report_access " +
-                                    "WHERE client_id=? AND club_id=? AND assignment_id=?",
-                                client,
-                                clubId,
-                                id,
-                            )
                         buildJsonObject {
                             put("id", id.toString())
                             put("name", user?.get("display_name") ?: user?.get("username") ?: "Сотрудник")
@@ -51,23 +57,24 @@ internal class ClubReportAccess(
 
     fun change(body: JsonObject): MutationResult {
         val client = owner()
+        if (corrections) {
+            if (!sql.closedCorrectionsPresent) fail("not_found")
+            session.calendarClub(clubId, lock = true)
+        }
         body.only(listOf("assignmentId", "active", "expectedVersion"))
         val id = body.optionalUuid("assignmentId") ?: fail("validation_error")
-        if (sql.row(sources + " AND a.id=?", session.now, client, clubId, id) == null) fail("not_found")
+        val source = sql.row(sources + " AND a.id=?", session.now, client, clubId, id) ?: fail("not_found")
         val active = body.boolean("active")
-        val old =
-            sql.row(
-                "SELECT active,version FROM client_club_financial_report_access WHERE client_id=? " +
-                    "AND club_id=? AND assignment_id=?",
-                client,
-                clubId,
-                id,
-            )
+        val old = grant(client, id)
+        val revokingActiveGrant = !active && old?.active("active") == true
+        if (corrections && !eligibleForCorrection(source) && !revokingActiveGrant) {
+            fail("not_found")
+        }
         val version = old?.long("version") ?: 1L
         if (body.id("expectedVersion") != version) fail("version_conflict")
         if (old == null) {
             sql.update(
-                "INSERT INTO client_club_financial_report_access(client_id,club_id,assignment_id,granted_by," +
+                "INSERT INTO $table(client_id,club_id,assignment_id,granted_by," +
                     "updated_at,active,version) VALUES (?,?,?,?,?,?,?)",
                 client,
                 clubId,
@@ -79,7 +86,7 @@ internal class ClubReportAccess(
             )
         } else {
             sql.update(
-                "UPDATE client_club_financial_report_access SET " +
+                "UPDATE $table SET " +
                     "active=?,updated_at=?,granted_by=?,version=? WHERE client_id=? AND club_id=? AND assignment_id=?",
                 active,
                 session.now,
@@ -90,9 +97,10 @@ internal class ClubReportAccess(
                 id,
             )
         }
+        val auditScope = if (corrections) "closed_correction" else "financial_reports"
         sql.audit(
             checkNotNull(session.userId),
-            "client.club.financial_reports." + if (active) "grant" else "revoke",
+            "client.club.$auditScope." + if (active) "grant" else "revoke",
             client,
             clubId,
             version + 1,
@@ -100,7 +108,8 @@ internal class ClubReportAccess(
             session.correlation,
             buildJsonObject { put("assignmentId", id.toString()) },
         )
-        return MutationResult("club_report_grant", clubId, client, list())
+        val result = if (corrections) "closed_correction_grant" else "club_report_grant"
+        return MutationResult(result, clubId, client, list())
     }
 
     fun granted(client: Long): Boolean =
@@ -110,7 +119,7 @@ internal class ClubReportAccess(
         ) != null &&
             sql.row(
                 "SELECT 1 AS present FROM ($sources AND a.user_id=?) s " +
-                    "JOIN client_club_financial_report_access g ON g.assignment_id=s.id AND " +
+                    "JOIN $table g ON g.assignment_id=s.id AND " +
                     "g.client_id=s.client_id AND g.club_id=s.club_id " +
                     "WHERE g.active=TRUE AND EXISTS (SELECT 1 FROM permissions WHERE code=?) LIMIT 1",
                 session.now,
@@ -119,6 +128,35 @@ internal class ClubReportAccess(
                 session.userId,
                 READ_FINANCIAL_REPORTS,
             ) != null
+
+    fun activeCorrectionAssignment(client: Long): java.util.UUID? {
+        if (!corrections || !sql.closedCorrectionsPresent) return null
+        val row =
+            sql.rows(
+                "SELECT s.* FROM ($sources AND a.user_id=?) s " +
+                    "JOIN $table g ON g.assignment_id=s.id AND g.client_id=s.client_id AND g.club_id=s.club_id " +
+                    "WHERE g.active=TRUE ORDER BY s.id",
+                session.now,
+                client,
+                clubId,
+                session.userId,
+            )
+        return row.firstOrNull(::eligibleForCorrection)?.get("id")?.let(java.util.UUID::fromString)
+    }
+
+    private fun eligibleForCorrection(source: DbRow): Boolean =
+        session.managerSourcePermissions(source).containsAll(setOf(READ_TABLE_MONEY, RECORD_TABLE_TOP_UP))
+
+    private fun grant(
+        client: Long,
+        assignmentId: java.util.UUID,
+    ): DbRow? =
+        sql.row(
+            "SELECT active,version FROM $table WHERE client_id=? AND club_id=? AND assignment_id=?",
+            client,
+            clubId,
+            assignmentId,
+        )
 
     private fun owner(): Long {
         val client = session.requireClubGrant(clubId)

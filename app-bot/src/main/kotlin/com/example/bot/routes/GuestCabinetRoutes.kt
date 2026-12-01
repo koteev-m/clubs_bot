@@ -7,6 +7,7 @@ import com.example.bot.data.client.onboarding.OnboardingFailure
 import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.http.respondError
 import com.example.bot.plugins.MiniAppUserKey
+import com.example.bot.plugins.clientWorkSession
 import com.example.bot.plugins.rejectMiniAppInitDataQuery
 import com.example.bot.plugins.withMiniAppAuth
 import io.ktor.http.ContentType
@@ -133,6 +134,7 @@ internal fun ApplicationCall.guestActor(): OnboardingActor {
         displayName = displayName,
         username = user.username,
         managerAuthenticatedAt = user.authenticatedAt,
+        workSession = clientWorkSession(user.id),
     )
 }
 

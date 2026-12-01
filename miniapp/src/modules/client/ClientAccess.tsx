@@ -1,8 +1,9 @@
+import type { ClientAuthorityFailure } from './onboarding.api';
 import { invitationRole, invitationScope } from './InvitationDelivery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInitData } from '../auth/hooks/useInitData';
 import NewClub, { blankNewVenue } from './NewClub';
-import { authorityLost } from './onboarding.api';
+import { authorityLost, endWorkingSession, trackWorkingActivity } from './onboarding.api';
 import ClubProfile from './ClubProfile';
 import ClubCabinet from './ClubCabinet';
 import type { WorkspaceLocation } from './ClubNightWorkspaceViews';
@@ -48,7 +49,7 @@ type Screen =
   | { type: 'management' | 'management-reports'; id: string }
   | { type: 'deposit-configuration'; id: string }
   | { type: 'operational-reports'; id: string }
-  | { type: 'financial-report-access'; id: string }
+  | { type: 'financial-report-access' | 'closed-correction-access'; id: string }
   | { type: 'readiness'; id: string }
   | { type: 'preparation-choice'; id: string }
   | { type: 'calendar'; id: string }
@@ -106,6 +107,7 @@ function savedScreen(): Screen {
     'deposit-configuration',
     'operational-reports',
     'financial-report-access',
+    'closed-correction-access',
   ] as const)
     if (params.get('screen') === type) return { type, id };
   if (params.get('screen') === 'club') return { type: 'club', id };
@@ -155,45 +157,63 @@ const settingsSections = new Set<Screen['type']>([
 export default function ClientAccess({
   initialToken,
   initialClients,
+  workspaceMemory,
   invitationKind,
   onTokenConsumed,
 }: {
   initialToken: string | null;
   initialClients?: ClientSummary[];
+  workspaceMemory?: Map<string, WorkspaceLocation>;
   invitationKind?: InvitationKind | null;
   onTokenConsumed?: () => void;
 }) {
-  const { initData } = useInitData();
+  const { initData, restoring = false } = useInitData();
   const lastCredential = useRef(initData);
-  if (initData || !document.hidden) lastCredential.current = initData;
-  const [revoked, setRevoked] = useState<string | null>(null);
+  if (initData || (!document.hidden && !restoring)) lastCredential.current = initData;
+  const [denied, setDenied] = useState<ClientAuthorityFailure>();
   useEffect(() => {
     const lost = (event: Event) => {
-      const credential = (event as CustomEvent<string>).detail;
-      if (credential === lastCredential.current) setRevoked(credential);
+      const failure = (event as CustomEvent<ClientAuthorityFailure>).detail;
+      if (failure.credential === lastCredential.current) setDenied(failure);
     };
     window.addEventListener('client-authority-lost', lost);
     return () => window.removeEventListener('client-authority-lost', lost);
   }, []);
   const credential = initData || lastCredential.current;
+  useEffect(() => trackWorkingActivity(credential), [credential]);
   useEffect(() => scrubClientLaunchUrl(), []);
-  if (!credential || revoked === credential)
+  if (denied && denied.credential === credential) {
+    const expired = denied.error.status === 401;
+    const ended = denied.error.code === 'work_session_ended';
+    return (
+      <Shell title={ended ? 'Рабочая сессия завершена' : expired ? 'Срок рабочей авторизации истёк' : 'Доступ утрачен'}>
+        <p>{expired
+          ? 'Откройте мини-приложение заново из Telegram.'
+          : 'Рабочие назначения больше недоступны. Обратитесь к управляющему.'}</p>
+      </Shell>
+    );
+  }
+  if (!credential)
     return (
       <Shell title="Нужна авторизация в Telegram">
         <p>Откройте мини-приложение заново из Telegram.</p>
       </Shell>
     );
   return (
-    <div hidden={!initData}>
-      <ClientWorkspace
-        key={credential}
-        credential={credential}
-        initialToken={initialToken}
-        initialClients={initialClients}
-        invitationKind={invitationKind}
-        onTokenConsumed={onTokenConsumed}
-      />
-    </div>
+    <>
+      {!initData && restoring && <p role="status" aria-busy="true">Восстанавливаем доступ к кабинету…</p>}
+      <div hidden={!initData}>
+        <ClientWorkspace
+          key={credential}
+          credential={credential}
+          initialToken={initialToken}
+          initialClients={initialClients}
+          workspaceMemory={workspaceMemory}
+          invitationKind={invitationKind}
+          onTokenConsumed={onTokenConsumed}
+        />
+      </div>
+    </>
   );
 }
 
@@ -201,12 +221,14 @@ function ClientWorkspace({
   credential,
   initialToken,
   initialClients,
+  workspaceMemory,
   invitationKind,
   onTokenConsumed,
 }: {
   credential: string;
   initialToken: string | null;
   initialClients?: ClientSummary[];
+  workspaceMemory?: Map<string, WorkspaceLocation>;
   invitationKind?: InvitationKind | null;
   onTokenConsumed?: () => void;
 }) {
@@ -232,7 +254,7 @@ function ClientWorkspace({
   const createSaving = useRef(false);
   createSaving.current = createClub.saving;
   const dirty = useRef(false);
-  const workspaceMemory = useRef(new Map<string, WorkspaceLocation>());
+  const localWorkspaceMemory = useRef(new Map<string, WorkspaceLocation>());
   const offerInitialShortcut = useRef(screen.type === 'home');
   const approvedBack = useRef<number | null>(null);
   const sectionPending = useRef(false);
@@ -483,10 +505,11 @@ function ClientWorkspace({
         back={() => goBack(directParent(screen.id, 'club'))}
       />
     );
-  if (screen.type === 'financial-report-access')
+  if (screen.type === 'financial-report-access' || screen.type === 'closed-correction-access')
     return (
       <ClubFinancialReportAccess
-        key={screen.id}
+        key={screen.type + screen.id}
+        corrections={screen.type === 'closed-correction-access'}
         credential={credential}
         id={screen.id}
         back={() => goBack({ type: 'club', id: screen.id })}
@@ -603,7 +626,7 @@ function ClientWorkspace({
         open={(type) => navigate({ type, id: screen.id! })}
         leaveClub={() => goBack({ type: 'home' })}
         openClub={(id) => navigate({ type: 'club', id })}
-        workspaceMemory={workspaceMemory.current}
+        workspaceMemory={workspaceMemory ?? localWorkspaceMemory.current}
         reportDirty={reportDirty}
         reportPending={reportSectionPending}
       />
@@ -712,6 +735,11 @@ function ClientHome({
       <button className="ob-button" onClick={remote.refresh}>
         Обновить кабинет
       </button>
+      <button type="button" className="ob-button" onClick={() => {
+        if (window.confirm('Завершить рабочую сессию?')) {
+          void endWorkingSession(credential).catch(() => window.alert('Не удалось завершить сессию. Повторите попытку.'));
+        }
+      }}>Завершить рабочую сессию</button>
       <p className="po-muted">
         Для повторного входа используйте Mini App или кнопку «Открыть кабинет»
         в меню бота.

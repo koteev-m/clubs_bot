@@ -123,7 +123,7 @@ private const val MANAGER_COLUMNS =
 
 internal val activeManagerSourcesSql = "SELECT $MANAGER_COLUMNS $activeManagerFilterSql"
 
-private fun OnboardingSession.managerSourcesSql(): String {
+internal fun OnboardingSession.managerSourcesSql(): String {
     val network = if (sql.networkSettingsAmendmentPresent) ",a.network_settings_policy_hash" else ""
     val club = if (sql.clubManagerOperationsAmendmentPresent) ",a.club_manager_operations_policy_hash" else ""
     return "SELECT $MANAGER_COLUMNS$network$club $activeManagerFilterSql"

@@ -103,13 +103,24 @@ export function useRemote<T>(
     cancel();
     setAttempt((value) => value + 1);
   }, [cancel]);
+  const revalidate = useCallback(() => setForegroundEpoch((value) => value + 1), []);
   useEffect(() => {
     if (!path) return;
-    const foreground = () => {
-      if (!document.hidden) {
-        if (retainOnForeground) setForegroundEpoch((value) => value + 1);
-        else refresh();
+    let lastForegroundCheck: { type: string; at: number } | undefined;
+    const foreground = (event: Event) => {
+      if (document.hidden) {
+        lastForegroundCheck = undefined;
+        return;
       }
+      if (!retainOnForeground) {
+        refresh();
+        return;
+      }
+      // Telegram can deliver visibilitychange, focus and pageshow in one resume.
+      const now = performance.now();
+      if (lastForegroundCheck && event.type !== lastForegroundCheck.type && now - lastForegroundCheck.at < 50) return;
+      lastForegroundCheck = { type: event.type, at: now };
+      revalidate();
     };
     window.addEventListener('focus', foreground);
     window.addEventListener('pageshow', foreground);
@@ -119,7 +130,7 @@ export function useRemote<T>(
       window.removeEventListener('pageshow', foreground);
       document.removeEventListener('visibilitychange', foreground);
     };
-  }, [path, refresh, retainOnForeground]);
+  }, [path, refresh, retainOnForeground, revalidate]);
   const current =
     state.path === path &&
     state.serialized === serialized &&
@@ -134,9 +145,10 @@ export function useRemote<T>(
         loading: state.loading,
         revalidating: state.foregroundEpoch !== foregroundEpoch,
         refresh,
+        revalidate,
         cancel,
       }
-    : { loading: path !== null, revalidating: false, refresh, cancel };
+    : { loading: path !== null, revalidating: false, refresh, revalidate, cancel };
 }
 
 interface PendingCommand<T> {

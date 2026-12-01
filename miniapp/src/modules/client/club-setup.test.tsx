@@ -485,7 +485,7 @@ it.each([403, 404, { ...previewWith([]), clubId: '99' }])(
     fireEvent.focus(window);
     if (previewResult === 403) {
       await screen.findByRole('heading', {
-        name: 'Нужна авторизация в Telegram',
+        name: 'Доступ утрачен',
       });
     } else {
       await waitFor(() =>

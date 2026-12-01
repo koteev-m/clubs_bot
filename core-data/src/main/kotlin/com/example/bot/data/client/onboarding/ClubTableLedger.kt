@@ -29,9 +29,11 @@ internal class ClubTableLedger(
         }
     }
 
+    fun lockCorrectionShift(): DbRow = lockedShift() ?: fail("shift_not_open")
+
     private fun lockedShift(): DbRow? =
         sql.row(
-            "SELECT status FROM shift_reports WHERE club_id=? AND night_start_utc=? FOR UPDATE",
+            "SELECT id,status FROM shift_reports WHERE club_id=? AND night_start_utc=? FOR UPDATE",
             clubId,
             start,
         )
@@ -39,7 +41,7 @@ internal class ClubTableLedger(
     fun capturedBookingPayments(bookingId: UUID): List<DbRow> =
         sql.rows(
             "SELECT p.id,p.amount_minor FROM payments p WHERE p.booking_id=? AND p.status='CAPTURED' " +
-                "AND p.amount_minor>0 AND NOT EXISTS (SELECT 1 FROM table_deposit_operations o WHERE " +
+                "AND p.amount_minor>0 AND NOT EXISTS (SELECT 1 FROM ${sql.depositOperations} o WHERE " +
                 "o.payment_id=p.id) ORDER BY p.id",
             bookingId,
         )
@@ -50,7 +52,7 @@ internal class ClubTableLedger(
     ): List<DbRow> =
         sql.rows(
             "SELECT o.id,o.amount_minor,o.type,o.received_method,o.received_cash_minor,o.received_card_minor," +
-                "o.session_id FROM table_deposit_operations o " +
+                "o.session_id FROM ${sql.depositOperations} o " +
                 "JOIN table_deposits d ON d.id=o.deposit_id AND d.club_id=o.club_id AND " +
                 "d.table_session_id=o.session_id " +
                 "WHERE o.club_id=? AND o.night_start_utc=? AND (o.session_id=? OR d.booking_id=?) ORDER BY o.id",

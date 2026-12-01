@@ -77,19 +77,12 @@
 .gc-shell .gc-address { min-height: 28px; text-underline-offset: .2em; }
 .gc-address:hover { text-decoration: underline; }
 .gc-club-info { width: 100%; }
-.gc-club-about summary { width: fit-content; padding-block: .25rem; cursor: pointer; color: var(--gc-accent-text); }
-.gc-club-about p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--gc-muted); }
+.gc-shell .gc-club-description { margin-block: .2rem .5rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--gc-muted); }
 .gc-night-hero { margin-top: 0; }
 .gc-night-hero h2 { color: var(--gc-muted); font-size: .95rem; }
 .gc-shell .gc-hero-title { font-size: 1.45rem; font-weight: 750; line-height: 1.2; margin: .45rem 0 .2rem; }
 .gc-shell .gc-night-hero .gc-muted { margin: .35rem 0 .8rem; }
-.gc-home-shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0 18px; }
-.gc-home-shortcuts button {
-  display: grid; align-content: start; justify-items: start; gap: .45rem;
-  background: var(--gc-card); color: var(--gc-text); border: 1px solid var(--gc-line);
-  border-radius: 13px; padding: .65rem .75rem; font-weight: 650; line-height: 1.35; text-align: left;
-}
-.gc-home-shortcuts svg { width: 20px; height: 20px; color: var(--gc-accent-text); }
+.gc-home-shortcuts { display: grid; gap: 6px; margin-block: 7px; }
 .gc-calendar-list { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: 8px; }
 .gc-calendar-row {
   display: grid; grid-template-columns: 52px minmax(0, 1fr) 18px; align-items: center; gap: .65rem;
@@ -216,7 +209,6 @@
 .gc-stamp-total strong { font-size: 2.25rem; line-height: 1; color: var(--gc-accent-text); }
 .gc-profile .gc-profile-actions { margin-top: .65rem; border-top: 1px solid var(--gc-line); }
 .gc-profile .gc-profile-actions .gc-contact-home { margin: 0; border: 0; }
-.gc-home-shortcuts[data-invitations="true"] > :last-child { grid-column: 1 / -1; }
 
 .gc-shell.gc-staff-program {
   --gc-bg: var(--po-bg);
@@ -263,9 +255,6 @@
 .gc-checkout-wait { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 7px; }
 .gc-individual { padding-block-start: 7px; border-top: 1px solid var(--gc-line); }
 .gc-checkout .gc-no-payment { text-align: center; }
-.gc-home-shortcuts { grid-template-columns: 1fr; gap: 0; margin-block: 7px; }
-.gc-home-shortcuts button { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-radius: 0; background: none; border-bottom: 1px solid var(--gc-line); }
-.gc-home-shortcuts button svg:last-child { margin-inline-start: auto; }
 .gc-resume, .gc-home-booking { margin-bottom: 12px; }
 .gc-all-dates { width: 100%; text-align: end; }
 .gc-map-deposits { margin-top: 8px; }

@@ -35,7 +35,8 @@ async function api(
     },
     ...(body ? { data: body } : {}),
   });
-  expect(response.status(), path).toBe(200);
+  const failure = response.ok() ? undefined : await response.json().catch(() => undefined);
+  expect(response.status(), failure?.code ? path + ' · ' + failure.code : path).toBe(200);
   return response.json();
 }
 async function open(page: Page, credential: string, path: string) {
@@ -95,7 +96,7 @@ async function expectCreationDenied(request: APIRequestContext, credential: stri
   });
   expect(denied.status()).toBe(404);
 }
-async function shot(page: Page, name: string, scrollToEnd = false) {
+async function shot(page: Page, name: string, scrollToEnd = false, focus?: ReturnType<Page['locator']>) {
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -108,6 +109,7 @@ async function shot(page: Page, name: string, scrollToEnd = false) {
     const content = document.querySelector('.night-work-content');
     content?.scrollTo(0, atEnd ? content.scrollHeight : 0);
   }, scrollToEnd);
+  if (focus) await focus.evaluate((node) => node.scrollIntoView({ block: 'center' }));
   await page.screenshot({
     path: process.env.CLB_WORKSPACE_SCREENSHOTS && name.startsWith('floor-')
       ? join(process.env.CLB_WORKSPACE_SCREENSHOTS, test.info().project.name + '-' + page.viewportSize()?.width + '-' + name)
@@ -730,7 +732,7 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
   request,
   baseURL,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(150_000);
   const platform = await identity(request, 'owner');
   const owner = await identity(request, 'recipient');
   const clubManager = await identity(request, 'foreign');
@@ -790,9 +792,11 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
   });
   const destination = completeLayout.halls[0].tables[1];
   const main = completeLayout.halls[0];
-  const width = process.env.CLB_WORKSPACE_WIDTH === '390' ? 390 : 320;
+  const width = process.env.CLB_WORKSPACE_WIDTH === '390' || test.info().project.name === 'webkit' ? 390 : 320;
   const mobile = {
     baseURL,
+    colorScheme: 'dark' as const,
+    ignoreHTTPSErrors: baseURL?.startsWith('https://127.0.0.1:'),
     locale: 'ru-RU',
     viewport: { width, height: width === 390 ? 844 : 740 },
     isMobile: true,
@@ -817,12 +821,15 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     await takeTableShot('table-create', form);
     await form.getByRole('button', { name: 'Создать стол', exact: true }).click();
     await editor.getByRole('button', { name: '#4 · Стол 4', exact: true }).click();
-    const tableDeposit = editor.getByLabel('Минимальный депозит за стол, ₽');
-    await expect(tableDeposit).toHaveValue('30000.00');
-    await expect(editor.getByLabel('Вместимость')).toHaveValue('6');
+    await editor.getByRole('button', { name: 'Настройки стола и депозита' }).click();
+    const tableDeposit = editor.getByLabel('Фиксированный депозит, ₽');
+    await expect(tableDeposit).toHaveValue(/30\s000/);
+    await expect(editor.getByLabel('Максимум гостей')).toHaveValue('6');
     await tableDeposit.fill('30000,00');
     await takeTableShot('table-edit', tableDeposit.locator('../..'));
-    await editor.getByRole('button', { name: 'Сохранить и завершить' }).click();
+    await editor.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(editor.getByText('Условия сохранены.')).toBeVisible();
+    await editor.getByRole('button', { name: 'К столам' }).click();
     await editor.getByRole('button', { name: 'Добавить столы' }).click();
     await form.getByLabel('Способ добавления').selectOption('list');
     await form.getByLabel('Номера столов').fill([3, ...Array.from({ length: 14 }, (_, i) => 5 + i)].join(', '));
@@ -923,17 +930,21 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     const accept = page.getByRole('button', { name: 'Принять приглашение', exact: true });
     await expect(accept).toBeVisible();
     expect((await request.get(operations, { headers })).status()).toBe(404);
-    const accepted = page.waitForResponse((response) => response.url().endsWith('/claim') && response.ok());
+    const accepted = page.waitForResponse((response) => response.url().endsWith('/claim') && response.request().method() === 'POST');
     await accept.click();
-    await accepted;
+    const claim = await accepted;
+    expect(claim.ok(), 'Приглашение сотрудника: ' + (!claim.ok() ? (await claim.json()).code : 'OK')).toBe(true);
     await expect(page.getByRole('region', { name: 'Рабочая ночь' })).toBeVisible();
 
     const arrivals = ['Мария', 'Алина', 'Никита', 'Глеб', 'Ирина', 'Артём', 'Анна', 'Дарья'];
     const reserved = [5, 8, 10, 13, 16, 19, 24, 27];
     const occupied = [6, 7, 9, 11, 12, 14, 17, 20, 23, 26];
     for (const [index, guestName] of arrivals.entries()) {
+      const target = demoTables[reserved[index]];
+      const [rubles, fractional = ''] = (target.bookingDeposit ?? '0').split('.');
+      const minimum = BigInt(rubles) * 100n + BigInt(fractional.padEnd(2, '0'));
       await api(request, floor, operations, {
-        nightId, tableId: demoTables[reserved[index]].id, action: 'create_booking', guestName, guests: 4, bookingDepositMinor: '0',
+        nightId, tableId: target.id, action: 'create_booking', guestName, guests: 4, bookingDepositMinor: minimum.toString(),
         arrivalBy: new Date(Date.now() + (25 + index * 6) * 60_000).toISOString(),
       });
     }
@@ -1051,10 +1062,27 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     expect(date.format(arrival)).toBe(afterMidnightDate);
     expect(time.format(arrival)).toBe('00:30');
     await nav.getByRole('button', { name: 'Смена' }).click();
-    await desk.getByRole('button', { name: 'Посадить гостей', exact: true }).click();
-    await expect(desk.getByText('Посадка · выберите стол')).toBeVisible();
-    await desk.getByRole('button', { name: 'Стол 1', exact: true }).click();
+    await expect(desk.getByRole('button', { name: 'Посадить гостей', exact: true })).toBeEnabled();
+    let releaseForegroundRead!: () => void;
+    const foregroundPending = new Promise<void>((resolve) => { releaseForegroundRead = resolve; });
+    await page.route('**' + operations, async (route) => {
+      await foregroundPending;
+      await route.continue();
+    }, { times: 1 });
+    const foregroundRead = page.waitForRequest((request) =>
+      request.url().endsWith(operations) && request.method() === 'GET');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await foregroundRead;
     const seat = desk.getByRole('form', { name: 'Посадка гостей' });
+    try {
+      await expect(desk.getByText(/Проверяем доступ и состояние столов/)).toBeVisible();
+      await desk.getByRole('button', { name: 'Посадить гостей', exact: true }).click();
+      await expect(desk.getByText('Посадка · выберите стол')).toBeVisible();
+      await desk.getByRole('button', { name: 'Стол 1', exact: true }).click();
+      await expect(seat).toBeVisible();
+    } finally {
+      releaseForegroundRead();
+    }
     await seat.getByLabel('Фактически получено').fill('15000');
     await seat.getByText('Распределить депозит', { exact: true }).click();
     await seat.getByLabel('Шары').fill('3000');
@@ -1095,7 +1123,11 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
 
     await seat.getByRole('button', { name: 'Посадить и записать оплату' }).click();
     await expect(desk.getByText(/Записано .*наличными/i)).toBeVisible();
-    await expect(desk.getByRole('button', { name: 'Стол 1', exact: true })).toHaveAccessibleDescription('Занят');
+    const seatingCard = desk.getByRole('region', { name: 'Карточка стола' });
+    await expect(seatingCard.getByRole('heading', { name: 'Стол 1', exact: true })).toBeVisible();
+    await expect(seatingCard.getByText('Занят', { exact: true })).toBeVisible();
+    await expect(seatingCard.getByRole('button', { name: 'К столам' })).toBeVisible();
+    await shot(page, 'floor-seating-confirmed.png');
     let shift = await api(request, floor, operations);
     expect(shift.night.id).toBe(nightId);
     expect(shift.halls[0].tables[0].payments).toMatchObject([{ amountMinor: '1500000', method: 'MIXED', cashMinor: '500000', cardMinor: '1000000' }]);
@@ -1120,8 +1152,7 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
         await route.continue();
       }
     });
-    await desk.getByRole('button', { name: 'Стол 1', exact: true }).click();
-    await desk.getByRole('button', { name: 'Доплата · Стол 1' }).click();
+    await seatingCard.getByRole('button', { name: 'Внести доплату · Стол 1' }).click();
     const topUp = desk.getByRole('form', { name: 'Доплата по посадке' });
     await expect(topUp.getByRole('radio', { name: 'Наличные' })).not.toBeChecked();
     await topUp.getByLabel('Фактически получено').fill('500');
@@ -1137,6 +1168,30 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     shift = await api(request, floor, operations);
     expect(shift.halls[0].tables[0].payments).toMatchObject([
       { amountMinor: '1500000', method: 'MIXED', cashMinor: '500000', cardMinor: '1000000' },
+      { amountMinor: '50000', method: 'CARD' },
+    ]);
+
+    const seated = desk.getByRole('region', { name: 'Карточка посадки' });
+    await expect(seated).toBeVisible();
+    await seated.getByRole('button', { name: /Исправить поступление 15\s000/ }).click();
+    await seated.getByLabel('Фактически получено, ₽').fill('30000');
+    await seated.getByLabel('Причина исправления').fill('Сверено с чеком');
+    const submitCorrection = seated.getByRole('button', { name: 'Подтвердить исправление' });
+    await submitCorrection.scrollIntoViewIfNeeded();
+    const submitBounds = (await submitCorrection.boundingBox())!;
+    expect(submitBounds.height).toBeGreaterThanOrEqual(44);
+    expect(submitBounds.y + submitBounds.height).toBeLessThanOrEqual((await navigation.boundingBox())!.y);
+    const reason = seated.getByLabel('Причина исправления');
+    const actions = seated.locator('.night-seating-submit');
+    await expect(actions).toHaveCSS('position', 'static');
+    await expect(reason).toBeFocused();
+    await expect(reason).toHaveCSS('outline-style', 'solid');
+    await shot(page, 'floor-payment-correction.png', false, submitCorrection);
+    await submitCorrection.click();
+    await expect(desk.getByText(/исправление записано/)).toBeVisible();
+    shift = await api(request, floor, operations);
+    expect(shift.halls[0].tables[0].payments).toMatchObject([
+      { amountMinor: '3000000', method: 'MIXED', cashMinor: '500000', cardMinor: '2500000' },
       { amountMinor: '50000', method: 'CARD' },
     ]);
 
@@ -1312,6 +1367,44 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     const team = await api(request, clubManager, roster);
     const floorAssignment = team.assignments.find((entry: { role: string }) => entry.role === 'FLOOR_MANAGER');
     expect(floorAssignment).toBeDefined();
+    // After another party takes the same table, history still addresses the original seating.
+    const originalSession = released.halls[0].tables[0].lastSessionId;
+    await api(request, floor, operations, {
+      action: 'seat', nightId, tableId: table.id, mode: 'CLUB', expectedLastSessionId: originalSession,
+    });
+    expect((await request.post('/fixture/close-shift/' + club.id + '/' + nightId)).status()).toBe(204);
+    await open(page, floor, '/app?mode=client&screen=club&resource=' + club.id + '&night=' + nightId);
+    await desk.getByRole('button', { name: 'Финансы', exact: true }).click();
+    const history = desk.getByRole('region', { name: 'История посадок' });
+    await history.getByLabel('Посадка').selectOption(originalSession);
+    await expect(history.getByText(/нужен отдельный допуск/)).toBeVisible();
+    const ownerPage = await browser.newPage(mobile);
+    try {
+      await open(ownerPage, owner, '/app?mode=client&screen=closed-correction-access&resource=' + club.id);
+      const accessPath = operations + '/closed-correction-access';
+      const grants = (await api(request, owner, accessPath)).assignments;
+      const index = grants.findIndex((entry: { id: string }) => entry.id === floorAssignment.id);
+      expect(index).toBeGreaterThanOrEqual(0);
+      ownerPage.on('dialog', (dialog) => dialog.accept());
+      const grant = ownerPage.getByRole('button', { name: 'Выдать доступ', exact: true }).nth(index);
+      await grant.click();
+      await expect(ownerPage.getByText('Может исправлять поступления закрытой смены.')).toHaveCount(1);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await history.getByRole('button', { name: /Исправить поступление 30\s000/ }).click();
+      await history.getByLabel('Фактически получено, ₽').fill('27500');
+      await history.getByLabel('Причина исправления').fill('Закрытую смену сверили с выпиской');
+      await history.getByRole('button', { name: 'Подтвердить исправление' }).click();
+      await expect(history.getByRole('button', { name: /Исправить поступление 27\s500/ })).toBeVisible();
+      const closed = (await api(request, floor, operations + '/nights/' + nightId)).closedDeposits;
+      expect(closed.original.amountMinor).toBe('3050000');
+      expect(closed.current.amountMinor).toBe('2800000');
+      await ownerPage.getByRole('button', { name: 'Отозвать доступ', exact: true }).click();
+      await expect(ownerPage.getByRole('button', { name: 'Отозвать доступ', exact: true })).toHaveCount(0);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(history.getByText(/нужен отдельный допуск/)).toBeVisible();
+    } finally {
+      await ownerPage.close();
+    }
     await api(request, clubManager, roster, {
       action: 'revoke_assignment', expectedVersion: team.version, confirmed: true,
       assignmentId: floorAssignment.id, expectedAssignmentVersion: floorAssignment.version,
@@ -1330,8 +1423,9 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
 });
 
 test('working roles keep booking and seating in the selected club after Telegram resumes', async ({
-  page, request,
+  page, request, browser, baseURL,
 }) => {
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: test.info().project.name === 'webkit' ? 320 : 390, height: 844 });
   const platform = await identity(request, 'owner');
   const business = await identity(request, 'recipient');
@@ -1454,4 +1548,105 @@ test('working roles keep booking and seating in the selected club after Telegram
     expect(records.find((item: { guestName: string }) => item.guestName === 'Бронь через промоутера'))
       .toMatchObject({ guests: null, arrivalBy: null, source: 'PROMOTER', bookingDepositMinor: '0' });
   }
+  // Use the same PostgreSQL-backed night for the guest and the working role.
+  expect((await request.post('/fixture/publish/' + club.id)).status()).toBe(204);
+  const guestCredential = await identity(request, 'guest');
+  const programme = await browser.newPage({ baseURL, ignoreHTTPSErrors: baseURL?.startsWith('https://127.0.0.1:') });
+  const guest = await browser.newPage({ baseURL, ignoreHTTPSErrors: baseURL?.startsWith('https://127.0.0.1:') });
+  programme.setDefaultTimeout(10_000);
+  guest.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(10_000);
+  try {
+    await open(programme, promoter, '/app?mode=client&screen=club&resource=' + club.id);
+    await programme.getByRole('button', { name: 'Гостевая программа', exact: true }).click();
+    await expect(programme.getByRole('heading', { name: 'Персональные приглашения' })).toBeVisible();
+    await expect(programme.getByText('Доставить в Telegram')).toHaveCount(0);
+    await programme.getByRole('combobox', { name: 'Ночь', exact: true }).selectOption(nightId);
+    await programme.getByLabel('ФИО гостя', { exact: true }).fill('Гость по приглашению');
+    await programme.getByRole('button', { name: 'Создать приглашение' }).click();
+    const link = programme.getByLabel('Персональная ссылка');
+    await expect(link).toHaveValue(/^https:\/\/t.me\//);
+    const guestLaunch = await identity(request, 'guest', new URL(await link.inputValue()).searchParams.get('startapp')!);
+    await open(guest, guestLaunch, '/app?mode=guest-cabinet');
+    await guest.getByRole('button', { name: 'Принять приглашение' }).click();
+    await guest.getByRole('button', { name: 'Показать QR для входа' }).click();
+    await expect(guest.locator('canvas')).toBeVisible();
+
+    // Release the test booking on table 2 before the guest claims it.
+    const operations = root + '/operations';
+    const booked = (await api(request, floor, operations)).bookings.find(
+      (record: { guestName: string }) => record.guestName === 'Бронь через промоутера',
+    );
+    await api(request, floor, operations, {
+      action: 'cancel_booking', nightId, tableId: hall.tables[1].id, bookingId: booked.id,
+      expectedUpdatedAt: booked.updatedAt, reason: 'Освободили стол для гостевой проверки',
+    });
+    await open(guest, guestCredential, '/app?mode=guest-cabinet&club=' + club.id);
+    await guest.getByRole('button', { name: 'Выбрать стол', exact: true }).click();
+    await guest.getByRole('button', { name: /Стол 2/ }).click();
+    await expect(guest.getByText(/На оформление осталось/)).toBeVisible();
+    await open(page, floor, '/app?mode=cabinet&screen=club&resource=' + club.id + '&night=' + nightId);
+    const desk = page.getByRole('region', { name: 'Рабочая ночь' });
+    await desk.getByRole('button', { name: 'Столы', exact: true }).click();
+    await expect(desk.getByRole('button', { name: 'Стол 2', exact: true })).toHaveAccessibleDescription('Оформляется');
+
+    await guest.getByLabel('Гостей', { exact: true }).fill('2');
+    await guest.getByLabel('Время приезда').fill(time.format(new Date(Date.now() + 10 * 60_000)));
+    let confirmations = 0;
+    await guest.route('**/api/guest-cabinet/clubs/' + club.id + '/bookings', async (route) => {
+      confirmations++;
+      if (confirmations === 1) {
+        const committed = await route.fetch();
+        expect(committed.ok(), !committed.ok() ? (await committed.json()).code : undefined).toBe(true);
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+    const confirm = guest.getByRole('button', { name: 'Подтвердить бронь' });
+    await confirm.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+    await guest.getByRole('button', { name: 'Проверить результат' }).click();
+    await expect(guest.getByRole('heading', { name: 'Бронь подтверждена' })).toBeVisible();
+    expect(confirmations).toBe(1);
+
+    const guestBooking = (await api(request, floor, operations)).bookings.filter(
+      (record: { source: string }) => record.source === 'MINI_APP',
+    );
+    expect(guestBooking).toHaveLength(1);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await desk.getByRole('button', { name: 'Брони', exact: true }).click();
+    const arrivingGuest = guestBooking[0].guestName ?? 'Гость без имени';
+    await desk.getByRole('button', { name: new RegExp(arrivingGuest + ' · Стол 2') }).click();
+    await desk.getByRole('button', { name: 'Посадить по брони', exact: true }).click();
+    const seating = desk.getByRole('form', { name: 'Посадка гостей' });
+    await seating.getByLabel('Режим посадки').selectOption('CLUB');
+    await seating.getByRole('button', { name: 'Посадить гостей', exact: true }).click();
+    const card = desk.getByRole('region', { name: 'Карточка посадки' });
+    await expect(card).toBeVisible();
+    await card.getByRole('button', { name: 'Изменить посадку' }).click();
+    await card.getByLabel('Источник посадки').selectOption({ index: 1 });
+    await card.getByLabel('Фактическое число гостей').fill('2');
+    await card.getByLabel('Причина исправления').fill('Уточнили источник при посадке');
+    await card.getByRole('button', { name: 'Подтвердить исправление' }).click();
+    await expect(card.getByText('Гостей: 2 · Даниил', { exact: true })).toBeVisible();
+    await card.getByText(/^История исправлений/).click();
+    await expect(card.getByText(/От клуба → Даниил/)).toBeVisible();
+    const current = await api(request, floor, operations);
+    expect(current.seatings[0].details.promoterId).toBeTruthy();
+    expect(current.seatings[0].details.guests).toBe(2);
+    expect(current.seatings[0].payments).toHaveLength(0);
+    expect(current.bookings.find((record: { id: string }) => record.id === guestBooking[0].id).source).toBe('MINI_APP');
+  } catch (error) {
+    await Promise.all([programme, guest, page].map((tab, index) =>
+      tab.screenshot({ path: test.info().outputPath('guest-handoff-' + index + '.png'), timeout: 2000 }).catch(() => undefined),
+    ));
+    throw error;
+  } finally {
+    await programme.close();
+    await guest.close();
+  }
+
 });

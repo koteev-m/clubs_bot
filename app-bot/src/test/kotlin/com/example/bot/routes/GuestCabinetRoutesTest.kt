@@ -91,6 +91,9 @@ open class GuestCabinetRoutesTest : GuestCabinetRoutesFixture() {
                         ),
                     ).status,
                 )
+                val holding = deskTable(fixture)
+                assertEquals("holding", holding.string("status"))
+                assertEquals(hold.string("expiresAt"), holding.string("holdExpiresAt"))
                 assertEquals("0", source.scalar("SELECT count(*) FROM bookings"))
                 assertEquals(
                     HttpStatusCode.BadRequest,
@@ -127,6 +130,7 @@ open class GuestCabinetRoutesTest : GuestCabinetRoutesFixture() {
                 assertEquals("0", source.scalar("SELECT count(*) FROM shift_reports"))
                 val staff = ok("$C/clubs/${fixture.club}/operations/nights/8802", THIRD_MANAGER)
                 assertTrue(staff.toString().contains(booked.string("id")))
+                assertEquals("reserved", deskTable(fixture).string("status"))
                 assertTrue(ok("/api/guest-cabinet", FOREIGN)["bookings"]!!.jsonArray.isEmpty())
                 val cancel = "$root/bookings/${booked.string("id")}/cancel"
                 assertEquals(HttpStatusCode.NotFound, requestAs(cancel, FOREIGN, obj()).status)
@@ -140,6 +144,17 @@ open class GuestCabinetRoutesTest : GuestCabinetRoutesFixture() {
                 )
             }
         }
+
+    private suspend fun io.ktor.server.testing.ApplicationTestBuilder.deskTable(fixture: Fixture): JsonObject =
+        ok("$C/clubs/${fixture.club}/operations/nights/${fixture.night}", THIRD_MANAGER)
+            .getValue("halls")
+            .jsonArray
+            .single()
+            .jsonObject
+            .getValue("tables")
+            .jsonArray
+            .map { it.jsonObject }
+            .single { it.string("id") == fixture.table }
 
     @Test
     fun `concurrent holds choose one guest and fresh signed header is required`() =

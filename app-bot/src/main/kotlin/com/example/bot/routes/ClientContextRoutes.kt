@@ -3,6 +3,7 @@ package com.example.bot.routes
 import com.example.bot.data.client.ClientAudience
 import com.example.bot.data.client.ClientClub
 import com.example.bot.data.client.ClientContextRepository
+import com.example.bot.data.client.ClientWorkSessions
 import com.example.bot.data.client.onboarding.ClientOnboardingRepository
 import com.example.bot.data.security.PermissionCodes
 import com.example.bot.http.ErrorCodes
@@ -36,10 +37,18 @@ fun Application.clientOnboardingRoutes(
     onboardingRepository: ClientOnboardingRepository,
     botUsername: String?,
     configuredOwnerId: Long?,
+    workSessions: ClientWorkSessions? = null,
     botTokenProvider: () -> String,
 ) {
     val connection = TrustedBotConnection("platform", ClientAudience.Platform, botTokenProvider)
-    clientContextRoutes(contextRepository, connection, onboardingRepository, botUsername, configuredOwnerId)
+    clientContextRoutes(
+        contextRepository,
+        connection,
+        onboardingRepository,
+        botUsername,
+        configuredOwnerId,
+        workSessions,
+    )
 }
 
 /** A restricted audience can be injected by synthetic tests; no production connection resolver exists. */
@@ -49,8 +58,13 @@ internal fun Application.clientContextRoutes(
     onboardingRepository: ClientOnboardingRepository? = null,
     botUsername: String? = null,
     configuredOwnerId: Long? = null,
+    workSessions: ClientWorkSessions? = null,
 ) {
-    installClientContextAuth(connection, includePlatformOnboarding = onboardingRepository != null)
+    installClientContextAuth(
+        connection,
+        includePlatformOnboarding = onboardingRepository != null,
+        workSessions = workSessions,
+    )
     onboardingRepository?.let { registerClientOnboardingRoutes(it, connection, botUsername, configuredOwnerId) }
     routing {
         route("/api/client") {
@@ -59,11 +73,12 @@ internal fun Application.clientContextRoutes(
                 call.respondClientRead {
                     val principal = call.verifiedClientIdentity()
                     val clients =
-                        repository.context(
-                            principal.telegramUserId,
-                            principal.audience,
-                            principal.managerAuthenticatedAt,
-                        )
+                        principal.workSession?.let { repository.contextWithSession(principal.audience, it) }
+                            ?: repository.context(
+                                principal.telegramUserId,
+                                principal.audience,
+                                principal.managerAuthenticatedAt,
+                            )
                     call.respond(
                         ClientContextResponse(
                             clients.map { client ->
@@ -82,12 +97,13 @@ internal fun Application.clientContextRoutes(
                 call.respondClientRead {
                     val principal = call.verifiedClientIdentity()
                     val club =
-                        repository.club(
-                            principal.telegramUserId,
-                            principal.audience,
-                            clubId,
-                            principal.managerAuthenticatedAt,
-                        )
+                        principal.workSession?.let { repository.clubWithSession(principal.audience, clubId, it) }
+                            ?: repository.club(
+                                principal.telegramUserId,
+                                principal.audience,
+                                clubId,
+                                principal.managerAuthenticatedAt,
+                            )
                     if (club == null) {
                         call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
                     } else {

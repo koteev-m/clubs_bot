@@ -116,7 +116,7 @@ internal class ClubOperationalReports(
                     SELECT COUNT(*) AS sessions, COUNT(DISTINCT table_id) AS used_tables,
                         COUNT(seated_guests) AS known_counts,
                         SUM(seated_guests) AS seated_guests, COUNT(CASE WHEN status='OPEN' THEN 1 END) AS occupied
-                    FROM table_sessions WHERE club_id=? AND night_start_utc=?
+                    FROM ${if (sql.seatingCorrectionsPresent) "client_effective_seatings" else "table_sessions"} WHERE club_id=? AND night_start_utc=?
                     """.trimIndent(),
                     clubId,
                     night.legacyStart,

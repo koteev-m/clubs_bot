@@ -35,7 +35,7 @@ internal class ClubNightDesk(
                 )
             }
         val upcoming = if (sql.automaticWorkingClub(client, clubId)) upcomingNights(client) else emptyList()
-        val history = if (session.hasClubGrant(client, clubId, READ_TABLE_MONEY)) recentNights(client) else emptyList()
+        val history = if (canReadHistory(client)) recentNights(client) else emptyList()
         return ClubNightDeskView(session, client, clubId).build(nights, upcoming, history)
     }
 
@@ -45,12 +45,21 @@ internal class ClubNightDesk(
         if (!sql.lockBookingAdmission(clubId)) fail("not_found")
         val club = session.calendarClub(clubId, lock = true)
         val id = body.id("nightId")
-        val record = selectedNight(client, id) ?: fail("version_conflict")
+        val correcting = action in ClubSeatingCorrections.actions
+        val current = selectedNight(client, id)
+        val historical = if (correcting && current == null) readableNight(client, id) else null
+        val record = current ?: historical ?: fail("version_conflict")
         val eventId = record["event_id"]?.toLong() ?: fail("invalid_transition")
         val night =
             sql
-                .lockLinkedCanonicalNight(clubId, eventId, club["timezone"])
+                .lockLinkedCanonicalNight(clubId, eventId, if (correcting) record["timezone"] else club["timezone"])
                 ?.takeIf { it.id == id } ?: fail("invalid_transition")
+        val state = ClubWorkingNight(session, clubId, eventId, night)
+        if (correcting) {
+            if (session.now < night.legacyStart) fail("invalid_transition")
+            val result = ClubSeatingCorrections(state, client).apply(action, body)
+            return saveReceipt(client, night.id, body.id("tableId"), action, result)
+        }
         if (action != "no_show") session.expireLockedClubBookings(clubId, club["timezone"])
         val automatic = sql.ownedWorkingEvent(clubId, id) == eventId
         val now = session.now
@@ -79,7 +88,6 @@ internal class ClubNightDesk(
             }
         if (now >= deadline) fail("booking_cutoff_passed")
         sql.workingNightDeadline = deadline
-        val state = ClubWorkingNight(session, clubId, eventId, night)
         val table = state.table(body.id("tableId"))
         val result =
             when (action) {
@@ -88,20 +96,31 @@ internal class ClubNightDesk(
                 "top_up" -> topUp(client, state, table, body)
                 else -> ClubDeskReservations(state).apply(action, table, body)
             }
+        return saveReceipt(client, night.id, table.physicalId, action, result)
+    }
+
+    private fun saveReceipt(
+        client: Long,
+        nightId: Long,
+        tableId: Long,
+        action: String,
+        result: DeskResult,
+    ): MutationResult {
+        val columns = "client_id,club_id,night_id,hall_table_id,session_id,operation_id,booking_id,action"
+        val args =
+            listOf(client, clubId, nightId, tableId, result.sessionId, result.operationId, result.bookingId, action)
         val receipt =
-            sql.insert(
-                "INSERT INTO client_table_operation_receipts(client_id,club_id,night_id," +
-                    "hall_table_id,session_id,operation_id," +
-                    "booking_id,action) VALUES (?,?,?,?,?,?,?,?)",
-                client,
-                clubId,
-                night.id,
-                table.physicalId,
-                result.sessionId,
-                result.operationId,
-                result.bookingId,
-                action,
-            )
+            if (result.correctionId == null) {
+                sql.insertWithArguments(
+                    "INSERT INTO client_table_operation_receipts($columns) VALUES (?,?,?,?,?,?,?,?)",
+                    args,
+                )
+            } else {
+                sql.insertWithArguments(
+                    "INSERT INTO client_table_operation_receipts($columns,correction_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                    args + result.correctionId,
+                )
+            }
         session.audit("client.club.floor." + action, client, receipt, 1, result.auditDetails)
         return MutationResult("club_operations", receipt, client, receipt(client, receipt))
     }
@@ -142,6 +161,7 @@ internal class ClubNightDesk(
             put("tableId", row["hall_table_id"])
             put("sessionId", row["session_id"])
             put("bookingId", row["booking_id"])
+            row["correction_id"]?.let { put("correctionId", it) }
             operation?.let {
                 put("operationId", it["id"])
                 put("amountMinor", it["amount_minor"])
@@ -155,14 +175,15 @@ internal class ClubNightDesk(
     private fun authorize(action: String): Long {
         val capability =
             when (action) {
-                "seat" -> SEAT_TABLE
+                "seat", "correct_seating" -> SEAT_TABLE
                 "release" -> RELEASE_TABLE
-                "top_up" -> RECORD_TABLE_TOP_UP
+                "top_up", "correct_payment" -> RECORD_TABLE_TOP_UP
                 in ClubDeskReservations.actions -> WRITE_DESK_BOOKING
                 else -> fail("validation_error")
             }
         val client = session.requireClubGrant(clubId, READ_NIGHT_DESK)
         if (!session.hasClubGrant(client, clubId, capability)) fail("not_found")
+        if (action == "correct_payment" && !session.hasClubGrant(client, clubId, READ_TABLE_MONEY)) fail("not_found")
         return client
     }
 
@@ -186,7 +207,7 @@ internal class ClubNightDesk(
     ): DbRow? {
         val current = selectedNight(client, id)
         if (current != null && sql.ownedWorkingEvent(clubId, id) != null) return current
-        return if (session.hasClubGrant(client, clubId, READ_TABLE_MONEY)) {
+        return if (canReadHistory(client)) {
             sql.row(
                 NIGHT_SELECT + " AND n.end_at<=? AND n.id=? AND l.event_id IS NOT NULL",
                 client,
@@ -198,6 +219,9 @@ internal class ClubNightDesk(
             null
         }
     }
+
+    private fun canReadHistory(client: Long): Boolean =
+        session.hasClubGrant(client, clubId, READ_TABLE_MONEY) || session.hasClubGrant(client, clubId, SEAT_TABLE)
 
     private fun recentNights(client: Long): List<DbRow> =
         sql.rows(
@@ -379,4 +403,5 @@ internal data class DeskResult(
     val operationId: Long? = null,
     val bookingId: UUID? = null,
     val auditDetails: JsonObject = JsonObject(emptyMap()),
+    val correctionId: Long? = null,
 )

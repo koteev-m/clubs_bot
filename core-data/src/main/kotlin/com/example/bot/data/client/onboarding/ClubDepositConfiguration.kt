@@ -127,7 +127,10 @@ internal class ClubDepositConfiguration(
         return MutationResult("club_deposit_config", clubId, clientId, editorView(clientId, includeInactive = true))
     }
 
-    fun payment(body: JsonObject): RecordedPayment {
+    fun payment(
+        body: JsonObject,
+        historicalParts: List<DepositPart> = emptyList(),
+    ): RecordedPayment {
         val amount =
             body.string("amountMinor")?.toLongOrNull()?.takeIf { it in 1..MAX_DEPOSIT_MINOR }
                 ?: fail("validation_error")
@@ -151,7 +154,14 @@ internal class ClubDepositConfiguration(
             } else {
                 emptyList()
             }
-        val names = choices.associate { checkNotNull(it["id"]) to checkNotNull(it["name"]) }
+        val priorNames =
+            historicalParts.filter { it.code.startsWith("category_") }.associate {
+                it.code.removePrefix("category_") to it.name
+            }
+        val names = choices.associate { checkNotNull(it["id"]) to checkNotNull(it["name"]) } + priorNames
+        val primaryName =
+            historicalParts.singleOrNull { it.code == PRIMARY }?.name ?: config?.get("primary_name")
+                ?: "Основной депозит"
         var remaining = amount
         val parts =
             distribution.toSortedMap().mapNotNull { (id, value) ->
@@ -170,7 +180,7 @@ internal class ClubDepositConfiguration(
             method,
             cash,
             cash?.let { amount - it },
-            parts + DepositPart(PRIMARY, config?.get("primary_name") ?: "Основной депозит", remaining),
+            parts + DepositPart(PRIMARY, primaryName, remaining),
         )
     }
 

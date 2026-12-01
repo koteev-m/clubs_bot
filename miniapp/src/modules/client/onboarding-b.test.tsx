@@ -344,7 +344,7 @@ describe('private club onboarding B', () => {
     });
     render(<ClientAccess initialToken={null} />);
     await screen.findByText(
-      'Не удалось загрузить данные. Повторите попытку.',
+      'Не удалось связаться с сервером. Проверьте соединение и повторите попытку.',
     );
     expect(screen.queryByText('Synthetic Street 1')).toBeNull();
     fireEvent.click(

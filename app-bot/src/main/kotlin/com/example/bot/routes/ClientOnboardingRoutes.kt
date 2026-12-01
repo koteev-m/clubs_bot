@@ -119,6 +119,12 @@ private fun Route.clubOperationsEndpoints(api: OnboardingHttp) {
     get(
         "/clubs/{id}/operations/financial-report-access",
     ) { api.read(call, OnboardingRead.CLUB_REPORT_ACCESS_GET, "id") }
+    get("/clubs/{id}/operations/closed-correction-access") {
+        api.read(call, OnboardingRead.CLOSED_CORRECTION_ACCESS_GET, "id")
+    }
+    patch("/clubs/{id}/operations/closed-correction-access") {
+        api.mutate(call, OnboardingMutation.CLOSED_CORRECTION_ACCESS_UPDATE, "id")
+    }
     patch("/clubs/{id}/operations/financial-report-access") {
         api.mutate(call, OnboardingMutation.CLUB_REPORT_ACCESS_UPDATE, "id")
     }
@@ -247,7 +253,7 @@ private class OnboardingHttp(
         }
         val result =
             repository.mutate(
-                call.onboardingActor(operation in MANAGER_WRITES),
+                call.onboardingActor(operation.requiresFreshStaffAuthorization),
                 operation,
                 idParameter?.let { call.positiveId(it) },
                 body,
@@ -265,21 +271,22 @@ private class OnboardingHttp(
 
 private val MANAGER_READS =
     setOf(
-        OnboardingRead.CLUB_MANAGERS_GET,
         OnboardingRead.MANAGER_INVITATION_RESOLVE,
         OnboardingRead.MANAGER_INVITATION_STATUS,
     )
-private val MANAGER_WRITES = setOf(OnboardingMutation.CLUB_MANAGERS_UPDATE, OnboardingMutation.MANAGER_INVITATION_CLAIM)
 
 private fun ApplicationCall.onboardingActor(manager: Boolean = false): OnboardingActor {
     val identity = verifiedClientIdentity()
-    if (manager && identity.managerAuthenticatedAt == null) throw OnboardingFailure("unauthorized")
+    if (manager && identity.managerAuthenticatedAt == null) {
+        throw OnboardingFailure(if (identity.workSession == null) "unauthorized" else "manager_step_up_required")
+    }
     return OnboardingActor(
         identity.telegramUserId,
         identity.connectionKey,
         displayName = identity.displayName,
         username = identity.username,
         managerAuthenticatedAt = identity.managerAuthenticatedAt,
+        workSession = identity.workSession,
     )
 }
 
@@ -310,7 +317,7 @@ private suspend fun ApplicationCall.safeOnboarding(block: suspend () -> JsonObje
     } catch (failure: OnboardingFailure) {
         val status =
             when (failure.code) {
-                "unauthorized" -> HttpStatusCode.Unauthorized
+                "unauthorized", "manager_step_up_required" -> HttpStatusCode.Unauthorized
                 "not_found" -> HttpStatusCode.NotFound
                 "forbidden" -> HttpStatusCode.Forbidden
                 "validation_error" -> HttpStatusCode.BadRequest

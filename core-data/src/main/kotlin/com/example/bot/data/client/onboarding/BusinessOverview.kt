@@ -56,7 +56,7 @@ internal class BusinessOverview(
             session.sql
                 .rows(
                     """
-                    SELECT r.night_start_utc,r.closed_at,r.people_women,r.people_men,
+                    SELECT r.id,r.night_start_utc,r.closed_at,r.people_women,r.people_men,
                         (SELECT COALESCE(SUM(e.amount_minor),0) FROM shift_report_revenue_entries e
                             WHERE e.report_id=r.id AND e.include_in_total=TRUE) AS total_revenue
                     FROM shift_reports r WHERE r.club_id=? AND r.status='CLOSED' AND r.closed_at IS NOT NULL
@@ -69,6 +69,12 @@ internal class BusinessOverview(
                         put("closedAt", it.instant("closed_at").toString())
                         put("people", it.long("people_women") + it.long("people_men"))
                         put("totalRevenueMinor", it.getValue("total_revenue"))
+                        ClosedDepositSnapshot(
+                            session.sql,
+                            clubId,
+                            it.instant("night_start_utc"),
+                        ).reconciliation(it.long("id"))
+                            ?.let { view -> put("closedDeposits", view) }
                     }
                 },
         )

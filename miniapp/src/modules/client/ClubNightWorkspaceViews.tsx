@@ -25,7 +25,7 @@ const sections = [
 const metrics = [
   { status: 'free', label: 'Свободны' },
   { status: 'seated', label: 'Заняты' },
-  { status: 'reserved', label: 'Ждём брони' },
+  { status: 'reserved', label: 'Забронировано' },
 ] as const;
 
 export function WorkspaceHeader({ name, view, timezone, menu, clubs, chooseClub, manage }: {
@@ -175,7 +175,11 @@ export function WorkspaceMoney({ view, timezone, amount }: {
       <div className="night-work-money-total">
         <h3>Поступления по столам</h3>
         <strong>{rubles(sum(rows.map((row) => row.amountMinor)))}</strong>
-        <p>Депозиты и доплаты до корректировок</p>
+        <p>Депозиты и доплаты с учётом исправлений</p>
+        {view.closedDeposits && <dl className="po-details">
+          <div><dt>На закрытии</dt><dd>{rubles(view.closedDeposits.original.amountMinor)}</dd></div>
+          <div><dt>Актуальный итог</dt><dd>{rubles(view.closedDeposits.current.amountMinor)}</dd></div>
+        </dl>}
       </div>
       <section>
         <h4>За выбранную ночь</h4>

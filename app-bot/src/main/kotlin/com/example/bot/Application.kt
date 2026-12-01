@@ -18,6 +18,7 @@ import com.example.bot.coredata.CoreDataSeed
 import com.example.bot.data.booking.TableDepositRepository
 import com.example.bot.data.booking.TableSessionRepository
 import com.example.bot.data.client.ClientAudience
+import com.example.bot.data.client.ClientWorkSessions
 import com.example.bot.data.client.JdbcClientContextRepository
 import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
@@ -425,6 +426,7 @@ fun Application.module() {
     )
     clientOnboardingRoutes(
         contextRepository = clientContextRepository,
+        workSessions = ClientWorkSessions(checkNotNull(DataSourceHolder.dataSource)),
         onboardingRepository =
             JdbcClientOnboardingRepository(
                 checkNotNull(DataSourceHolder.dataSource),

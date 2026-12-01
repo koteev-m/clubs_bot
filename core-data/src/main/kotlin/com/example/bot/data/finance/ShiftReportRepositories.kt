@@ -1,5 +1,6 @@
 package com.example.bot.data.finance
 
+import com.example.bot.data.client.onboarding.ClosedDepositSnapshot
 import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.client.onboarding.long
 import com.example.bot.data.db.isUniqueViolation
@@ -629,15 +630,25 @@ class ShiftReportRepository(
                 validateRevenueGroups(clubId, revenueEntries.map { it.groupId })
                 revenueEntries.forEach { require(it.name.isNotBlank()) { "revenue_entry_name_required" } }
 
-                ShiftReportsTable.update({
-                    (ShiftReportsTable.id eq reportId) and
-                        (ShiftReportsTable.status eq ShiftReportStatus.DRAFT.name)
-                }) {
-                    it[ShiftReportsTable.status] = ShiftReportStatus.CLOSED.name
-                    it[ShiftReportsTable.closedAt] = nowUtc
-                    it[ShiftReportsTable.closedBy] = actorId
-                    it[ShiftReportsTable.updatedAt] = nowUtc
-                } > 0
+                val closed =
+                    ShiftReportsTable.update({
+                        (ShiftReportsTable.id eq reportId) and
+                            (ShiftReportsTable.status eq ShiftReportStatus.DRAFT.name)
+                    }) {
+                        it[ShiftReportsTable.status] = ShiftReportStatus.CLOSED.name
+                        it[ShiftReportsTable.closedAt] = nowUtc
+                        it[ShiftReportsTable.closedBy] = actorId
+                        it[ShiftReportsTable.updatedAt] = nowUtc
+                    } > 0
+                if (closed) {
+                    val sql = OnboardingSql(connection.connection as Connection)
+                    ClosedDepositSnapshot(
+                        sql,
+                        clubId,
+                        reportRow[ShiftReportsTable.nightStartUtc].toInstant(),
+                    ).capture(reportId)
+                }
+                closed
             }
         }
     }
@@ -654,7 +665,7 @@ class ShiftReportRepository(
                         """
                         WITH night_operations AS (
                             SELECT id,amount_minor,received_method,received_cash_minor,received_card_minor
-                            FROM table_deposit_operations WHERE club_id=? AND night_start_utc=?
+                            FROM ${sql.depositOperations} WHERE club_id=? AND night_start_utc=?
                         )
                         SELECT CAST(NULL AS VARCHAR(255)) AS category_code,
                             COALESCE(SUM(amount_minor),0) AS amount,
@@ -666,7 +677,7 @@ class ShiftReportRepository(
                         FROM night_operations
                         UNION ALL
                         SELECT a.category_code,SUM(a.amount_minor),NULL,NULL,NULL
-                        FROM table_deposit_operation_allocations a JOIN night_operations o ON o.id=a.operation_id
+                        FROM ${sql.depositAllocations} a JOIN night_operations o ON o.id=a.operation_id
                         GROUP BY a.category_code HAVING SUM(a.amount_minor)<>0
                         """.trimIndent(),
                         clubId,

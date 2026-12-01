@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import java.time.Instant
 import java.util.UUID
 
 internal class ClubWorkingNight(
@@ -103,17 +104,24 @@ internal class ClubWorkingNight(
     fun openHolds(
         bookingTableId: Long,
         exceptHold: UUID? = null,
-    ): Boolean =
-        sql.row(
-            "SELECT 1 AS present FROM booking_holds WHERE table_id=? AND expires_at>? AND " +
-                "(event_id=? OR (slot_start<? AND slot_end>?)) AND (CAST(id AS VARCHAR)<>?) LIMIT 1",
-            bookingTableId,
-            session.now,
-            eventId,
-            night.end,
-            night.legacyStart,
-            exceptHold?.toString().orEmpty(),
-        ) != null
+    ): Boolean = holdExpiresAt(bookingTableId, exceptHold) != null
+
+    fun holdExpiresAt(
+        bookingTableId: Long,
+        exceptHold: UUID? = null,
+    ): Instant? =
+        sql
+            .row(
+                "SELECT expires_at FROM booking_holds WHERE table_id=? AND expires_at>? AND " +
+                    "(event_id=? OR (slot_start<? AND slot_end>?)) AND (CAST(id AS VARCHAR)<>?) " +
+                    "ORDER BY expires_at LIMIT 1",
+                bookingTableId,
+                session.now,
+                eventId,
+                night.end,
+                night.legacyStart,
+                exceptHold?.toString().orEmpty(),
+            )?.instant("expires_at")
 
     fun activeBookings(bookingTableId: Long): List<DbRow> =
         sql.rows(

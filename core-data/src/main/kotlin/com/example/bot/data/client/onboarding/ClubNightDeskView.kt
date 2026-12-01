@@ -47,6 +47,7 @@ internal class ClubNightDeskView(
         val bookingRows = state?.takeUnless { historical }?.let { bookings(it.eventId) }.orEmpty()
         val byTable = bookingRows.groupBy { it["hall_table_id"] }
         val blocked = blockedReason(nights.size, state)
+        val canReadSeatings = READ_TABLE_MONEY in allowed || SEAT_TABLE in allowed
         val hasMoneyView = READ_TABLE_MONEY in permissions && (historical || blocked == null)
         return buildJsonObject {
             put("clubId", clubId.toString())
@@ -59,6 +60,8 @@ internal class ClubNightDeskView(
             put("recentNights", JsonArray(history.map { it.nightView() }))
             blocked?.let { put("blocked", it) }
             put("permissions", JsonArray(permissions.sorted().map(::JsonPrimitive)))
+            put("canEditSeatings", SEAT_TABLE in allowed)
+            put("canCorrectPayments", READ_TABLE_MONEY in allowed && RECORD_TABLE_TOP_UP in allowed)
             if (clubId in session.publishedGuestClubIds && sql.supportAccessPresent()) {
                 put(
                     "canViewSupport",
@@ -79,7 +82,7 @@ internal class ClubNightDeskView(
                     },
                 ),
             )
-            if (WRITE_DESK_BOOKING in permissions) {
+            if (WRITE_DESK_BOOKING in permissions || SEAT_TABLE in allowed) {
                 put(
                     "promoters",
                     JsonArray(
@@ -97,8 +100,22 @@ internal class ClubNightDeskView(
                 )
             }
             put("bookings", JsonArray(if (state == null) emptyList() else bookingRows.map { reservation(it, state) }))
+            if (state != null && !future && canReadSeatings) {
+                put("seatings", ClubSeatingCorrections(state, clientId).views())
+            }
             if (state != null && !future && hasMoneyView) {
                 put("tableMoney", nightMoney(state))
+                val shift =
+                    sql.row(
+                        "SELECT id FROM shift_reports WHERE club_id=? AND night_start_utc=? AND status='CLOSED'",
+                        clubId,
+                        state.night.legacyStart,
+                    )
+                shift?.let {
+                    ClosedDepositSnapshot(sql, clubId, state.night.legacyStart)
+                        .reconciliation(it.long("id"))
+                        ?.let { view -> put("closedDeposits", view) }
+                }
             }
         }
     }
@@ -206,12 +223,14 @@ internal class ClubNightDeskView(
                 ?.get("id")
                 ?.let { found -> bookings.singleOrNull { it["id"] == found && it["exact_slot"] == "true" } }
         val stopped = linked && state.stopped(id)
+        val holdExpiresAt = if (available) state.holdExpiresAt(id) else null
         val status =
             when {
                 !available -> "unavailable"
                 active != null -> "seated"
+                holdExpiresAt != null -> "holding"
                 stopped -> "stopped"
-                state.openHolds(id) || candidates.isNotEmpty() && reservation == null -> "unavailable"
+                candidates.isNotEmpty() && reservation == null -> "unavailable"
                 reservation != null -> "reserved"
                 else -> "free"
             }
@@ -235,6 +254,7 @@ internal class ClubNightDeskView(
             }
             put("status", status)
             put("salesStopped", stopped)
+            holdExpiresAt?.let { put("holdExpiresAt", it.toString()) }
             put("sessionId", active?.get("id"))
             put("lastSessionId", last?.get("id"))
             put("bookingId", bookingId?.toString())
@@ -277,7 +297,7 @@ internal class ClubNightDeskView(
                 .rows(
                     """
                     SELECT a.operation_id,a.category_code,a.category_name_snapshot,a.amount_minor
-                    FROM table_deposit_operation_allocations a JOIN table_deposit_operations o ON o.id=a.operation_id
+                    FROM ${sql.depositAllocations} a JOIN ${sql.depositOperations} o ON o.id=a.operation_id
                     WHERE o.club_id=? AND o.night_start_utc=? AND o.type IN ('INITIAL','TOPUP') ORDER BY a.id
                     """.trimIndent(),
                     clubId,
@@ -286,7 +306,7 @@ internal class ClubNightDeskView(
         val rows =
             sql.rows(
                 """
-                SELECT o.*,t.table_number,t.id AS physical_table_id FROM table_deposit_operations o
+                SELECT o.*,t.table_number,t.id AS physical_table_id FROM ${sql.depositOperations} o
                 JOIN table_sessions s ON s.id=o.session_id AND s.club_id=o.club_id
                 JOIN tables t ON t.id=s.table_id AND t.club_id=s.club_id
                 WHERE o.club_id=? AND o.night_start_utc=? AND o.type IN ('INITIAL','TOPUP') AND o.amount_minor>0

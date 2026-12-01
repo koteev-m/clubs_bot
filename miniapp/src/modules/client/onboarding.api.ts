@@ -8,6 +8,52 @@ export class OnboardingError extends Error {
   }
 }
 
+export type ClientAuthorityFailure = {
+  credential: string;
+  error: OnboardingError;
+};
+
+export function isFinancialReportDenial(error: unknown, path: string) {
+  return (
+    error instanceof OnboardingError &&
+    [403, 404].includes(error.status) &&
+    /^\/api\/client\/clubs\/[1-9][0-9]*\/operations\/financial-reports$/.test(path)
+  );
+}
+
+let recentInteraction = 0;
+let workingCredential: string | undefined;
+if (typeof window !== 'undefined') {
+  const remember = (event: Event) => { if (event.isTrusted) recentInteraction = Date.now(); };
+  window.addEventListener('pointerdown', remember, { passive: true, capture: true });
+  window.addEventListener('keydown', remember, { capture: true });
+}
+
+export function trackWorkingActivity(credential: string) {
+  let last = 0;
+  const touch = (event: Event) => {
+    if (!event.isTrusted || document.visibilityState === 'hidden' || workingCredential !== credential ||
+      Date.now() - last < 60_000) return;
+    last = Date.now();
+    void onboardingRequest<void>(credential, '/api/client/work-session', { method: 'POST' }).catch(() => undefined);
+  };
+  window.addEventListener('pointerdown', touch, true);
+  window.addEventListener('keydown', touch, true);
+  return () => {
+    window.removeEventListener('pointerdown', touch, true);
+    window.removeEventListener('keydown', touch, true);
+    if (workingCredential === credential) workingCredential = undefined;
+  };
+}
+
+export async function endWorkingSession(credential: string) {
+  await onboardingRequest<void>(credential, '/api/client/work-session', { method: 'DELETE' });
+  workingCredential = undefined;
+  window.dispatchEvent(new CustomEvent<ClientAuthorityFailure>('client-authority-lost', {
+    detail: { credential, error: new OnboardingError(401, 'work_session_ended') },
+  }));
+}
+
 /** Credentials and mutation keys are kept in memory; each request binds its own identity. */
 export async function onboardingRequest<T>(
   credential: string,
@@ -36,6 +82,8 @@ export async function onboardingRequest<T>(
       referrerPolicy: 'no-referrer',
       headers: {
         'X-Telegram-Init-Data': credential,
+        ...((path.startsWith('/api/client/') || path.startsWith('/api/guest-cabinet-invitations/staff/clubs/')) && Date.now() - recentInteraction < 10_000
+          ? { 'X-Club-Work-Activity': '1' } : {}),
         ...(options.body !== undefined
           ? { 'Content-Type': 'application/json' }
           : {}),
@@ -45,6 +93,8 @@ export async function onboardingRequest<T>(
         options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,
     });
+    if (response.headers?.get('X-Club-Work-Session') === 'active' &&
+        !controller.signal.aborted && (options.isCurrent?.() ?? true)) workingCredential = credential;
     if (!response.ok) {
       const data: unknown = await response.json().catch(() => null);
       const code =
@@ -59,18 +109,6 @@ export async function onboardingRequest<T>(
       const deniedManagerCommand =
         response.status === 403 && Boolean(options.key) &&
         /^\/api\/client\/clubs\/[1-9][0-9]*\/managers$/.test(path);
-      if (
-        !deniedManagerCommand &&
-        !controller.signal.aborted &&
-        (options.isCurrent?.() ?? true) &&
-        ([401, 403].includes(response.status) ||
-          (response.status === 404 &&
-            /\/clients\/[1-9][0-9]*\/onboarding$/.test(path))) &&
-        path.startsWith('/api/client/')
-      )
-        window.dispatchEvent(
-          new CustomEvent('client-authority-lost', { detail: credential }),
-        );
       const details =
         data && typeof data === 'object' && 'details' in data
           ? data.details
@@ -79,14 +117,32 @@ export async function onboardingRequest<T>(
         details && typeof details === 'object' && 'businessDate' in details
           ? details.businessDate
           : null;
-      throw new OnboardingError(
+      const failure = new OnboardingError(
         response.status,
         code,
         typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
           ? date
           : undefined,
       );
+      if (response.status === 401 && code !== 'manager_step_up_required' && workingCredential === credential)
+        workingCredential = undefined;
+      if (
+        code !== 'manager_step_up_required' &&
+        !deniedManagerCommand &&
+        !isFinancialReportDenial(failure, path) &&
+        !controller.signal.aborted &&
+        (options.isCurrent?.() ?? true) &&
+        ([401, 403].includes(response.status) ||
+          (response.status === 404 &&
+            /\/clients\/[1-9][0-9]*\/onboarding$/.test(path))) &&
+        path.startsWith('/api/client/')
+      )
+        window.dispatchEvent(
+          new CustomEvent<ClientAuthorityFailure>('client-authority-lost', { detail: { credential, error: failure } }),
+        );
+      throw failure;
     }
+    if (response.status === 204) return undefined as T;
     return (await (options.responseType === 'blob' ? response.blob() : response.json())) as T;
   } catch (error) {
     if (error instanceof OnboardingError) throw error;
@@ -100,8 +156,12 @@ export async function onboardingRequest<T>(
 export function errorMessage(error: unknown): string {
   if (!(error instanceof OnboardingError))
     return 'Не удалось загрузить данные. Повторите попытку.';
+  if (error.code === 'manager_step_up_required')
+    return 'Для изменения полномочий заново откройте мини-приложение из Telegram.';
   if (error.status === 401)
     return 'Нужна свежая авторизация. Откройте мини-приложение заново из Telegram.';
+  if (error.status === 0)
+    return 'Не удалось связаться с сервером. Проверьте соединение и повторите попытку.';
   if (error.status === 403 || error.status === 404)
     return 'Доступ утрачен или запись недоступна. Вернитесь в кабинет и обновите данные.';
   if (error.code === 'club_limit_unset')

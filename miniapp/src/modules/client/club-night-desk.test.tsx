@@ -141,6 +141,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   sessionStorage.clear();
+  vi.useRealTimers();
 });
 
 it('offers immediate walk-in seating and records cash with an exact automatic remainder', async () => {
@@ -190,7 +191,11 @@ it('offers immediate walk-in seating and records cash with an exact automatic re
   );
   await screen.findByText('Занят');
   expect(screen.getByText(/Записано .*Наличные/)).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Следующий стол' })).toBeTruthy();
+  const tableCard = await screen.findByRole('region', { name: 'Карточка стола' });
+  expect(within(tableCard).getByText('Занят')).toBeTruthy();
+  fireEvent.click(within(tableCard).getByRole('button', { name: 'К столам' }));
+  expect(screen.queryByRole('region', { name: 'Карточка стола' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Стол 1' })).toBeTruthy();
 });
 
 it('splits mixed tender independently of allocation and preserves the exact lost-response retry', async () => {
@@ -233,6 +238,30 @@ it('splits mixed tender independently of allocation and preserves the exact lost
   expect(screen.getByText(/наличными 5\s000,00 · картой 10\s000,00/)).toBeTruthy();
 });
 
+it('keeps the unknown seating receipt through a rejected credential and retries with the same key', async () => {
+  const writes = vi.fn<[Command, string], Response>();
+  writes.mockImplementationOnce(() => response({}, 503));
+  writes.mockImplementation((command) => response(receipt(command)));
+  let expired = false;
+  useServer(() => expired ? Promise.resolve(response({ code: 'unauthorized' }, 401)) : view(), writes);
+  const current = mount();
+  const form = await openSeat();
+  fireEvent.change(within(form).getByLabelText('Режим посадки'), { target: { value: 'BILL' } });
+  fireEvent.click(within(form).getByRole('button', { name: 'Посадить гостей' }));
+  await screen.findByRole('button', { name: 'Проверить исходную запись' });
+  const [body, key] = writes.mock.calls[0];
+  expired = true;
+  fireEvent(window, new Event('focus'));
+  await screen.findByText(/Нужна свежая авторизация/);
+  current.unmount();
+
+  expired = false;
+  mount('synthetic-reopened');
+  fireEvent.click(await screen.findByRole('button', { name: 'Проверить исходную запись' }));
+  await screen.findByText('Стол 1 · гости посажены');
+  expect(writes.mock.calls).toEqual([[body, key], [body, key]]);
+});
+
 it('offers an independent card top-up with all money in the main category', async () => {
   const current = view();
   current.halls[0].tables[0] = {
@@ -247,7 +276,7 @@ it('offers an independent card top-up with all money in the main category', asyn
   mount();
   await openTable();
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Доплата · Стол 1' }),
+    await screen.findByRole('button', { name: 'Внести доплату · Стол 1' }),
   );
   const form = screen.getByRole('form', { name: 'Доплата по посадке' });
   expect(within(form).getByText(/800,00 · Наличные/)).toBeTruthy();
@@ -360,6 +389,35 @@ it('restores the immutable command after reopening and retries the same idempote
   expect(sessionStorage.length).toBe(0);
 });
 
+it('opens the first table tap while a foreground read is pending and still waits before writing', async () => {
+  const pending = deferred();
+  let checking = false;
+  let reads = 0;
+  const post = vi.fn((command: Command) => response(receipt(command)));
+  useServer(() => {
+    reads++;
+    return checking ? pending.promise : view();
+  }, post);
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Посадить гостей' }));
+  const tile = await screen.findByRole('button', { name: 'Стол 1' });
+  checking = true;
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  expect(reads).toBe(2);
+  fireEvent.click(tile);
+  const form = screen.getByRole('form', { name: 'Посадка гостей' });
+  fireEvent.change(within(form).getByLabelText('Режим посадки'), { target: { value: 'BILL' } });
+  const submit = within(form).getByRole('button', { name: 'Посадить гостей' }) as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  expect(post).not.toHaveBeenCalled();
+  await act(async () => pending.resolve(response(view())));
+  expect(submit.disabled).toBe(false);
+});
+
 it('keeps the original draft during revalidation and requires an explicit category refresh', async () => {
   const current = view();
   const wake = deferred();
@@ -400,6 +458,30 @@ it('keeps the original draft during revalidation and requires an explicit catego
     expect.objectContaining({ categoryVersion: '4', amountMinor: '1500000' }),
     expect.any(String),
   );
+});
+
+it.each([
+  ['confirmed before expiry', 15_000, 'reserved', 'Забронировано'],
+  ['expires before the next poll', 1000, 'free', 'Свободен'],
+] as const)('refreshes an active hold when it %s', async (_description, delay, status, label) => {
+  vi.useFakeTimers();
+  const current = view();
+  current.halls[0].tables[0] = {
+    ...free,
+    status: 'holding',
+    holdExpiresAt: new Date(Date.now() + (status === 'free' ? delay : 60_000)).toISOString(),
+  };
+  const reads = vi.fn(() => current);
+  const writes = vi.fn();
+  useServer(reads, writes);
+  await act(async () => { mount(); });
+  fireEvent.click(screen.getByRole('button', { name: 'Столы' }));
+  expect(screen.getByText('Оформляется')).toBeTruthy();
+  current.halls[0].tables[0] = { ...free, status };
+  await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(writes).not.toHaveBeenCalled();
 });
 
 it('drops private state after a wake-up denial and rejects a neighbouring club payload', async () => {
@@ -454,7 +536,9 @@ it('sends manual booking and booking schedule changes for the exact nightly tabl
     opensAt: '2026-11-27T21:00:00Z', closesAt: '2026-11-28T09:00:00Z',
   };
   const writes = vi.fn((command: Command) => response(receipt(command)));
-  useServer(() => current, writes);
+  const recheck = deferred();
+  let foregroundPending = false;
+  useServer(() => foregroundPending ? recheck.promise : current, writes);
   mount();
   await openTable();
   fireEvent.click(
@@ -470,7 +554,16 @@ it('sends manual booking and booking schedule changes for the exact nightly tabl
   fireEvent.change(within(form).getByLabelText(/Ожидаемый приход/), {
     target: { value: '01:30' },
   });
-  fireEvent.click(within(form).getByRole('button', { name: 'Создать бронь' }));
+  const confirm = within(form).getByRole('button', { name: 'Создать бронь' }) as HTMLButtonElement;
+  foregroundPending = true;
+  fireEvent(window, new Event('focus'));
+  expect(confirm.disabled).toBe(true);
+  fireEvent.click(confirm);
+  expect(writes).not.toHaveBeenCalled();
+  foregroundPending = false;
+  await act(async () => recheck.resolve(response(current)));
+  expect(confirm.disabled).toBe(false);
+  fireEvent.click(confirm);
   await screen.findByText('Стол 1 · бронь создана');
   expect(writes).toHaveBeenCalledWith(
     {

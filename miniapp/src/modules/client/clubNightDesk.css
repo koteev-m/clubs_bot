@@ -520,10 +520,12 @@
 }
 
 .night-grid-tile[data-status='free'] { --tile-color: #a3e8b7; }
+.night-grid-tile[data-status='holding'] { --tile-color: #a8caff; }
 .night-grid-tile[data-status='reserved'] { --tile-color: #f7d486; }
 .night-grid-tile[data-status='seated'] { --tile-color: #ffa7af; }
 .night-grid-tile[data-status='stopped'] { --tile-color: #d2bdf9; }
 [data-theme='light'] .night-grid-tile[data-status='free'] { --tile-color: #226139; }
+[data-theme='light'] .night-grid-tile[data-status='holding'] { --tile-color: #24578b; }
 [data-theme='light'] .night-grid-tile[data-status='reserved'] { --tile-color: #795208; }
 [data-theme='light'] .night-grid-tile[data-status='seated'] { --tile-color: #92243a; }
 [data-theme='light'] .night-grid-tile[data-status='stopped'] { --tile-color: #5f3d8b; }
@@ -583,4 +585,39 @@
 
 .club-management-entry.ob-button {
   margin: 8px 0 0;
+}
+
+.night-seating-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.night-seating-card .ob-button,
+.night-seating-payment {
+  min-height: 44px;
+}
+.night-seating-payment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .35rem .65rem;
+}
+
+.night-seating-card {
+  display: grid;
+  gap: .55rem;
+  border-block: 1px solid var(--po-border);
+  padding-block: .75rem;
+}
+.night-seating-submit {
+  padding-block: .5rem;
+}
+@media (max-width: 350px) {
+  .night-work-content .night-operation-outcome {
+    display: block;
+    padding: .55rem .7rem;
+  }
+  .night-operation-outcome p {
+    margin: .25rem 0 0;
+    font-size: .8rem;
+  }
 }

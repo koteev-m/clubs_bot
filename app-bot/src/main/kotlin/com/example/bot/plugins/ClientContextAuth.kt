@@ -1,19 +1,26 @@
 package com.example.bot.plugins
 
 import com.example.bot.data.client.ClientAudience
+import com.example.bot.data.client.ClientWorkSession
+import com.example.bot.data.client.ClientWorkSessions
 import com.example.bot.http.ErrorCodes
 import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.http.respondError
 import com.example.bot.plugins.target.TargetInitDataCredentials
 import com.example.bot.security.auth.InitDataValidator
 import com.example.bot.security.auth.TelegramUser
+import io.ktor.http.Cookie
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.createRouteScopedPlugin
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 import io.ktor.server.request.queryString
+import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.util.AttributeKey
 import kotlinx.coroutines.CancellationException
@@ -69,8 +76,21 @@ internal class VerifiedClientIdentity private constructor(
     val displayName: String?,
     val managerAuthenticatedAt: java.time.Instant?,
     private val connection: TrustedBotConnection,
+    val workSession: ClientWorkSession? = null,
 ) {
     fun belongsTo(expected: TrustedBotConnection): Boolean = connection === expected
+
+    fun withSession(session: ClientWorkSession): VerifiedClientIdentity =
+        VerifiedClientIdentity(
+            telegramUserId,
+            connectionKey,
+            audience,
+            username,
+            displayName,
+            managerAuthenticatedAt,
+            connection,
+            session,
+        )
 
     companion object {
         fun validate(
@@ -118,6 +138,7 @@ private val authInstalledKey = AttributeKey<Boolean>("client.auth.installed")
 private val identityKey = AttributeKey<VerifiedClientIdentity>("client.verified.identity")
 private const val INIT_DATA_HEADER = "X-Telegram-Init-Data"
 private const val INIT_DATA_ALIAS = "X-Telegram-InitData"
+private val invitationStaffPathSegments = listOf("api", "guest-cabinet-invitations", "staff", "clubs")
 private val clientPathSegments = listOf("api", "client")
 private val platformOnboardingPathSegments = listOf("api", "platform", "onboarding")
 
@@ -125,12 +146,16 @@ private val platformOnboardingPathSegments = listOf("api", "platform", "onboardi
 internal fun Application.installClientContextAuth(
     connection: TrustedBotConnection,
     includePlatformOnboarding: Boolean = false,
+    workSessions: ClientWorkSessions? = null,
 ) {
     check(!attributes.contains(authInstalledKey)) { "Client context auth already registered" }
     attributes.put(authInstalledKey, true)
     intercept(ApplicationCallPipeline.Monitoring) {
+        val clientPath = call.matchesPathPrefix(clientPathSegments)
+        val sessionStaffPath = workSessions != null && call.matchesPathPrefix(invitationStaffPathSegments)
         val protectedPath =
-            call.matchesPathPrefix(clientPathSegments) ||
+            clientPath ||
+                sessionStaffPath ||
                 (includePlatformOnboarding && call.matchesPathPrefix(platformOnboardingPathSegments))
         if (!protectedPath) return@intercept
         call.ensureMiniAppNoStoreHeaders()
@@ -168,8 +193,133 @@ internal fun Application.installClientContextAuth(
             finish()
             return@intercept
         }
-        call.attributes.put(identityKey, identity)
+        val staffPath = clientPath || sessionStaffPath
+        val platformConnection =
+            connection.connectionKey == "platform" && connection.audience == ClientAudience.Platform
+        val resolved =
+            workSessions?.let { sessions ->
+                if (staffPath && platformConnection) {
+                    try {
+                        call.resolveWorkIdentity(sessions, identity, initData)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        call.respondError(HttpStatusCode.InternalServerError, ErrorCodes.internal_error)
+                        null
+                    }
+                } else {
+                    identity
+                }
+            }
+        if (workSessions != null && resolved == null) {
+            finish()
+            return@intercept
+        }
+        call.attributes.put(identityKey, resolved ?: identity)
     }
+}
+
+private const val WORK_COOKIE = "__Host-clb-work"
+private const val WORK_SESSION_PATH = "/api/client/work-session"
+
+private suspend fun ApplicationCall.resolveWorkIdentity(
+    sessions: ClientWorkSessions,
+    identity: VerifiedClientIdentity,
+    initData: String,
+): VerifiedClientIdentity? {
+    if (TargetInitDataCredentials.header(request.headers, request.queryString()) == null) return identity
+    val token = request.cookies[WORK_COOKIE]
+    val facts = workProof(initData, identity.telegramUserId)
+    val sessionEndpoint = request.path() == WORK_SESSION_PATH
+    return if (facts == null) {
+        if (token == null && !sessionEndpoint) identity else endInvalidWorkRequest()
+    } else {
+        val hash = TargetInitDataCredentials.validatedHash(initData)
+        when {
+            sessionEndpoint && request.httpMethod == HttpMethod.Delete -> {
+                sessions.end(token, identity.telegramUserId, hash, facts.authenticatedAt)
+                workCookie("", 0)
+                respond(HttpStatusCode.NoContent)
+                null
+            }
+            sessions.revokedLaunch(hash) -> endInvalidWorkRequest()
+            else -> resumeWorkIdentity(sessions, identity, token, hash)
+        }
+    }
+}
+
+private suspend fun ApplicationCall.resumeWorkIdentity(
+    sessions: ClientWorkSessions,
+    identity: VerifiedClientIdentity,
+    token: String?,
+    hash: String,
+): VerifiedClientIdentity? {
+    val active = request.headers["X-Club-Work-Activity"] == "1"
+    val session = token?.let { sessions.use(it, identity.telegramUserId, active) }
+    val activity = request.path() == WORK_SESSION_PATH && request.httpMethod == HttpMethod.Post
+    val provedAt = identity.managerAuthenticatedAt
+    return when {
+        session != null -> {
+            response.headers.append("X-Club-Work-Session", "active")
+            if (activity) {
+                respond(HttpStatusCode.NoContent)
+                null
+            } else {
+                identity.withSession(session)
+            }
+        }
+        activity -> endInvalidWorkRequest()
+        provedAt == null -> if (token == null) identity else endInvalidWorkRequest()
+        else -> {
+            sessions.open(identity.telegramUserId, hash, provedAt)?.let { newToken ->
+                workCookie(newToken, ClientWorkSessions.MAXIMUM.seconds.toInt())
+                response.headers.append("X-Club-Work-Session", "active")
+            }
+            identity
+        }
+    }
+}
+
+private fun workProof(
+    raw: String,
+    telegramId: Long,
+) = try {
+    TargetInitDataCredentials.parse(raw).takeIf { it.userId == telegramId }
+} catch (_: IllegalArgumentException) {
+    null
+} catch (_: java.time.DateTimeException) {
+    null
+} catch (_: java.nio.charset.CharacterCodingException) {
+    null
+}
+
+private suspend fun ApplicationCall.endInvalidWorkRequest(): VerifiedClientIdentity? {
+    workCookie("", 0)
+    respondError(HttpStatusCode.Unauthorized, ErrorCodes.unauthorized)
+    return null
+}
+
+internal fun ApplicationCall.clientWorkSession(telegramId: Long): ClientWorkSession? =
+    attributes.getOrNull(identityKey)?.workSession?.takeIf { it.telegramUserId == telegramId }
+
+private fun ApplicationCall.workCookie(
+    value: String,
+    age: Int,
+) {
+    response.cookies.append(
+        Cookie(
+            WORK_COOKIE,
+            value,
+            maxAge = age,
+            path = "/",
+            secure = true,
+            httpOnly = true,
+            extensions =
+                mapOf(
+                    "SameSite" to "Strict",
+                ),
+        ),
+    )
 }
 
 private class ClientContextGuardConfig {
