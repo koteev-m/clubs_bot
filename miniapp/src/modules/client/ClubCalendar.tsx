@@ -1,3 +1,4 @@
+import TableDepositSettings from './TableDepositSettings';
 import { RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { authorityLost, errorMessage, OnboardingError } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
@@ -102,10 +103,12 @@ function CalendarPreview({
   view,
   heading,
   edit,
+  deposit,
 }: {
   view: CalendarView;
   heading: RefObject<HTMLHeadingElement>;
   edit: (date: string) => void;
+  deposit: (night: string) => void;
 }) {
   return (
     <section className="po-card ob-card cc-preview">
@@ -147,6 +150,9 @@ function CalendarPreview({
                   : 'Постоянный номер появится после формирования.'}{' '}
                 Клубная дата сохраняется, даже если открытие после полуночи.
               </p>
+              {view.canManageDeposits && night.nightId && (
+                <button type="button" className="ob-button" onClick={() => deposit(night.nightId!)}>Условия депозитов</button>
+              )}
               {view.canWrite && (
                 <button
                   type="button"
@@ -209,6 +215,7 @@ function ClubCalendarSession({
   reportDirty,
   reportPending,
 }: Props) {
+  const [depositNight, setDepositNight] = useState<string>();
   const path = '/api/client/clubs/' + id + '/calendar';
   const authority = useRef(false);
   const confirmed = useRef<CalendarView>();
@@ -569,6 +576,8 @@ function ClubCalendarSession({
     setOverlapConsent('');
   };
 
+  if (depositNight) return <TableDepositSettings credential={credential} club={id} initialNight={depositNight}
+    back={() => setDepositNight(undefined)} />;
   return (
     <Shell
       title="Календарь клуба"
@@ -670,6 +679,7 @@ function ClubCalendarSession({
             <CalendarPreview
               view={view}
               heading={previewHeading}
+              deposit={(night) => { if (!command.blocked && leave()) setDepositNight(night); }}
               edit={(date) => {
                 setSelectedDate(date);
                 setArea('special');

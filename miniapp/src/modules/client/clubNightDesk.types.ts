@@ -37,6 +37,8 @@ export type Payment = {
   cashMinor?: string;
   cardMinor?: string;
 };
+import type { DepositRule } from '../../shared/bookingDeposit';
+
 export type Table = {
   id: string;
   number: number;
@@ -52,6 +54,7 @@ export type Table = {
   payments?: Payment[];
   salesStopped?: boolean;
   minDeposit?: string | null;
+  depositRule?: DepositRule;
 };
 export type Hall = {
   id: string;

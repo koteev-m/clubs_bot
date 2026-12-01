@@ -221,7 +221,14 @@ internal class ClubNightDeskView(
             put("number", row.long("table_number"))
             put("label", row["label"])
             put("capacity", row.long("capacity"))
-            put("minDeposit", row["min_deposit"])
+            val applied =
+                if (linked && sql.depositRulesPresent) {
+                    BookingDepositRules(sql).applicable(clubId, state.night.id, id).rule
+                } else {
+                    null
+                }
+            put("minDeposit", applied?.baseMinor?.depositRubles()?.toPlainString() ?: row["min_deposit"])
+            applied?.let { put("depositRule", it.view()) }
             if (row.placed()) {
                 put("x", checkNotNull(row["x"]).toDouble())
                 put("y", checkNotNull(row["y"]).toDouble())

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { DepositQuote, DepositRule } from '../../shared/bookingDeposit';
 
 export const guestRoot = '/api/guest-cabinet';
 export const supportRoot = '/api/guest-club-support';
@@ -38,6 +39,7 @@ export interface Booking {
   entryStatus?: string | null;
   minDeposit: string;
   agreementMinor: string | null;
+  depositRule?: DepositRule | null;
   receivedMinor: string;
   canCancel: boolean;
 }
@@ -66,6 +68,8 @@ export interface Table {
   available: boolean;
   capacity: number;
   minDeposit: string;
+  depositRule?: DepositQuote;
+  hallName?: string;
   x: number | null;
   y: number | null;
 }
@@ -89,6 +93,8 @@ export interface Hold {
   minDeposit: string;
   tableId: string;
   retentionMinutes: number;
+  capacity: number;
+  depositRule: DepositQuote;
   night: Night;
 }
 
@@ -141,6 +147,7 @@ export function guestError(error: unknown): string {
     case 'active_hold': return 'У вас уже есть удержание. Вернитесь к оформлению или дождитесь окончания его срока.';
     case 'capacity_exceeded': return 'За этим столом не поместится столько гостей.';
     case 'outside_arrival_window': return 'Выберите будущее время в пределах этой ночи.';
+    case 'deposit_changed': return 'Условия депозита изменились. Проверьте новый расчёт и подтвердите бронь ещё раз.';
     case 'table_not_available': return 'Стол или условия брони изменились. Обновите список столов.';
     case 'arrival_correction_required': return 'Эта отметка исправлена. Восстановление доступно через историю посещений.';
     case 'version_conflict': return 'Данные изменились. Обновите раздел перед повторным действием.';

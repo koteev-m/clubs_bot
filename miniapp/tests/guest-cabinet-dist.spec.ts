@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { join } from 'node:path';
+import { telegramTheme } from './telegram-theme';
 
 test.use({ viewport: { width: 320, height: 704 } });
 
@@ -10,6 +11,10 @@ const launch = new URLSearchParams({
 });
 const uuid = '7dc17819-60e8-48d7-8a95-1a16f7ddb270';
 const scope = '/api/guest-cabinet';
+const fixedQuote = (rubles: string) => ({
+  mode: 'FIXED', baseMinor: String(Number(rubles) * 100), extraMinor: '0',
+  includedGuests: null, special: false, version: 'a'.repeat(64),
+});
 const directory = { clubs: [{ id: '1', name: 'Клуб на набережной', address: 'Набережная, 3' }] };
 const start = new Date(Date.now() + 86400000);
 start.setUTCHours(20, 0, 0, 0);
@@ -54,7 +59,7 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'ligh
       if (pathname === scope + '/entry') return route.fulfill({ json: directory });
       if (pathname === scope) return route.fulfill({ json: {
         clubId: '1', name: 'Клуб на набережной', address: 'Набережная, 3', timezone: night.timezone,
-        guestName: 'Анна', username: 'anna', guestId: '11', holdMinutes: 10, retentionMinutes: 30,
+        guestName: 'Анна', username: 'anna', guestId: '11', holdMinutes: 5, retentionMinutes: 30,
         supportReady: true, nights: [night], bookings: booking ? [booking] : [],
       } });
       if (pathname.endsWith('/nights/15')) return route.fulfill({ json: { night, halls: [{
@@ -67,14 +72,16 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'ligh
         body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=', 'base64'),
       });
       if (pathname.endsWith('/holds')) return route.fulfill({ json: {
-        id: uuid, expiresAt: new Date(Date.now() + 600000).toISOString(), minDeposit, retentionMinutes: 30,
-        tableId: '2', night,
+        id: uuid, expiresAt: new Date(Date.now() + 300000).toISOString(), minDeposit, retentionMinutes: 30,
+        tableId: '2', night, capacity: 5, depositRule: fixedQuote(minDeposit),
       } });
       if (pathname.endsWith('/bookings')) {
         calls += 1;
         confirmationKey = req.headers()['idempotency-key'];
         const payload = req.postDataJSON();
         expect(payload.guests).toBe(3);
+        expect(payload).not.toHaveProperty('accepted');
+        expect(payload.expectedDepositMinor).toBe(fixedQuote(minDeposit).baseMinor);
         expect(payload.arrivalAt.slice(11, 16)).toBe('21:30');
         booking = { ...night, id: uuid, nightId: night.id, hallName: 'Зал', tableNumber: 2, guests: 3,
           status: 'BOOKED', upcoming: true, arrivalAt: payload.arrivalAt,
@@ -131,15 +138,13 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'ligh
     await expect(page.getByLabel('Время приезда')).toHaveValue('00:30');
     await expect(page.getByText(/На оформление осталось/)).toBeVisible();
     await expect(page.getByText(/Бронь держится 30 мин. после указанного приезда — до 01:00/)).toBeVisible();
-    await expect(page.getByText(/Приезд после полуночи/)).toBeVisible();
-    const agreement = page.getByRole('checkbox', { name: /Принимаю условия бронирования/ });
-    await expect(page.getByRole('button', { name: 'Подтвердить бронь' })).toBeDisabled();
-    await agreement.check();
+    await expect(page.locator('.gc-arrival-date')).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: /Принимаю условия бронирования/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Подтвердить бронь' })).toBeEnabled();
     await page.getByLabel(/Телефон/).fill('+79991234567');
     await page.getByRole('button', { name: 'Напишите клубу' }).click();
     await expect(page.getByText(/^Оформление стола № 2 ·/)).toBeVisible();
     await page.getByRole('button', { name: 'Назад', exact: true }).click();
-    await expect(agreement).toBeChecked();
     await expect(page.getByLabel(/Телефон/)).toHaveValue('+79991234567');
     await page.getByLabel(/Телефон/).clear();
     await page.getByLabel(/Телефон/).blur();
@@ -215,7 +220,7 @@ test('owner switches modes in one Telegram document and rechecks permissions', a
     if (path === scope + '/entry') return route.fulfill({ json: directory });
     if (path === scope) return route.fulfill({ json: {
       clubId: '1', name: 'Клуб на набережной', timezone: night.timezone, guestId: '11',
-      holdMinutes: 10, retentionMinutes: 30, supportReady: false, nights: [], bookings: [],
+      holdMinutes: 5, retentionMinutes: 30, supportReady: false, nights: [], bookings: [],
     } });
     return route.fulfill({ json: { items: [], nextCursor: null, clients: 0, archivedClients: 0, clubs: 0, activeMembers: 0, openInvitations: 0 } });
   });
@@ -255,7 +260,7 @@ test('wait copy uses the real close, adds the date at midnight and follows booki
     if (path === scope + '/entry') return route.fulfill({ json: directory });
     if (path === scope) return route.fulfill({ json: {
       clubId: '1', name: 'Клуб на набережной', timezone: night.timezone, guestId: '11',
-      holdMinutes: 10, retentionMinutes: 30, supportReady: true, nights: [night], bookings: [booking],
+      holdMinutes: 5, retentionMinutes: 30, supportReady: true, nights: [night], bookings: [booking],
     } });
     if (path.endsWith('/nights/15')) return route.fulfill({ json: { night, halls: [{
       id: '1', name: 'Зал', plan: null, tables: [
@@ -263,7 +268,7 @@ test('wait copy uses the real close, adds the date at midnight and follows booki
       ],
     }] } });
     if (path.endsWith('/holds')) return route.fulfill({ json: {
-      id: uuid, expiresAt: new Date(Date.now() + 600000).toISOString(),
+      id: uuid, expiresAt: new Date(Date.now() + 300000).toISOString(),
       minDeposit: '0', retentionMinutes: 30, tableId: '2', night,
     } });
     return route.fulfill({ status: 404 });
@@ -338,7 +343,7 @@ test('packed club journey picks a later night and a table in the second hall', a
     if (url.pathname === scope) return route.fulfill({ json: {
       clubId: '1', name: 'Клуб на набережной', address: 'Москва, Набережная, 3', timezone: night.timezone,
       description: 'Два зала на набережной. В главном — диджей-сеты, в лаунже — столы у окон.',
-      guestName: 'Анна', username: 'anna', guestId: '11', holdMinutes: 10, retentionMinutes: 30,
+      guestName: 'Анна', username: 'anna', guestId: '11', holdMinutes: 5, retentionMinutes: 30,
       supportReady: true, nights, bookings: booking ? [booking] : [],
     } });
     if (url.pathname === scope + '/clubs/1/nights/18') return route.fulfill({ json: floor });
@@ -356,15 +361,15 @@ test('packed club journey picks a later night and a table in the second hall', a
       expect(holdKey).toBeTruthy();
       expect(req.postDataJSON()).toEqual({ nightId: selected.id, tableId: '68' });
       return route.fulfill({ json: {
-        id: uuid, expiresAt: new Date(Date.now() + 600000).toISOString(), retentionMinutes: 30,
-        tableId: '68', minDeposit: '8000', night: selected,
+        id: uuid, expiresAt: new Date(Date.now() + 300000).toISOString(), retentionMinutes: 30,
+        tableId: '68', minDeposit: '8000', night: selected, capacity: 6, depositRule: fixedQuote('8000'),
       } });
     }
     if (url.pathname === scope + '/clubs/1/bookings') {
       requestCount += 1;
       const body = req.postDataJSON();
       const arrivalAt = new Date(Date.parse(selected.startsAt) + 90 * 60000).toISOString();
-      expect(body).toEqual({ nightId: selected.id, holdId: uuid, arrivalAt, guests: 3, accepted: true, phone: '' });
+      expect(body).toEqual({ nightId: selected.id, holdId: uuid, arrivalAt, guests: 3, depositVersion: 'a'.repeat(64), expectedDepositMinor: '800000', phone: '' });
       expect(req.headers()['idempotency-key']).toBeTruthy();
       expect(req.headers()['idempotency-key']).not.toBe(holdKey);
       booking = { ...selected, id: uuid, nightId: selected.id, hallName: 'Лаунж', tableNumber: 8, guests: 3,
@@ -379,13 +384,13 @@ test('packed club journey picks a later night and a table in the second hall', a
   await page.goto('/app?mode=guest-cabinet#' + launch);
   await expect(page.getByRole('link', { name: 'Москва, Набережная, 3' })).toHaveAttribute('href', /maps\/search/);
   await expect(page.getByRole('button', { name: 'Выбрать стол', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Предстоящие ночи' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Другие даты' })).toBeVisible();
   await shot('01-home');
   await page.getByText('О клубе', { exact: true }).click();
   await expect(page.getByText(/Два зала на набережной/)).toBeVisible();
   await shot('01b-about');
   await page.getByText('О клубе', { exact: true }).click();
-  await page.getByRole('button', { name: 'Календарь', exact: true }).click();
+  await page.getByRole('button', { name: 'Все даты →', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Календарь' })).toBeVisible();
   await expect(page.getByRole('listitem')).toHaveCount(3);
   await shot('02-calendar');
@@ -415,7 +420,6 @@ test('packed club journey picks a later night and a table in the second hall', a
   await page.getByRole('button', { name: 'Стол 8, доступен' }).click();
   await page.getByLabel('Гостей', { exact: true }).fill('3');
   await page.getByLabel('Время приезда').fill('00:30');
-  await page.getByRole('checkbox', { name: /Принимаю условия бронирования/ }).check();
   await expect(page.getByText(/до 01:00/)).toBeVisible();
   await shot('06-checkout');
   await page.getByRole('button', { name: 'Подтвердить бронь' }).click();
@@ -536,7 +540,7 @@ test('ordinary cabinet entry opens catalogue and changes only the selected club'
       homes.push(finding.id);
       return route.fulfill({ json: {
         ...finding, clubId: finding.id, timezone: night.timezone, guestId: '11', guestName: finding.name,
-        holdMinutes: 10, retentionMinutes: 30, supportReady: true, nights: [], bookings: [],
+        holdMinutes: 5, retentionMinutes: 30, supportReady: true, nights: [], bookings: [],
       } });
     }
     return route.fulfill({ status: 404 });
@@ -582,7 +586,7 @@ test('a delayed refresh cannot replace the selected club after switching away an
     const name = step === 2 ? 'Устаревший клуб A' : step >= 3 ? 'Актуальный клуб A' : clubs.find((club) => club.id === id)?.name;
     return route.fulfill({ json: {
       clubId: id, name, timezone: night.timezone, guestId: '11',
-      holdMinutes: 10, retentionMinutes: 30, supportReady: false, nights: [], bookings: step === 1 ? [{
+      holdMinutes: 5, retentionMinutes: 30, supportReady: false, nights: [], bookings: step === 1 ? [{
         id: uuid, tableNumber: 1, status: 'BOOKED', upcoming: true, endsAt: night.endsAt,
         startsAt: night.startsAt, waitUntil: new Date(Date.now() + 1200).toISOString(), timezone: night.timezone,
       }] : [],
@@ -602,4 +606,121 @@ test('a delayed refresh cannot replace the selected club after switching away an
   releaseRefresh();
   await response;
   await expect(page.getByRole('heading', { name: 'Актуальный клуб A' })).toBeVisible();
+});
+
+test('guest reprices an existing hold and explicitly confirms the new total', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('clubs.guest.1.11.theme', 'dark'));
+  const firstQuote = { mode: 'PER_GUEST', baseMinor: '3000000', includedGuests: 5,
+    extraMinor: '500000', version: 'b'.repeat(64), special: false };
+  const special = { ...firstQuote, baseMinor: '2000000', extraMinor: '300000', version: 'c'.repeat(64), special: true };
+  const expiresAt = new Date(Date.now() + 272000).toISOString();
+  const later = ['Ночной сет', 'Вечер с гостями', 'Гостевой сет'].map((title, i) => {
+    const shift = (value: string) => new Date(Date.parse(value) + (i + 1) * 86400000).toISOString();
+    return { ...night, title, id: String(16 + i), businessDate: shift(night.startsAt).slice(0, 10),
+      startsAt: shift(night.startsAt), endsAt: shift(night.endsAt), cutoffAt: shift(night.cutoffAt) };
+  });
+  const existing = { ...night, id: '7cf84c31-52ec-4612-9539-05d7b769f7a0', nightId: night.id,
+    tableNumber: 4, status: 'BOOKED', upcoming: true, arrivalAt: night.startsAt };
+  let current = firstQuote;
+  let holdKey: string;
+  let confirmations = 0;
+  let booking: object | undefined;
+  await page.route('**/api/**', async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === scope + '/entry') return route.fulfill({ json: { clubs: [{ id: '1', name: 'Микс', address: 'Набережная, 3' }] } });
+    if (path === scope) return route.fulfill({ json: { clubId: '1', name: 'Микс', address: 'Набережная, 3', description: 'Тестовый клуб', timezone: night.timezone,
+      guestId: '11', holdMinutes: 5, retentionMinutes: 30, nights: [night, ...later], bookings: booking ? [existing, booking] : [existing] } });
+    if (path.endsWith('/nights/15')) return route.fulfill({ json: { night, halls: [{ id: '1', name: 'Основной зал',
+      tables: [{ id: '2', label: 'У окна', tableNumber: 7, capacity: 8, available: true, depositRule: current,
+        minDeposit: '30000', x: null, y: null }], plan: null }] } });
+    if (path.endsWith('/holds')) {
+      const key = req.headers()['idempotency-key'];
+      if (holdKey) expect(key).toBe(holdKey);
+      holdKey = key;
+      return route.fulfill({ json: { id: uuid, tableId: '2', expiresAt, capacity: 8, minDeposit: '30000',
+        depositRule: current, night, retentionMinutes: 30 } });
+    }
+    if (path.endsWith('/bookings')) {
+      confirmations++;
+      if (confirmations === 1) {
+        expect(req.postDataJSON().expectedDepositMinor).toBe('4000000');
+        current = special;
+        return route.fulfill({ status: 409, json: { code: 'deposit_changed' } });
+      }
+      expect(req.postDataJSON()).toMatchObject({ guests: 7, expectedDepositMinor: '2600000', depositVersion: special.version });
+      booking = { ...night, id: uuid, nightId: night.id, tableNumber: 7, status: 'BOOKED',
+        agreementMinor: '2600000', receivedMinor: '0', minDeposit: '26000', guests: 7 };
+      return route.fulfill({ json: booking });
+    }
+    return route.fulfill({ status: 404, json: { code: 'not_found' } });
+  });
+  await page.goto('/app?mode=guest-cabinet#' + launch);
+  const homeOrder = page.locator('.gc-header h1, .gc-resume h2, .gc-home-booking h2, .gc-night-hero h2');
+  const choose = page.getByRole('button', { name: 'Выбрать стол', exact: true });
+  await expect(homeOrder).toHaveText(['Микс', 'Ближайшая бронь', 'Ближайшая ночь']);
+  await expect(choose).toHaveClass('gc-primary');
+  await expect(page.locator('.gc-upcoming-nights li')).toHaveCount(2);
+  await expect(page.locator('.gc-upcoming-nights li')).toContainText(later.slice(0, 2).map(({ title }) => title));
+  await expect(page.getByRole('button', { name: 'Все даты →', exact: true })).toBeVisible();
+  await expect(page.locator('.gc-home-shortcuts button')).toHaveText(['Приглашения', 'Связаться с клубом']);
+  await capture(page, 'deposit-home-no-hold-390-dark.png');
+  await choose.click();
+  await page.getByRole('button', { name: /У окна/ }).click();
+  await page.getByLabel('Гостей', { exact: true }).fill('7');
+  await page.getByLabel('Время приезда').fill('01:00');
+  await page.getByLabel('Время приезда').blur();
+  await expect(page.locator('.gc-deposit-total')).toContainText(/40\s000\s₽/);
+  await capture(page, 'deposit-checkout-390-dark.png');
+  await page.getByRole('button', { name: 'Главная', exact: true }).click();
+  await expect(homeOrder).toHaveText(['Микс', 'Активное оформление', 'Ближайшая бронь', 'Ближайшая ночь']);
+  await expect(page.locator('.gc-resume')).toContainText(/осталось \d+:\d{2}/);
+  const resume = page.getByRole('button', { name: 'Продолжить оформление', exact: true });
+  await expect(resume).toHaveClass('gc-primary');
+  await expect(choose).toHaveClass('gc-secondary');
+  await capture(page, 'deposit-home-active-hold-390-dark.png');
+  await resume.click();
+  await expect(page.getByLabel('Гостей', { exact: true })).toHaveValue('7');
+  await expect(page.locator('.gc-deposit-total')).toContainText(/40\s000\s₽/);
+  await page.getByRole('button', { name: 'Подтвердить бронь' }).click();
+  await expect(page.getByRole('alert')).toContainText('Условия депозита изменились');
+  await expect(page.locator('.gc-deposit-total')).toContainText(/26\s000\s₽/);
+  expect(confirmations).toBe(1);
+  await page.getByRole('button', { name: 'Подтвердить бронь' }).click();
+  await expect(page.getByRole('heading', { name: 'Бронь подтверждена' })).toBeVisible();
+  expect(confirmations).toBe(2);
+});
+
+test('table editor displays fixed, per-guest and canonical night rules', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const rule = { mode: 'PER_GUEST', baseMinor: '3000000', includedGuests: 5, extraMinor: '500000' };
+  const special = { ...rule, baseMinor: '2000000', extraMinor: '300000' };
+  const table = { id: '11', hallId: '1', tableNumber: 7, label: 'Основной стол', capacity: 8,
+    bookingLinked: true, bookingDeposit: '30000', depositRule: rule, x: null, y: null,
+    nightDepositRules: [{ id: '15', date: night.businessDate, rule: special }] };
+  const layout = { id: '42', clubId: '42', clientId: '21', permissions: ['client.club.read', 'client.club.layout.write'],
+    halls: [{ id: '1', name: 'Основной зал', layoutRevision: '1', plan: null, tables: [table] }] };
+  await page.route('**/api/**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/layout')) return route.fulfill({ json: layout });
+    return route.fulfill({ status: 404, json: { code: 'not_found' } });
+  });
+  await page.goto('/app?mode=client&screen=layout&resource=42&hall=1#' + launch);
+  await telegramTheme(page, 'dark');
+  await page.getByRole('button', { name: /Основной стол/ }).click();
+  await page.getByRole('button', { name: 'Настройки стола и депозита' }).click();
+  await expect(page.getByRole('heading', { name: 'Настройки стола' })).toBeVisible();
+  await expect(page.locator('.tds-screen')).toHaveCSS('background-color', 'rgb(9, 10, 12)');
+  await expect(page.getByLabel('Гостей в базовом депозите')).toHaveValue('5');
+  await capture(page, 'deposit-settings-per-guest-390-dark.png');
+  await page.getByLabel('Фиксированный', { exact: true }).check();
+  await expect(page.getByLabel('Гостей в базовом депозите')).toHaveCount(0);
+  await capture(page, 'deposit-settings-fixed-390-dark.png');
+  await page.getByLabel('С доплатой', { exact: true }).check();
+  await page.getByRole('button', { name: 'Условия на отдельную ночь' }).click();
+  await expect(page.getByLabel('Особые условия на эту ночь')).toBeChecked();
+  await expect(page.getByText(/26\s000\s₽/)).toBeVisible();
+  await capture(page, 'deposit-settings-night-390-dark.png');
 });

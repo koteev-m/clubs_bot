@@ -146,6 +146,13 @@ internal class OnboardingSql(
         ) != null
     }
 
+    val depositRulesPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='night_booking_deposit_rules'",
+        ) != null
+    }
+
     private val guestBookingTermsPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +

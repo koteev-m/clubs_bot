@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound } from 'lucide-react';
+import { depositTotal } from '../../shared/bookingDeposit';
 import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import { useTelegram } from '../../app/providers/TelegramProvider';
 import { useInitData } from '../auth/hooks/useInitData';
-import { Checkout, commandError, loadDraft, saveDraft, WaitingNotice, type CheckoutDetails, type Draft } from './GuestCheckout';
+import { Checkout, DepositCondition, commandError, loadDraft, saveDraft, WaitingNotice, type CheckoutDetails, type Draft } from './GuestCheckout';
 import { dates, distinctDate, money, nightHours, time } from './guest-format';
 import { ClubAddress, ClubNights, GuestCalendar } from './GuestCalendar';
 import { GuestFloor } from './GuestFloor';
@@ -15,7 +16,7 @@ import { errorCode, errorStatus, guestApi, guestError, guestRoot, type Booking, 
 import './guest-cabinet.css';
 
 type Theme = 'auto' | 'light' | 'dark';
-const emptyCheckout: CheckoutDetails = { phone: '', accepted: false };
+const emptyCheckout: CheckoutDetails = { phone: '' };
 const id = '[1-9][0-9]{0,18}';
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const launchPattern = new RegExp(`^gc_(${id})(?:_(n|b|q)_([0-9a-f-]+))?$`);
@@ -309,15 +310,16 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   }
 
   async function confirm(arrival: string, phone: string) {
-    if (!draft?.hold) return;
+    if (!draft?.hold?.depositRule) return;
     const current = draft;
+    const quote = draft.hold.depositRule;
     await run(async () => {
       save({ ...current, uncertain: true });
       try {
         const result = await request<Booking>(root + '/bookings', {
           method: 'POST', key: current.confirmKey, data: {
             nightId: current.nightId, holdId: current.hold!.id, arrivalAt: new Date(arrival).toISOString(), phone,
-            guests: current.guests, accepted: true,
+            guests: current.guests, depositVersion: quote.version, expectedDepositMinor: depositTotal(quote, current.guests).toString(),
           },
         });
         await finishBooking(result);
@@ -325,6 +327,9 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
         const status = errorStatus(reason);
         if ((status === 400 || status === 409) && errorCode(reason) !== 'idempotency_conflict') {
           save({ ...current, uncertain: false });
+        }
+        if (errorCode(reason) === 'deposit_changed') {
+          await hold({ ...current, uncertain: false });
         }
         setError(commandError(reason));
       }
@@ -370,7 +375,14 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
 
   const isUpcoming = (item: Booking) => item.upcoming && Date.parse(item.endsAt) > now;
   const upcoming = home.bookings.filter(isUpcoming).sort((a, b) => Date.parse(a.arrivalAt ?? a.startsAt) - Date.parse(b.arrivalAt ?? b.startsAt));
-  const resume = draft && <button className="gc-row" onClick={() => go('n/' + draft.nightId)}>Продолжить оформление</button>;
+  const remaining = draft?.hold ? Math.max(0, Math.ceil((Date.parse(draft.hold.expiresAt) - now) / 1000)) : null;
+  const activeDraft = draft && (remaining == null || remaining > 0 || draft.uncertain) ? draft : null;
+  const resume = activeDraft && <section className="gc-card gc-resume">
+    <h2>Активное оформление</h2>
+    <p>Стол № {activeDraft.table.tableNumber}{remaining != null && remaining > 0
+      && ` · осталось ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`}</p>
+    <button className="gc-primary" onClick={() => go('n/' + activeDraft.nightId)}>Продолжить оформление</button>
+  </section>;
   const homeTab = ['home', 'calendar', 'n', 'q', 'invitations'].includes(page);
   const openNight = (nightId: string) => go('n/' + nightId);
   const pageTitles: Record<string, string> = {
@@ -380,9 +392,9 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   const title = pageTitles[page] ?? (
     page === 'q' ? (selected ? 'Обращение' : 'Вопросы клубу') :
     page === 'n' ? (isCheckout ? 'Оформление' : 'Выбор стола') : home.name);
-  return <main className="gc-shell" lang="ru" data-theme={theme} data-keyboard={keyboard}>
+  return <main className="gc-shell" lang="ru" data-theme={theme} data-telegram-theme={webApp.colorScheme} data-keyboard={keyboard}>
     {owner && <WorkingModeSwitch current="guest" change={owner} />}
-    {page !== 'b' && page !== 'confirmed' && <header className="gc-header">
+    {page !== 'b' && page !== 'confirmed' && !isCheckout && <header className="gc-header">
       <h1>{title}</h1>
       {page === 'home' && changeClub && <button className="gc-link" onClick={changeClub}>К клубам</button>}
       {page === 'home' && (home.address || home.description) && <div className="gc-club-info">
@@ -395,28 +407,29 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     </header>}
     {error && <p role="alert" className="gc-error">{error}</p>}
     {page === 'home' && <>
-      <ClubNights nights={home.nights} reserve={openNight} calendar={() => go('calendar')}
-        invitations={() => go('invitations')} contact={() => go('q')} hasDraft={Boolean(draft)} />
       {resume}
       {upcoming[0] && <section className="gc-home-booking">
         <h2>Ближайшая бронь</h2>
         <BookingRow booking={upcoming[0]} open={() => go('b/' + upcoming[0].id)} />
       </section>}
+      <ClubNights nights={home.nights} reserve={openNight} calendar={() => go('calendar')}
+        invitations={() => go('invitations')} contact={() => go('q')} hasDraft={Boolean(activeDraft)} />
     </>}
     {page === 'calendar' && <GuestCalendar nights={home.nights} open={openNight} back={back} />}
     {page === 'n' && <>
       {!isCheckout && <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />К календарю</button></div>}
-      {isCheckout && draft && <Checkout key={draft.holdKey} draft={draft} save={save} now={now} busy={busy}
+      {isCheckout && draft && <Checkout key={draft.holdKey} draft={draft} save={save} now={now} busy={busy} clubName={home.name}
         details={checkoutDetails?.key === draft.holdKey ? checkoutDetails.value : emptyCheckout}
         setDetails={(value) => setCheckoutDetails({ key: draft.holdKey, value })}
         onHold={() => void run(() => hold(draft))} onConfirm={(arrival, phone) => void confirm(arrival, phone)}
         onRecover={recover} onRelease={release} contact={() => contactClub(
-          `Оформление стола № ${draft.table.tableNumber}${draft.hold ? ' · ' + nightHours(draft.hold.night) : ''}`
+          `Оформление стола № ${draft.table.tableNumber}${draft.hold ? ' · ' + nightHours(draft.hold.night) : ''}${draft.guests > 0 ? ' · гостей: ' + draft.guests : ''}`
         )} />}
       {floor?.night.id === selected && floor
         ? <div hidden={isCheckout}><GuestFloor key={selected} floor={floor} root={root} credential={credential} busy={busy} onSelect={(table) => {
-          if (draft) { go('n/' + draft.nightId); return; }
-          const next: Draft = { nightId: floor.night.id, table, holdKey: crypto.randomUUID(), confirmKey: crypto.randomUUID(), guests: 1, time: '', instant: '', uncertain: false };
+          if (activeDraft) { go('n/' + activeDraft.nightId); return; }
+          setCheckoutDetails(undefined);
+          const next: Draft = { nightId: floor.night.id, table, holdKey: crypto.randomUUID(), confirmKey: crypto.randomUUID(), guests: 0, time: '', instant: '', uncertain: false };
           void run(() => hold(next));
         }} /></div>
         : !isCheckout && (error
@@ -541,9 +554,11 @@ function BookingCard({ booking, name, address, now, busy, cancelling, setCancell
       {[booking.hallName, booking.bookingName && `На имя: ${booking.bookingName}`].filter(Boolean).join(' · ')}
     </p>}
     <div className="gc-finance">
-      {!hasMinimum && <p>Без минимального депозита</p>}
+      {!booking.depositRule && !hasMinimum && <p>Без минимального депозита</p>}
       <dl>
-        {hasMinimum && <div><dt>Минимум за стол</dt><dd>{money(booking.minDeposit)}</dd></div>}
+        {booking.depositRule
+          ? <div><dt>Условие депозита</dt><dd><DepositCondition rule={booking.depositRule} /></dd></div>
+          : hasMinimum && <div><dt>Минимум за стол</dt><dd>{money(booking.minDeposit)}</dd></div>}
         {booking.agreementMinor != null && <div><dt>Депозит по брони</dt><dd>{money(booking.agreementMinor, true)}</dd></div>}
         <div><dt>Внесено</dt><dd>{money(booking.receivedMinor, true)}</dd></div>
       </dl>

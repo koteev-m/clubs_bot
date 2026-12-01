@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import TableDepositSettings from './TableDepositSettings';
 import ClubZones from './ClubZones';
 import ClubHallsScreen from '../admin/pages/ClubHallsScreen';
 import HallEditorScreen from '../admin/pages/HallEditorScreen';
@@ -31,6 +32,7 @@ export default function ClubLayout({
     pending: false,
     saving: false,
   });
+  const [depositTable, setDepositTable] = useState<string>();
   const [denied, setDenied] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [dirty, setDirty] = useState(false);
@@ -143,6 +145,9 @@ export default function ClubLayout({
     ) ?? [],
   );
   if (!api) return null;
+  if (depositTable && selectedHall && !denied) return <TableDepositSettings
+    credential={credential} club={id} initial={{ hall: selectedHall.id, table: depositTable }}
+    back={() => { setDepositTable(undefined); void reload(); }} />;
   return (
     <Shell
       title={selectedHall?.name ?? 'Залы и столы'}
@@ -238,6 +243,11 @@ export default function ClubLayout({
                     onBack={sectionBack}
                     onBackReady={receiveBack}
                     reportDirty={reportChildDirty}
+                    onDepositSettings={(table) => {
+                      if (!editBlocked && selectedHall.tables.find((item) => item.id === table)?.depositRule && leave())
+                        setDepositTable(table);
+                    }}
+                    hasDepositSettings={(table) => Boolean(selectedHall.tables.find((item) => item.id === table)?.depositRule)}
                   />
                 </>
               ) : hallId ? (

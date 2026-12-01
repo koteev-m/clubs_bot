@@ -1,3 +1,5 @@
+import { minorToRubles, rublesToMinor } from '../../shared/depositMoney';
+import { depositMoney, depositTotal } from '../../shared/bookingDeposit';
 import { useState } from 'react';
 import { wallTimeOptions } from './calendar';
 import { arrivalOptions, clubLocalTime } from '../../shared/booking-time';
@@ -393,7 +395,11 @@ export function BookingForm({
   const preferred = times.find((candidate) => Date.parse(candidate) === Date.parse(draft.preferredInstant));
   const original = !extending && !draft.arrivalEdited && booking?.arrivalBy;
   const arrival = original || (times.length === 1 ? times[0] : preferred);
-  const currentMinimum = rublesToMinor(current?.minDeposit ?? table.minDeposit ?? '0') ?? 0n;
+  const depositRule = (current ?? table).depositRule;
+  const count = Number(draft.guests);
+  const currentMinimum = action === 'create_booking' && depositRule
+    ? depositTotal(depositRule, count > 0 && Number.isInteger(count) ? count : undefined)
+    : rublesToMinor(current?.minDeposit ?? table.minDeposit ?? '0') ?? 0n;
   const savedMinimum = rublesToMinor(booking?.minDeposit ?? '0') ?? 0n;
   const minimum = currentMinimum > savedMinimum ? currentMinimum : savedMinimum;
   const moveOptions =
@@ -540,7 +546,9 @@ export function BookingForm({
             Депозит по брони, ₽
             <input inputMode="decimal" value={draft.deposit} required
               onChange={(event) => update({ deposit: event.target.value })} />
-            <small>Минимум: {formatBookingDeposit(String(minimum))}. Внесение денег оформляется отдельно.</small>
+            <small>{action === 'create_booking' && depositRule?.includedGuests != null
+              ? `База ${depositMoney(depositRule.baseMinor)} до ${depositRule.includedGuests} гостей, +${depositMoney(depositRule.extraMinor)} за следующего. `
+              : ''}{action === 'create_booking' && !count ? 'Базовый минимум' : 'Минимум'}: {formatBookingDeposit(String(minimum))}. Внесение денег оформляется отдельно.</small>
           </label>
           <label className="ob-field">
             Плановое число гостей
@@ -699,17 +707,6 @@ export function BookingForm({
     </form>
   );
 }
-function rublesToMinor(value: string) {
-  const parts = /^(\d{1,10})(?:[.,](\d{0,2}))?$/.exec(value.trim());
-  return parts ? BigInt(parts[1]) * 100n + BigInt((parts[2] ?? '').padEnd(2, '0')) : null;
-}
-
-function minorToRubles(value: string) {
-  if (!/^\d{1,12}$/.test(value)) return '';
-  const amount = BigInt(value);
-  return String(amount / 100n) + ',' + String(amount % 100n).padStart(2, '0');
-}
-
 function formatBookingDeposit(value: string) {
   if (!/^\d{1,12}$/.test(value)) return 'Сумма не подтверждена';
   const [whole, fraction] = minorToRubles(value).split(',');

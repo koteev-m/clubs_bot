@@ -45,6 +45,13 @@ internal class ClubWorkingNight(
         )
     }
 
+    fun deposit(table: DeskTable): AppliedBookingDeposit =
+        if (sql.depositRulesPresent) {
+            BookingDepositRules(sql).applicable(clubId, night.id, table.bookingId)
+        } else {
+            AppliedBookingDeposit(BookingDepositRule.fixed(table.minDeposit), false)
+        }
+
     fun isFenced(bookingTableId: Long): Boolean =
         sql.row(
             "SELECT 1 AS present FROM booking_cutover_fences WHERE club_id=? AND " +

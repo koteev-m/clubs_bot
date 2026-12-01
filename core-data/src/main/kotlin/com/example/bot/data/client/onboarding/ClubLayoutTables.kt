@@ -4,8 +4,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import java.math.BigDecimal
 
 internal const val MAX_BOOKING_CAPACITY = 50
@@ -15,6 +17,7 @@ internal class ClubLayoutTables(
     private val session: OnboardingSession,
 ) {
     private val sql get() = session.sql
+    private val rules get() = BookingDepositRules(sql)
 
     fun create(
         clubId: Long,
@@ -49,8 +52,9 @@ internal class ClubLayoutTables(
         hallId: Long,
         body: JsonObject,
     ): Long {
-        body.only(TABLE_FIELDS + HALL_FIELDS + listOf("tableId", "zoneId"))
-        if (TABLE_FIELDS.none { it in body } && "zoneId" !in body) fail("validation_error")
+        if ("nightId" in body) return updateNightDeposit(clubId, hallId, body)
+        body.only(TABLE_FIELDS + HALL_FIELDS + listOf("tableId", "zoneId", "depositRule"))
+        if (TABLE_FIELDS.none { it in body } && "zoneId" !in body && "depositRule" !in body) fail("validation_error")
         val id = body.id("tableId")
         val old =
             sql.row("SELECT * FROM hall_tables WHERE id=? AND hall_id=? AND is_active=TRUE", id, hallId)
@@ -69,11 +73,17 @@ internal class ClubLayoutTables(
         val capacity = if ("capacity" in body) body.capacity(maxCapacity) else old.long("capacity").toInt()
         if (number.toLong() != old.long("table_number")) requireFreeNumber(clubId, number, id, bookingId)
         if (bookingId == null) {
-            if ("minDeposit" in body) fail("table_link_required")
+            if ("minDeposit" in body || "depositRule" in body) fail("table_link_required")
             sql.update("UPDATE hall_tables SET table_number=?,capacity=? WHERE id=?", number, capacity, id)
         } else {
             if (capacity < old.long("capacity")) requireCapacity(clubId, bookingId, capacity)
             updateBooking(clubId, bookingId, number, capacity, body)
+            if (sql.depositRulesPresent) {
+                validateNightCapacity(clubId, bookingId, capacity)
+                updateDepositRule(clubId, id, bookingId, capacity, body)
+            } else if ("depositRule" in body) {
+                fail("invalid_state")
+            }
         }
         if ("zoneId" in body) {
             val zone = ClubLayoutZones(session).key(hallId, body.id("zoneId"))
@@ -169,7 +179,7 @@ internal class ClubLayoutTables(
         body: JsonObject,
     ) {
         // The FK updates the layout projection when its authoritative booking fields change.
-        if ("minDeposit" in body) {
+        if ("minDeposit" in body && !sql.depositRulesPresent) {
             sql.update(
                 "UPDATE tables SET table_number=?,capacity=?,min_deposit=? WHERE id=? AND club_id=?",
                 number,
@@ -188,6 +198,148 @@ internal class ClubLayoutTables(
             )
         }
     }
+
+    private fun updateDepositRule(
+        clubId: Long,
+        physicalId: Long,
+        bookingId: Long,
+        capacity: Int,
+        body: JsonObject,
+    ) {
+        val previous = rules.ordinary(bookingId)
+        val next =
+            when {
+                "depositRule" in body && "minDeposit" !in body -> BookingDepositRule.parse(body.rule(), capacity)
+                "depositRule" in body -> fail("validation_error")
+                "minDeposit" in body -> previous.copy(baseMinor = body.deposit().movePointRight(2).longValueExact())
+                else -> previous
+            }
+        BookingDepositRule.parse(next.view(), capacity)
+        if (next == previous) return
+        sql.update(
+            "UPDATE tables SET min_deposit=?,deposit_rule=? WHERE id=? AND club_id=?",
+            next.baseMinor.depositRubles(),
+            next.view().toString().takeIf { next.includedGuests != null },
+            bookingId,
+            clubId,
+        )
+        auditDeposit(
+            clubId,
+            physicalId,
+            null,
+            AppliedBookingDeposit(previous, false),
+            AppliedBookingDeposit(next, false),
+        )
+    }
+
+    private fun updateNightDeposit(
+        clubId: Long,
+        hallId: Long,
+        body: JsonObject,
+    ): Long {
+        body.only(HALL_FIELDS + listOf("tableId", "nightId", "depositRule"))
+        if (!sql.depositRulesPresent || "depositRule" !in body) fail("validation_error")
+        val physicalId = body.id("tableId")
+        val nightId = body.id("nightId")
+        val table =
+            sql.row(
+                "SELECT ht.booking_table_id,ht.capacity FROM hall_tables ht JOIN client_working_tables w " +
+                    "ON w.table_id=ht.booking_table_id AND w.club_id=ht.booking_club_id " +
+                    "WHERE ht.id=? AND ht.hall_id=? AND ht.booking_club_id=? AND ht.is_active=TRUE",
+                physicalId,
+                hallId,
+                clubId,
+            ) ?: fail("not_found")
+        sql.row(
+            "SELECT id FROM club_operational_nights WHERE id=? AND club_id=? AND status='SCHEDULED' AND end_at>?",
+            nightId,
+            clubId,
+            session.now,
+        ) ?: fail("not_found")
+        val bookingId = table.long("booking_table_id")
+        val previous = rules.special(clubId, nightId, bookingId)
+        val next =
+            if (body["depositRule"] ==
+                JsonNull
+            ) {
+                null
+            } else {
+                BookingDepositRule.parse(body.rule(), table.long("capacity").toInt())
+            }
+        if (next == previous) return physicalId
+        sql.update(
+            "DELETE FROM night_booking_deposit_rules WHERE club_id=? AND night_id=? AND table_id=?",
+            clubId,
+            nightId,
+            bookingId,
+        )
+        if (next != null) {
+            sql.update(
+                "INSERT INTO night_booking_deposit_rules(club_id,night_id,table_id,deposit_rule) VALUES (?,?,?,?)",
+                clubId,
+                nightId,
+                bookingId,
+                next.view().toString(),
+            )
+        }
+        val ordinary = rules.ordinary(bookingId)
+        auditDeposit(
+            clubId,
+            physicalId,
+            nightId,
+            AppliedBookingDeposit(previous ?: ordinary, previous != null),
+            AppliedBookingDeposit(next ?: ordinary, next != null),
+        )
+        return physicalId
+    }
+
+    private fun validateNightCapacity(
+        clubId: Long,
+        tableId: Long,
+        capacity: Int,
+    ) {
+        sql
+            .rows(
+                "SELECT d.deposit_rule FROM night_booking_deposit_rules d JOIN club_operational_nights n " +
+                    "ON n.id=d.night_id AND n.club_id=d.club_id WHERE d.club_id=? AND d.table_id=? AND n.end_at>?",
+                clubId,
+                tableId,
+                session.now,
+            ).forEach {
+                BookingDepositRule.parse(BookingDepositRule.stored(checkNotNull(it["deposit_rule"])).view(), capacity)
+            }
+    }
+
+    private fun auditDeposit(
+        clubId: Long,
+        tableId: Long,
+        nightId: Long?,
+        previous: AppliedBookingDeposit,
+        next: AppliedBookingDeposit,
+    ) {
+        val mapping = checkNotNull(sql.row("SELECT client_id FROM client_clubs WHERE club_id=?", clubId))
+        val table =
+            checkNotNull(
+                sql.row(
+                    "SELECT h.layout_revision FROM hall_tables t JOIN halls h ON h.id=t.hall_id WHERE t.id=?",
+                    tableId,
+                ),
+            )
+        session.audit(
+            "client.club.booking_deposit.update",
+            mapping.long("client_id"),
+            clubId,
+            table.long("layout_revision") + 1,
+            buildJsonObject {
+                put("tableId", tableId.toString())
+                put("nightId", nightId?.toString())
+                put("previous", previous.snapshot())
+                put("next", next.snapshot())
+            },
+        )
+    }
+
+    private fun JsonObject.rule() = this["depositRule"] as? JsonObject ?: fail("validation_error")
 
     private fun updateLayout(
         id: Long,
