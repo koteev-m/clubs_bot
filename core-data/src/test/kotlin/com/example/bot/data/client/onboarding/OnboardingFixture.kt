@@ -61,6 +61,10 @@ internal class OnboardingFixture(
                 it.validate()
             }
 
+    /** Evidence a validated platform launch would supply to the repository for a staff write. */
+    fun freshStaffActor(actor: OnboardingActor = alice): OnboardingActor =
+        actor.copy(managerAuthenticatedAt = clock.instant())
+
     /** Historical lifecycle contract fixtures intentionally retain the pre-V064 acceptance policy. */
     suspend fun issue(key: String = UUID.randomUUID().toString()): JsonObject {
         val invitation = issueDirect(key)

@@ -403,7 +403,7 @@ internal abstract class LegacyAuthorityWriteFenceContract {
     ): JsonObject =
         fixture.repository
             .mutate(
-                fixture.alice,
+                fixture.freshStaffActor(),
                 OnboardingMutation.CLUB_TEAM_UPDATE,
                 club.id("id"),
                 buildJsonObject {
@@ -443,7 +443,7 @@ internal abstract class LegacyAuthorityWriteFenceContract {
         invitation: JsonObject,
     ): JsonObject =
         fixture.repository.mutate(
-            fixture.alice,
+            fixture.freshStaffActor(),
             OnboardingMutation.CLUB_TEAM_UPDATE,
             club.id("id"),
             buildJsonObject {
@@ -469,7 +469,7 @@ internal abstract class LegacyAuthorityWriteFenceContract {
                     "SELECT version FROM client_club_staff WHERE user_id=$targetUser AND club_id=${club.id("id")}",
                 ).single()
         fixture.repository.mutate(
-            fixture.alice,
+            fixture.freshStaffActor(),
             OnboardingMutation.CLUB_TEAM_UPDATE,
             club.id("id"),
             buildJsonObject {

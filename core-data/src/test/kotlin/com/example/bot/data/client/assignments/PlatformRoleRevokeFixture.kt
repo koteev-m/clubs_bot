@@ -61,6 +61,8 @@ internal class PlatformRoleRevokeFixture(
     fun actor(user: Long = PLATFORM): OnboardingActor =
         OnboardingActor(telegram(user), "platform", "Synthetic platform adapter", "synthetic_adapter")
 
+    fun freshStaffActor(user: Long): OnboardingActor = actor(user).copy(managerAuthenticatedAt = base.clock.instant())
+
     fun memberVersion(
         user: Long = TARGET,
         client: Long = CLIENT,
@@ -231,7 +233,7 @@ internal class PlatformRoleRevokeFixture(
         val team = repository.read(actor(OWNER), OnboardingRead.CLUB_TEAM_GET, CLUB)
         val issued =
             repository.mutate(
-                actor(OWNER),
+                freshStaffActor(OWNER),
                 OnboardingMutation.CLUB_TEAM_UPDATE,
                 CLUB,
                 buildJsonObject {
