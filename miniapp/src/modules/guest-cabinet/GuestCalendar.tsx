@@ -32,7 +32,7 @@ export function ClubNights({ nights, reserve, calendar, invitations, contact, ha
   nights: Night[];
   reserve: (id: string) => void;
   calendar: () => void;
-  invitations: () => void;
+  invitations?: () => void;
   contact: () => void;
   hasDraft: boolean;
 }) {
@@ -53,8 +53,8 @@ export function ClubNights({ nights, reserve, calendar, invitations, contact, ha
     {!nearest && <p className="gc-muted">Пока нет ночей со свободными столами.</p>}
     {nearest && <button className="gc-link gc-all-dates" onClick={calendar}>Все даты →</button>}
     <div className="gc-home-shortcuts">
-      <button onClick={invitations}><Ticket aria-hidden="true" />Приглашения<ChevronRight aria-hidden="true" /></button>
-      <button onClick={contact}><MessageCircle aria-hidden="true" />Связаться с клубом<ChevronRight aria-hidden="true" /></button>
+      {invitations && <button className="gc-contact-home" onClick={invitations}><Ticket aria-hidden="true" />Приглашения<ChevronRight aria-hidden="true" /></button>}
+      <button className="gc-secondary" onClick={contact}><MessageCircle aria-hidden="true" />Связаться с клубом</button>
     </div>
   </div>;
 }

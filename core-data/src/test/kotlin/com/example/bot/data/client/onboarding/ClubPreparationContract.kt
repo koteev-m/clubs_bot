@@ -113,7 +113,7 @@ internal abstract class ClubPreparationContract : ClubStaffContract() {
                         "CLUB_ADMIN"
                 }
             fixture.repository.mutate(
-                fixture.alice,
+                fixture.freshStaffActor(),
                 OnboardingMutation.CLUB_TEAM_UPDATE,
                 club,
                 buildJsonObject {
@@ -269,7 +269,7 @@ internal abstract class ClubPreparationContract : ClubStaffContract() {
             val before = snapshot()
             try {
                 fixture.failingAfterRepository("UPDATE client_club_preparation SET").mutate(
-                    fixture.alice,
+                    fixture.freshStaffActor(),
                     OnboardingMutation.CLUB_TEAM_UPDATE,
                     club,
                     confirmation,
@@ -388,7 +388,7 @@ internal abstract class ClubPreparationContract : ClubStaffContract() {
         club: Long,
         role: String = "CLUB_ADMIN",
     ) = fixture.repository.mutate(
-        fixture.alice,
+        fixture.freshStaffActor(),
         OnboardingMutation.CLUB_TEAM_UPDATE,
         club,
         buildJsonObject {
@@ -434,7 +434,7 @@ internal abstract class ClubPreparationContract : ClubStaffContract() {
         club: Long,
         pending: JsonObject,
     ) = fixture.repository.mutate(
-        fixture.alice,
+        fixture.freshStaffActor(),
         OnboardingMutation.CLUB_TEAM_UPDATE,
         club,
         confirmationBody(club, pending),

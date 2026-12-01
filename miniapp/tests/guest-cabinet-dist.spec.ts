@@ -385,11 +385,11 @@ test('packed club journey picks a later night and a table in the second hall', a
   await expect(page.getByRole('link', { name: 'Москва, Набережная, 3' })).toHaveAttribute('href', /maps\/search/);
   await expect(page.getByRole('button', { name: 'Выбрать стол', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Другие даты' })).toBeVisible();
+  await expect(page.locator('.gc-club-info > *')).toHaveText([
+    'Москва, Набережная, 3', /Два зала на набережной/,
+  ]);
+  await expect(page.getByText('О клубе', { exact: true })).toHaveCount(0);
   await shot('01-home');
-  await page.getByText('О клубе', { exact: true }).click();
-  await expect(page.getByText(/Два зала на набережной/)).toBeVisible();
-  await shot('01b-about');
-  await page.getByText('О клубе', { exact: true }).click();
   await page.getByRole('button', { name: 'Все даты →', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Календарь' })).toBeVisible();
   await expect(page.getByRole('listitem')).toHaveCount(3);
@@ -664,7 +664,7 @@ test('guest reprices an existing hold and explicitly confirms the new total', as
   await expect(page.locator('.gc-upcoming-nights li')).toHaveCount(2);
   await expect(page.locator('.gc-upcoming-nights li')).toContainText(later.slice(0, 2).map(({ title }) => title));
   await expect(page.getByRole('button', { name: 'Все даты →', exact: true })).toBeVisible();
-  await expect(page.locator('.gc-home-shortcuts button')).toHaveText(['Приглашения', 'Связаться с клубом']);
+  await expect(page.locator('.gc-home-shortcuts button')).toHaveText(['Связаться с клубом']);
   await capture(page, 'deposit-home-no-hold-390-dark.png');
   await choose.click();
   await page.getByRole('button', { name: /У окна/ }).click();

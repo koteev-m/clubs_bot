@@ -68,6 +68,21 @@ describe('onboarding transport and launch privacy', () => {
     expect(caught).toBeInstanceOf(OnboardingError);
     expect(errorMessage(caught)).not.toContain('private note');
   });
+  it('does not turn a missing report permission into loss of the cabinet', async () => {
+    const dispatch = vi.spyOn(window, 'dispatchEvent');
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{"code":"forbidden"}', { status: 403 }))
+      .mockResolvedValueOnce(new Response('{"code":"unauthorized"}', { status: 401 }));
+    const path = '/api/client/clubs/42/operations/financial-reports';
+    await expect(onboardingRequest('signed', path)).rejects.toMatchObject({ status: 403 });
+    expect(dispatch).not.toHaveBeenCalled();
+    await expect(onboardingRequest('signed', path)).rejects.toMatchObject({ status: 401 });
+    expect(dispatch).toHaveBeenCalledOnce();
+    const event = dispatch.mock.calls[0][0] as CustomEvent;
+    expect(event.type).toBe('client-authority-lost');
+    expect(event.detail.error.status).toBe(401);
+  });
+
   it('recognizes exact launch prefix and removes raw token and initData from address history', () => {
     const token = 'a'.repeat(43);
     const data = new URLSearchParams({

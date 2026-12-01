@@ -23,10 +23,15 @@ export const bookingActions = [
 ] as const;
 export type BookingAction = (typeof bookingActions)[number];
 export type SessionAction = 'seat' | 'release' | 'top_up';
-export type Action = SessionAction | BookingAction;
+export type CorrectionAction = 'correct_seating' | 'correct_payment';
+export type Action = SessionAction | BookingAction | CorrectionAction;
+export function isCorrectionAction(action: Action): action is CorrectionAction {
+  return action === 'correct_seating' || action === 'correct_payment';
+}
 export type TableStatus =
   | 'free'
   | 'reserved'
+  | 'holding'
   | 'seated'
   | 'stopped'
   | 'unavailable';
@@ -53,6 +58,7 @@ export type Table = {
   y?: number;
   payments?: Payment[];
   salesStopped?: boolean;
+  holdExpiresAt?: string;
   minDeposit?: string | null;
   depositRule?: DepositRule;
 };
@@ -95,6 +101,34 @@ export type Categories = {
   primary: Category;
   extras: Category[];
 };
+export type SeatingDetails = { guests: number | null; note: string | null; promoterId: string | null };
+export type SeatingPayment = Payment & {
+  version: string;
+  allocations: { code: string; name: string; amountMinor: string }[];
+};
+type Correction = {
+  operationId: string | null;
+  at: string;
+  actorId: string;
+  reason: string;
+  previous: Partial<SeatingDetails & SeatingPayment>;
+  current: Partial<SeatingDetails & SeatingPayment>;
+};
+export type Seating = {
+  id: string;
+  status: 'OPEN' | 'CLOSED';
+  openedAt: string;
+  tableId: string;
+  tableNumber: number;
+  capacity: number;
+  bookingId: string | null;
+  version: string;
+  details: SeatingDetails;
+  canEdit: boolean;
+  canCorrectMoney: boolean;
+  payments?: SeatingPayment[];
+  corrections: Correction[];
+};
 export type Desk = {
   canViewSupport?: boolean;
   actorId: string;
@@ -105,6 +139,10 @@ export type Desk = {
   future?: boolean;
   historical?: boolean;
   recentNights?: Night[];
+  seatings?: Seating[];
+  canEditSeatings?: boolean;
+  canCorrectPayments?: boolean;
+  closedDeposits?: { original: { amountMinor: string }; current: { amountMinor: string } };
   tableMoney?: (Payment & {
     tableId: string;
     tableNumber: number;
@@ -124,6 +162,9 @@ export type Command = {
   action: Action;
   nightId: string;
   tableId: string;
+  expectedVersion?: string;
+  operationId?: string;
+  confirmed?: boolean;
   expectedLastSessionId?: string | null;
   bookingId?: string;
   sessionId?: string;
@@ -152,6 +193,7 @@ export type Receipt = {
   tableId: string;
   sessionId: string | null;
   bookingId?: string | null;
+  correctionId?: string;
 } & Partial<Payment>;
 export type Intent = {
   key: string;

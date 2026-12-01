@@ -1,5 +1,6 @@
 package com.example.bot.routes
 
+import com.example.bot.data.client.ClientWorkSessions
 import com.example.bot.data.client.JdbcClientContextRepository
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.plugins.installJsonErrorPages
@@ -82,6 +83,7 @@ open class ClientOnboardingRoutesTestBase(
     protected fun withApp(
         source: DataSource,
         clock: Clock = Clock.systemUTC(),
+        workSessions: ClientWorkSessions? = null,
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) = testApplication {
         application {
@@ -92,6 +94,7 @@ open class ClientOnboardingRoutesTestBase(
                 JdbcClientOnboardingRepository(source, OWNER, clock),
                 "synthetic_bot",
                 OWNER,
+                workSessions,
             ) {
                 TEST_BOT_TOKEN
             }

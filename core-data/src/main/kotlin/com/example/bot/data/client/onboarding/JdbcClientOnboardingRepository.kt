@@ -37,7 +37,13 @@ class JdbcClientOnboardingRepository(
         withContext(dispatcher) {
             validateActor(actor)
             transaction(
-                beforeCommit = { if (it.usedTargetIdentity) actor.requireFreshManagerIdentity(clock.instant()) },
+                beforeCommit = {
+                    if (it.usedTargetIdentity ||
+                        actor.workSession != null
+                    ) {
+                        it.requireWorkingIdentity(actor, clock.instant())
+                    }
+                },
                 readOnly =
                     operation !in
                         setOf(
@@ -51,6 +57,7 @@ class JdbcClientOnboardingRepository(
                             OnboardingRead.CLUB_OPERATING_REPORTS,
                             OnboardingRead.CLUB_FINANCIAL_REPORTS,
                             OnboardingRead.CLUB_REPORT_ACCESS_GET,
+                            OnboardingRead.CLOSED_CORRECTION_ACCESS_GET,
                             OnboardingRead.CLUB_TEAM_GET,
                             OnboardingRead.CLUB_PREPARATION_GET,
                             OnboardingRead.INVITATION_RESOLVE,
@@ -139,6 +146,8 @@ class JdbcClientOnboardingRepository(
                             session,
                             required(resourceId),
                         ).financial()
+                    OnboardingRead.CLOSED_CORRECTION_ACCESS_GET ->
+                        ClubReportAccess(session, required(resourceId), corrections = true).list()
                     OnboardingRead.CLUB_REPORT_ACCESS_GET -> ClubReportAccess(session, required(resourceId)).list()
                     OnboardingRead.PLATFORM_CLIENT_GET -> clients.get(required(resourceId))
                     OnboardingRead.PLATFORM_APPLICATION_SEARCH -> applications.search(null, platform = true, body)
@@ -168,7 +177,11 @@ class JdbcClientOnboardingRepository(
                     return@withContext transaction(
                         readOnly = false,
                         beforeCommit = {
-                            if (memberMutation || operation in MANAGER_COMMANDS) mutationContext.ensureActive()
+                            if (memberMutation ||
+                                operation.requiresFreshStaffAuthorization
+                            ) {
+                                mutationContext.ensureActive()
+                            }
                             it.invitationDeadline?.let { until ->
                                 if (!clock.instant().isBefore(until)) fail("invalid_transition")
                             }
@@ -176,12 +189,28 @@ class JdbcClientOnboardingRepository(
                                 if (!clock.instant().isBefore(until)) fail("invalid_transition")
                             }
                             if (it.usedTargetIdentity ||
-                                operation in MANAGER_COMMANDS
+                                actor.workSession != null ||
+                                operation.requiresFreshStaffAuthorization
                             ) {
-                                actor.requireFreshManagerIdentity(clock.instant())
+                                it.requireWorkingIdentity(
+                                    actor,
+                                    clock.instant(),
+                                    lock = true,
+                                    afterLock = clock::instant,
+                                )
+                            }
+                            if (operation.requiresFreshStaffAuthorization) {
+                                actor.requireFreshTelegramAuthorization(
+                                    clock.instant(),
+                                )
                             }
                         },
                     ) { sql ->
+                        if (operation.requiresFreshStaffAuthorization) {
+                            actor.requireFreshTelegramAuthorization(
+                                clock.instant(),
+                            )
+                        }
                         val ownerOperation = operation in OWNER_OPERATIONS
                         if (ownerOperation && configuredOwnerId?.takeIf { it > 0 } != actor.telegramUserId) {
                             fail("forbidden")
@@ -364,6 +393,8 @@ class JdbcClientOnboardingRepository(
                     session,
                     required(resourceId),
                 ).write(body)
+            OnboardingMutation.CLOSED_CORRECTION_ACCESS_UPDATE ->
+                ClubReportAccess(session, required(resourceId), corrections = true).change(body)
             OnboardingMutation.CLUB_REPORT_ACCESS_UPDATE -> ClubReportAccess(session, required(resourceId)).change(body)
             OnboardingMutation.CLUB_TEAM_UPDATE -> ClubTeamOperations(session).update(required(resourceId), body)
             OnboardingMutation.CLUB_PROFILE_UPDATE ->
@@ -416,6 +447,7 @@ class JdbcClientOnboardingRepository(
                     session,
                     command.long("result_id"),
                 ).get(includeInactive = true)
+            "closed_correction_grant" -> ClubReportAccess(session, command.long("result_id"), corrections = true).list()
             "club_report_grant" -> ClubReportAccess(session, command.long("result_id")).list()
             "club_team" -> ClubTeamOperations(session).get(command.long("result_id"))
             "club_preparation", "prep_invite", "prep_submit" ->
@@ -461,8 +493,6 @@ class JdbcClientOnboardingRepository(
     private fun required(id: Long?): Long = id?.takeIf { it > 0 } ?: fail("validation_error")
 
     private companion object {
-        val MANAGER_COMMANDS =
-            setOf(OnboardingMutation.CLUB_MANAGERS_UPDATE, OnboardingMutation.MANAGER_INVITATION_CLAIM)
         val OWNER_OPERATIONS =
             setOf(
                 OnboardingMutation.CLIENT_LIMIT_UPDATE,

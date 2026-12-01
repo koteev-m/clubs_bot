@@ -283,6 +283,8 @@ open class ClientCalendarRoutesDataTest : ClientOnboardingRoutesTestBase(legacyC
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "93"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "94"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "95"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "96"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "97"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             withApp(source, CLOCK) {
                 val path = "$C/clubs/8801/calendar"

@@ -48,6 +48,8 @@ internal object TargetInitDataCredentials {
         return TargetInitDataFacts(userId, at, at.plusSeconds(MAX_AGE_SECONDS))
     }
 
+    fun validatedHash(raw: String): String = requireNotNull(fields(raw)["hash"])
+
     private fun fields(raw: String): Map<String, String> {
         require(raw.isNotEmpty() && raw.length <= MAX_BYTES && raw.all { it in '!'..'~' })
         val result = mutableMapOf<String, String>()

@@ -12,13 +12,15 @@ vi.mock('../../../app/providers/TelegramProvider', () => ({
   useTelegram: () => sdk,
 }));
 function Identity() {
-  return <output>{useInitData().initData || 'hidden'}</output>;
+  const { initData, restoring } = useInitData();
+  return <output>{initData || (restoring ? 'waiting for SDK' : 'hidden')}</output>;
 }
 
 describe('fresh Telegram credentials on resume', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
   it.each(['pageshow', 'focus'])(
     'same-credential %s hides old client data and rereads revoked access',
@@ -57,6 +59,25 @@ describe('fresh Telegram credentials on resume', () => {
       expect(screen.queryByText('Previously accessible client')).toBeNull();
     },
   );
+  it('recovers SDK data without an extra browser event and times out a genuinely absent credential', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    sdk.initData = 'synthetic-a';
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    render(<Identity />);
+    sdk.initData = '';
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(screen.getByText('waiting for SDK')).toBeTruthy();
+    sdk.initData = 'synthetic-a';
+    act(() => vi.advanceTimersByTime(50));
+    expect(screen.getByText('synthetic-a')).toBeTruthy();
+
+    sdk.initData = '';
+    act(() => window.dispatchEvent(new Event('focus')));
+    act(() => vi.advanceTimersByTime(800));
+    expect(screen.getByText('hidden')).toBeTruthy();
+    expect(screen.queryByText('synthetic-a')).toBeNull();
+  });
+
   it('clears private identity while hidden and reads the new account on foreground and focus', () => {
     sdk.initData = 'synthetic-a';
     let hidden = false;

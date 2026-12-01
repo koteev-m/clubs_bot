@@ -51,7 +51,7 @@ class GuestInvitationRepository(
             if (!staff.issue || (body.sendTelegram && !staff.deliver)) fail("not_found")
             GuestInvitationOperations(this, actor)
                 .issue(staff, body, command)
-                .also { actor.requireFreshManagerIdentity(now) }
+                .also { sql.requireWorkingIdentity(actor, now, lock = true, afterLock = { now }) }
         }
 
     suspend fun manage(
@@ -66,7 +66,7 @@ class GuestInvitationRepository(
             if (!staff.issue && !staff.manage) fail("not_found")
             GuestInvitationOperations(this, actor)
                 .manage(staff, id, earlierExpiry, command)
-                .also { actor.requireFreshManagerIdentity(now) }
+                .also { sql.requireWorkingIdentity(actor, now, lock = true, afterLock = { now }) }
         }
 
     suspend fun admit(
@@ -81,7 +81,7 @@ class GuestInvitationRepository(
             if (!staff.admit) fail("not_found")
             GuestInvitationOperations(this, actor)
                 .admit(staff, id, byQr, readmitVersion)
-                .also { actor.requireFreshManagerIdentity(now) }
+                .also { sql.requireWorkingIdentity(actor, now, lock = true, afterLock = { now }) }
         }
 
     suspend fun recordDelivery(

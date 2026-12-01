@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import CabinetEntry, { resolveCabinet } from "./CabinetEntry";
+import type { WorkspaceLocation } from "../modules/client/ClubNightWorkspaceViews";
 import {
   onboardingRequest,
   OnboardingError,
 } from "../modules/client/onboarding.api";
 
-const auth = vi.hoisted(() => ({ initData: "signed-A", refreshEpoch: 1 }));
+const auth = vi.hoisted(() => ({ initData: "signed-A", refreshEpoch: 1, restoring: false }));
 vi.mock("../modules/auth/hooks/useInitData", () => ({
   useInitData: () => auth,
 }));
@@ -16,7 +17,13 @@ vi.mock("../modules/client/onboarding.api", async (load) => ({
 }));
 vi.mock("../shared/api/http", () => ({ setInitData: vi.fn() }));
 vi.mock("../modules/client/ClientAccess", () => ({
-  default: () => <input aria-label="private draft" defaultValue="" />,
+  default: ({ workspaceMemory }: { workspaceMemory: Map<string, WorkspaceLocation> }) => <>
+    <input aria-label="private draft" defaultValue="" />
+    <button onClick={() => workspaceMemory.set("42", {
+      tab: "finance", night: "7", nights: {}, search: "", filter: "", tableMap: false,
+    })}>Remember current night</button>
+    {workspaceMemory.has("42") && <output>Remembered night</output>}
+  </>,
 }));
 vi.mock("../modules/platform-owner/PlatformOwnerAccess", () => ({
   default: () => <div>protected owner cabinet</div>,
@@ -32,6 +39,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   auth.initData = "signed-A";
   auth.refreshEpoch = 1;
+  auth.restoring = false;
   Object.defineProperty(document, "hidden", {
     value: false,
     configurable: true,
@@ -135,6 +143,28 @@ describe("server-authorized main cabinet entry", () => {
       (screen.getByLabelText("private draft") as HTMLInputElement).value,
     ).toBe("unsaved venue");
   });
+  it("keeps a private draft mounted during a visible Telegram SDK credential gap", async () => {
+    request.mockImplementation(async (_credential, path) => {
+      if (path === "/api/platform/access") throw forbidden();
+      return { clients: [{ id: "1" }] };
+    });
+    const view = render(<CabinetEntry />);
+    const input = await screen.findByLabelText("private draft");
+    fireEvent.change(input, { target: { value: "pending draft" } });
+    auth.initData = "";
+    auth.restoring = true;
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    await screen.findByRole("heading", { name: "Проверяем доступ к кабинету…" });
+    expect(input.isConnected).toBe(true);
+    expect(input.closest("[hidden]")).not.toBeNull();
+    auth.initData = "signed-A";
+    auth.restoring = false;
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    await waitFor(() => expect(input.closest("[hidden]")).toBeNull());
+    expect((screen.getByLabelText("private draft") as HTMLInputElement).value).toBe("pending draft");
+  });
   it("clears private state when identity changes and reports a visible auth failure", async () => {
     request.mockImplementation(async (credential, path) => {
       if (credential === "signed-B")
@@ -150,6 +180,28 @@ describe("server-authorized main cabinet entry", () => {
     expect(screen.queryByLabelText("private draft")).toBeNull();
     await screen.findByText("Нужна авторизация в Telegram");
     expect(screen.queryByText("protected owner cabinet")).toBeNull();
+  });
+  it("restores a verified account's working night after credential rotation and clears it for another subject", async () => {
+    const signed = (id: number, hash: string) => new URLSearchParams({
+      user: JSON.stringify({ id }), hash,
+    }).toString();
+    request.mockImplementation(async (_credential, path) => {
+      if (path === "/api/platform/access") throw forbidden();
+      return { clients: [{ id: "1", clubs: [{ id: "42" }] }] };
+    });
+    auth.initData = signed(123, "first");
+    const view = render(<CabinetEntry />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remember current night" }));
+    auth.initData = signed(123, "second");
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    await screen.findByText("Remembered night");
+
+    auth.initData = signed(456, "separate");
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    await screen.findByRole("button", { name: "Remember current night" });
+    expect(screen.queryByText("Remembered night")).toBeNull();
   });
   it("clears a revoked client cabinet without querying guest or staff fallback", async () => {
     let active = true;

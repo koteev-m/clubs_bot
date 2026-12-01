@@ -193,12 +193,12 @@ function DatedRules({
     <section className="po-card ob-card cc-rules" aria-labelledby={heading}>
       <h2 id={heading}>
         {holiday
-          ? 'Праздничные исключения'
+          ? 'Праздничные даты'
           : 'Добавить, изменить или отменить ночь'}
       </h2>
       <p className="po-muted">
         {holiday
-          ? 'Укажите праздничные ночи или дни, когда клуб закрыт. Изменение на ту же дату имеет приоритет.'
+          ? 'Настройте работу клуба в праздник: добавьте ночь, измените часы или отметьте, что клуб закрыт.'
           : 'Добавьте дополнительную ночь, измените часы или отмените ночь. Выберите дату вечеринки, даже если клуб откроется после полуночи на следующий день.'}
       </p>
       {!readOnly && (
@@ -215,6 +215,11 @@ function DatedRules({
           {date && rows.some((row) => row.date === date) && (
             <p>Правило для этой даты уже есть. Его можно изменить ниже.</p>
           )}
+          {holiday && (
+            <p className="po-muted">
+              Разовое изменение на ту же дату имеет приоритет над праздничным правилом.
+            </p>
+          )}
           <div className="cc-actions">
             <button
               className="ob-button"
@@ -222,9 +227,7 @@ function DatedRules({
               disabled={!canAdd}
               onClick={() => add(open)}
             >
-              {holiday
-                ? 'Добавить праздничную ночь'
-                : 'Добавить ночь или изменить часы'}
+              {holiday ? 'Клуб работает' : 'Добавить ночь или изменить часы'}
             </button>
             <button
               className="ob-button"
@@ -232,7 +235,7 @@ function DatedRules({
               disabled={!canAdd}
               onClick={() => add(closed)}
             >
-              {holiday ? 'Закрыть на праздник' : 'Отменить ночь'}
+              {holiday ? 'Клуб закрыт' : 'Отменить ночь'}
             </button>
           </div>
         </fieldset>
@@ -260,7 +263,7 @@ function DatedRules({
                 )
               }
             >
-              <option value="open">Клуб открыт</option>
+              <option value="open">Клуб работает</option>
               <option value="closed">Клуб закрыт</option>
             </select>
           </Field>

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { authorityLost, OnboardingError } from './onboarding.api';
+import { authorityLost, isFinancialReportDenial, OnboardingError } from './onboarding.api';
 
 /** Request lifetime only. Server grants remain the sole source of authority. */
 export function createClubRequestScope(
@@ -38,7 +38,7 @@ export function createClubRequestScope(
       path: string,
       method: string,
     ) {
-      if (ticket === undefined || !current(ticket) || !authorityLost(error))
+      if (ticket === undefined || !current(ticket) || !authorityLost(error) || isFinancialReportDenial(error, path))
         return;
       // These reads require club.read alone in the existing server contract.
       // A 404 from a more restricted diagnostic (team/finance/preview) can

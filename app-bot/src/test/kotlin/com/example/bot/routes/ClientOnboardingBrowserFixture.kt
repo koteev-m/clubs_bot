@@ -1,9 +1,16 @@
 package com.example.bot.routes
 
+import com.example.bot.data.client.ClientWorkSessions
 import com.example.bot.data.client.JdbcClientContextRepository
+import com.example.bot.data.client.onboarding.GuestCabinetRepository
+import com.example.bot.data.client.onboarding.GuestInvitationRepository
+import com.example.bot.data.client.onboarding.GuestProgramAuthority
+import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingMutation
+import com.example.bot.data.finance.ShiftReportRepository
+import com.example.bot.data.privacy.PhoneCipher
 import com.example.bot.plugins.installJsonErrorPages
 import com.example.bot.webapp.TEST_BOT_TOKEN
 import com.example.bot.webapp.WebAppInitDataTestHelper
@@ -28,29 +35,70 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import org.flywaydb.core.Flyway
 import org.h2.jdbcx.JdbcDataSource
+import org.jetbrains.exposed.sql.Database
+import org.postgresql.ds.PGSimpleDataSource
+import org.testcontainers.containers.PostgreSQLContainer
 import java.sql.Connection
+import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
+import javax.sql.DataSource
 
 /** Disposable browser acceptance harness. Test classpath only; no application config or Telegram client. */
 object ClientOnboardingBrowserFixture {
     @JvmStatic
     fun main(args: Array<String>) {
         check(System.getenv("CLB_ONBOARDING_BROWSER_FIXTURE") == "synthetic")
-        val source =
-            JdbcDataSource().apply {
-                setURL("jdbc:h2:mem:onboarding_browser;MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1")
-                user = "sa"
-                password = ""
-            }
+        when (System.getenv("CLB_BROWSER_DATABASE")) {
+            null, "h2" ->
+                serve(
+                    JdbcDataSource().apply {
+                        setURL(
+                            "jdbc:h2:mem:onboarding_browser;MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1",
+                        )
+                        user = "sa"
+                        password = ""
+                    },
+                    "h2",
+                )
+            "postgresql" ->
+                PostgreSQLContainer<Nothing>("postgres:16-alpine").use { postgres ->
+                    postgres.start()
+                    val source =
+                        PGSimpleDataSource().apply {
+                            setURL(postgres.jdbcUrl)
+                            user = postgres.username
+                            password = postgres.password
+                        }
+                    serve(source, "postgresql")
+                }
+            else -> error("Unknown synthetic browser database")
+        }
+    }
+
+    private fun serve(
+        source: DataSource,
+        dialect: String,
+    ) {
+        val published = ConcurrentHashMap.newKeySet<Long>()
+        val guest =
+            GuestCabinetRepository(
+                source,
+                null,
+                phoneCipher = PhoneCipher("disposable browser fixture"),
+                publication = GuestPublication(published),
+            )
+        val authority = GuestProgramAuthority(source, Clock.systemUTC())
+        val reports = ShiftReportRepository(Database.connect(source))
 
         fun migrations() =
             Flyway
                 .configure()
                 .dataSource(source)
-                .locations("classpath:db/migration/common", "classpath:db/migration/h2")
+                .locations("classpath:db/migration/common", "classpath:db/migration/$dialect")
 
         migrations().target("79").load().migrate()
         // Seed genuine historical clients, memberships and clubs before applying the owner-proof migration.
@@ -65,7 +113,17 @@ object ClientOnboardingBrowserFixture {
                 JdbcClientOnboardingRepository(source, OWNER),
                 "synthetic_bot",
                 OWNER,
+                workSessions = ClientWorkSessions(source),
             ) { TEST_BOT_TOKEN }
+            guestCabinetRoutes(guest) { TEST_BOT_TOKEN }
+            guestProgramRoutes(authority) { TEST_BOT_TOKEN }
+            guestInvitationRoutes(
+                GuestInvitationRepository(source, authority, Clock.systemUTC()),
+                guest,
+                "synthetic_bot",
+            ) {
+                TEST_BOT_TOKEN
+            }
             webAppRoutes()
             routing {
                 get("/fixture/historical-clubs/{key}") {
@@ -78,6 +136,36 @@ object ClientOnboardingBrowserFixture {
                 post("/fixture/identity/{persona}") {
                     val body = call.receive<Map<String, String>>()
                     call.respond(mapOf("initData" to signed(call.parameters["persona"], body["startParam"])))
+                }
+                post("/fixture/publish/{club}") {
+                    published.add(checkNotNull(call.parameters["club"]?.toLongOrNull()))
+                    call.respond(HttpStatusCode.NoContent)
+                }
+                post("/fixture/close-shift/{club}/{night}") {
+                    val club = checkNotNull(call.parameters["club"]?.toLongOrNull())
+                    val night = checkNotNull(call.parameters["night"]?.toLongOrNull())
+                    val (nightStart, closer) =
+                        source.connection.use { db ->
+                            db
+                                .prepareStatement(
+                                    """
+                                    SELECT n.start_at,u.id FROM club_operational_nights n
+                                    JOIN users u ON u.telegram_user_id=? WHERE n.club_id=? AND n.id=?
+                                    """.trimIndent(),
+                                ).use { stmt ->
+                                    stmt.setLong(1, RECIPIENT)
+                                    stmt.setLong(2, club)
+                                    stmt.setLong(3, night)
+                                    stmt.executeQuery().use { rows ->
+                                        check(rows.next())
+                                        rows.getObject(1, java.time.OffsetDateTime::class.java).toInstant() to
+                                            rows.getLong(2)
+                                    }
+                                }
+                        }
+                    val shift = reports.getOrCreateDraft(club, nightStart)
+                    check(reports.close(shift.id, closer, Instant.now()))
+                    call.respond(HttpStatusCode.NoContent)
                 }
                 post("/fixture/current-floor-night/{club}") {
                     val club = checkNotNull(call.parameters["club"]?.toLongOrNull())
@@ -167,6 +255,7 @@ object ClientOnboardingBrowserFixture {
                 "foreign" -> 998103L
                 "staff" -> 998104L
                 "second-manager" -> 998105L
+                "guest" -> 998106L
                 else -> error("Unknown synthetic persona")
             }
         val fields =
@@ -179,7 +268,7 @@ object ClientOnboardingBrowserFixture {
                 "auth_date" to Instant.now().epochSecond.toString(),
             )
         if (startParam != null) {
-            require(Regex("c[im]_[A-Za-z0-9_-]{43}").matches(startParam))
+            require(Regex("(?:c[im]_[A-Za-z0-9_-]{43}|gc_[1-9][0-9]*_i_[A-Za-z0-9_-]{16,128})").matches(startParam))
             fields["start_param"] = startParam
         }
         return WebAppInitDataTestHelper.createInitData(TEST_BOT_TOKEN, fields)

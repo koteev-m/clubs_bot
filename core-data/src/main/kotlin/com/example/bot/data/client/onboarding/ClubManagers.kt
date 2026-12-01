@@ -9,6 +9,7 @@ import com.example.bot.data.client.assignments.managerSourceRef
 import com.example.bot.data.client.assignments.managerSources
 import com.example.bot.data.client.assignments.pinnedManagerPolicy
 import com.example.bot.data.client.assignments.subordinateStaffRoles
+import com.example.bot.data.client.readWorkSessionExpiry
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -23,6 +24,11 @@ import java.util.UUID
 internal const val MANAGER_AUTH_SECONDS = 300L
 
 internal fun OnboardingActor.requireFreshManagerIdentity(now: Instant) {
+    if (workSession?.validFor(telegramUserId, connectionKey, now) == true) return
+    requireFreshTelegramAuthorization(now)
+}
+
+internal fun OnboardingActor.requireFreshTelegramAuthorization(now: Instant) {
     val started = managerAuthenticatedAt ?: fail("unauthorized")
     if (connectionKey != "platform" ||
         started > now ||
@@ -30,6 +36,19 @@ internal fun OnboardingActor.requireFreshManagerIdentity(now: Instant) {
     ) {
         fail("unauthorized")
     }
+}
+
+internal fun OnboardingSql.requireWorkingIdentity(
+    actor: OnboardingActor,
+    now: Instant,
+    lock: Boolean = false,
+    afterLock: () -> Instant = { now },
+) {
+    actor.requireFreshManagerIdentity(now)
+    val proof = actor.workSession ?: return
+    val user = user(actor.telegramUserId)?.long("id") ?: fail("unauthorized")
+    val expiry = readWorkSessionExpiry(this, proof.fingerprint, user, now, lock) ?: fail("unauthorized")
+    if (afterLock() >= minOf(proof.validUntil, expiry)) fail("unauthorized")
 }
 
 internal fun JsonObjectBuilder.putAssignmentIdentity(row: DbRow) {

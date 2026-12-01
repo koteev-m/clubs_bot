@@ -49,4 +49,15 @@ interface ClientContextRepository {
         clubId: Long,
         managerAuthenticatedAt: java.time.Instant? = null,
     ): ClientClubDetail?
+
+    suspend fun contextWithSession(
+        audience: ClientAudience,
+        session: ClientWorkSession,
+    ): List<ClientContext> = context(session.telegramUserId, audience)
+
+    suspend fun clubWithSession(
+        audience: ClientAudience,
+        clubId: Long,
+        session: ClientWorkSession,
+    ): ClientClubDetail? = club(session.telegramUserId, audience, clubId)
 }

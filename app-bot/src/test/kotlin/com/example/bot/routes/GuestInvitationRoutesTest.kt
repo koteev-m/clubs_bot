@@ -78,6 +78,58 @@ open class GuestInvitationRoutesTest : ClientManagerRoutesFixture() {
         }
 
     @Test
+    fun `assigned promoter issues a personal invitation and Telegram delivery requires a separate grant`() =
+        database { source ->
+            val fixture = prepare(source)
+            withApp(source) {
+                claim(invite("$C/clubs/${fixture.club}/managers", SECOND_MANAGER, "PROMOTER"), THIRD_MANAGER)
+            }
+            val sent = mutableListOf<Long>()
+            withInvites(
+                source,
+                fixture,
+                GuestInvitationTelegramDelivery { recipient, _ ->
+                    sent.add(recipient)
+                    "delivered"
+                },
+            ) { routes ->
+                val promoter = ok(routes.staff, THIRD_MANAGER)
+                assertEquals("true", promoter.string("canIssue"))
+                assertEquals("false", promoter.string("canDeliver"))
+                assertEquals("false", promoter.string("canAdmit"))
+                val foreignStaff = routes.staff.substringBeforeLast('/') + "/${fixture.other}"
+                assertEquals(HttpStatusCode.NotFound, requestAs(foreignStaff, THIRD_MANAGER, issueBody()).status)
+
+                val issued = create(routes.staff, THIRD_MANAGER)
+                assertTrue(ok(routes.guest, GUEST).invitations().isEmpty())
+                val accepted = ok(routes.guest + "/accept", GUEST, issued.link())
+                assertEquals("ACCEPTED", accepted.string("status"))
+                assertTrue(accepted.string("qr").startsWith("gc-invite:"))
+                assertEquals(accepted, ok(routes.guest, GUEST).invitations().single())
+                assertTrue(ok(routes.guest, FOREIGN).invitations().isEmpty())
+
+                val telegram =
+                    JsonObject(
+                        issueBody() + ("sendTelegram" to JsonPrimitive(true)) +
+                            ("recipientTelegramId" to JsonPrimitive(GUEST.toString())) +
+                            ("recipientConsented" to JsonPrimitive(true)),
+                    )
+                assertEquals(HttpStatusCode.NotFound, requestAs(routes.staff, THIRD_MANAGER, telegram).status)
+                assertTrue(sent.isEmpty())
+                assertEquals("1", source.scalar("SELECT COUNT(*) FROM guest_personal_invitations"))
+
+                source.exec(
+                    "INSERT INTO client_club_guest_program_access(assignment_id,permission_code) " +
+                        "SELECT id,'invitations.deliver' FROM client_role_assignments " +
+                        "WHERE club_id=${fixture.club} AND role_code='PROMOTER'",
+                )
+                assertEquals("true", ok(routes.staff, THIRD_MANAGER).string("canDeliver"))
+                assertEquals("delivered", create(routes.staff, THIRD_MANAGER, telegram).string("delivery"))
+                assertEquals(listOf(GUEST), sent)
+            }
+        }
+
+    @Test
     fun `Telegram delivery requires granted permission and an existing consented recipient`() =
         database { source ->
             val fixture = prepare(source)

@@ -171,6 +171,7 @@ private fun ApplicationCall.layoutActor(): OnboardingActor {
         identity.connectionKey,
         username = identity.username,
         managerAuthenticatedAt = identity.managerAuthenticatedAt,
+        workSession = identity.workSession,
     )
 }
 

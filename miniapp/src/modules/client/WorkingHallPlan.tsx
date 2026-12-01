@@ -7,6 +7,7 @@ import type { Hall, Table, TableStatus } from './clubNightDesk.types';
 
 const badges: Record<TableStatus, { label: string; symbol: string; color: string }> = {
   free: { label: 'Свободен', symbol: '●', color: 'bg-green-100 text-green-900' },
+  holding: { label: 'Оформляется', symbol: '◷', color: 'bg-blue-100 text-blue-900' },
   reserved: { label: 'Бронь', symbol: '●', color: 'bg-yellow-100 text-yellow-900' },
   seated: { label: 'Занят', symbol: '●', color: 'bg-red-100 text-red-900' },
   unavailable: { label: 'Недоступен', symbol: '×', color: 'bg-gray-100 text-gray-800' },

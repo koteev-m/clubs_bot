@@ -79,6 +79,7 @@ internal abstract class ClubStaffContract : ClubFinanceContract() {
             val pending = claim(invite(club, "MANAGER"))
             val confirm = ownerBody(club, "confirm", pending)
             val deadline = Instant.parse(pending.string("expiresAt"))
+            fixture.clock.current = deadline.minusSeconds(1)
             val source = BindingTestSource(fixture.source)
             source.beforeSql = { statement, _ ->
                 if (statement.startsWith("INSERT INTO client_commands")) fixture.clock.current = deadline
@@ -88,7 +89,13 @@ internal abstract class ClubStaffContract : ClubFinanceContract() {
             val audits = fixture.count("audit_log")
 
             expect("invalid_transition") {
-                repository.mutate(fixture.alice, OnboardingMutation.CLUB_TEAM_UPDATE, club, confirm, "staff-expiry")
+                repository.mutate(
+                    fixture.freshStaffActor(),
+                    OnboardingMutation.CLUB_TEAM_UPDATE,
+                    club,
+                    confirm,
+                    "staff-expiry",
+                )
             }
 
             assertEquals(deadline, fixture.clock.current)
@@ -100,6 +107,52 @@ internal abstract class ClubStaffContract : ClubFinanceContract() {
                 "claimed",
                 fixture.rows("SELECT status FROM client_invitations WHERE id=${pending.id("id")}").single()["status"],
             )
+        }
+
+    @Test
+    fun `staff confirmation needs fresh Telegram evidence and rolls back when it goes stale before commit`() =
+        runBlocking<Unit> {
+            val club = create(approved()).id("id")
+            val pending = claim(invite(club, "MANAGER"))
+            val body = ownerBody(club, "confirm", pending)
+            val key = "staff-authorization-expiry"
+            val snapshot = {
+                listOf(
+                    "client_invitations",
+                    "client_memberships",
+                    "client_club_staff",
+                    "client_club_grants",
+                    "client_commands",
+                    "audit_log",
+                ).associateWith { fixture.rows("SELECT * FROM $it ORDER BY 1,2") }
+            }
+            val before = snapshot()
+            val fresh = fixture.freshStaffActor()
+            val expired =
+                fresh.copy(
+                    managerAuthenticatedAt = fixture.clock.instant().minusSeconds(MANAGER_AUTH_SECONDS),
+                )
+            for (actor in listOf(fixture.alice, expired)) {
+                expect("unauthorized") {
+                    fixture.repository.mutate(actor, OnboardingMutation.CLUB_TEAM_UPDATE, club, body, key)
+                }
+                assertEquals(before, snapshot())
+            }
+
+            val source = BindingTestSource(fixture.source)
+            source.beforeSql = { statement, _ ->
+                if (statement.startsWith("INSERT INTO client_commands")) {
+                    fixture.clock.current = checkNotNull(fresh.managerAuthenticatedAt).plusSeconds(MANAGER_AUTH_SECONDS)
+                }
+            }
+            val repository = JdbcClientOnboardingRepository(source, fixture.owner.telegramUserId, fixture.clock)
+            expect("unauthorized") {
+                repository.mutate(fresh, OnboardingMutation.CLUB_TEAM_UPDATE, club, body, key)
+            }
+            assertEquals(before, snapshot())
+
+            fixture.repository.mutate(fixture.freshStaffActor(), OnboardingMutation.CLUB_TEAM_UPDATE, club, body, key)
+            assertEquals(staffPackage("MANAGER").sorted(), grants(club, fixture.bob))
         }
 
     @Test
@@ -152,7 +205,7 @@ internal abstract class ClubStaffContract : ClubFinanceContract() {
             expect("not_found") { fixture.repository.read(fixture.alice, OnboardingRead.CLUB_PROFILE_GET, foreign) }
             expect("not_found") {
                 fixture.repository.mutate(
-                    fixture.bob,
+                    fixture.freshStaffActor(fixture.bob),
                     OnboardingMutation.CLUB_TEAM_UPDATE,
                     a,
                     buildJsonObject {
@@ -294,7 +347,7 @@ internal abstract class ClubStaffContract : ClubFinanceContract() {
             )) {
                 try {
                     repository.mutate(
-                        fixture.alice,
+                        fixture.freshStaffActor(),
                         OnboardingMutation.CLUB_TEAM_UPDATE,
                         club,
                         body,
@@ -480,7 +533,7 @@ internal abstract class ClubStaffContract : ClubFinanceContract() {
         club: Long,
         body: JsonObject,
         key: String = UUID.randomUUID().toString(),
-    ) = fixture.repository.mutate(fixture.alice, OnboardingMutation.CLUB_TEAM_UPDATE, club, body, key)
+    ) = fixture.repository.mutate(fixture.freshStaffActor(), OnboardingMutation.CLUB_TEAM_UPDATE, club, body, key)
 
     private suspend fun claim(
         issued: JsonObject,

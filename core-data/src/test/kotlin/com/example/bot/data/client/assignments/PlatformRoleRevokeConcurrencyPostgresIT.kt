@@ -251,7 +251,7 @@ internal class PlatformRoleRevokeConcurrencyPostgresIT {
                         { source -> fx.change(false, request = body, source = source) },
                         { source ->
                             fx.platform(source).mutate(
-                                fx.actor(OWNER),
+                                fx.freshStaffActor(OWNER),
                                 OnboardingMutation.CLUB_TEAM_UPDATE,
                                 CLUB,
                                 change,

@@ -153,6 +153,30 @@ internal class OnboardingSql(
         ) != null
     }
 
+    val closedCorrectionsPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='client_closed_correction_access'",
+        ) != null
+    }
+
+    val seatingCorrectionsPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='client_seating_corrections'",
+        ) != null
+    }
+
+    val depositOperations
+        get() = if (seatingCorrectionsPresent) "client_effective_deposit_operations" else "table_deposit_operations"
+    val depositAllocations
+        get() =
+            if (seatingCorrectionsPresent) {
+                "client_effective_deposit_allocations"
+            } else {
+                "table_deposit_operation_allocations"
+            }
+
     private val guestBookingTermsPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +

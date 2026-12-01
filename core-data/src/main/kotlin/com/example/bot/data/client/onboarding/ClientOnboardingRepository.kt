@@ -1,5 +1,6 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.ClientWorkSession
 import kotlinx.serialization.json.JsonObject
 
 /** Constructed exclusively from the fresh, server-verified platform connection identity. */
@@ -9,6 +10,7 @@ data class OnboardingActor(
     val displayName: String? = null,
     val username: String? = null,
     val managerAuthenticatedAt: java.time.Instant? = null,
+    val workSession: ClientWorkSession? = null,
 )
 
 enum class OnboardingRead {
@@ -44,6 +46,7 @@ enum class OnboardingRead {
     CLUB_OPERATING_REPORTS,
     CLUB_FINANCIAL_REPORTS,
     CLUB_REPORT_ACCESS_GET,
+    CLOSED_CORRECTION_ACCESS_GET,
     PLATFORM_APPLICATION_SEARCH,
     PLATFORM_APPLICATION_GET,
 }
@@ -94,6 +97,17 @@ enum class OnboardingMutation {
     CLUB_OPERATIONS_UPDATE,
     CLUB_DEPOSIT_CONFIG_UPDATE,
     CLUB_REPORT_ACCESS_UPDATE,
+    CLOSED_CORRECTION_ACCESS_UPDATE,
+    ;
+
+    val requiresFreshStaffAuthorization: Boolean
+        get() =
+            when (this) {
+                CLUB_MANAGERS_UPDATE, MANAGER_INVITATION_CLAIM, CLUB_TEAM_UPDATE,
+                CLUB_REPORT_ACCESS_UPDATE, CLOSED_CORRECTION_ACCESS_UPDATE,
+                -> true
+                else -> false
+            }
 }
 
 class OnboardingFailure(
