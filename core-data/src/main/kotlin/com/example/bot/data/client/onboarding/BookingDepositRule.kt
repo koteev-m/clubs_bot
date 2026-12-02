@@ -35,6 +35,7 @@ internal data class BookingDepositRule(
         fun parse(
             body: JsonObject,
             capacity: Int?,
+            pricingCapacity: Int? = capacity,
         ): BookingDepositRule {
             body.only(listOf("mode", "baseMinor", "includedGuests", "extraMinor"))
             val base = body.amount("baseMinor")
@@ -56,7 +57,7 @@ internal data class BookingDepositRule(
                     val extra = body.amount("extraMinor")
                     BookingDepositRule(base, included, extra).also {
                         if (extra == 0L ||
-                            (capacity != null && it.minimum(capacity) > MAX_MINOR)
+                            (pricingCapacity != null && it.minimum(pricingCapacity) > MAX_MINOR)
                         ) {
                             fail("validation_error")
                         }
@@ -82,8 +83,16 @@ internal data class AppliedBookingDeposit(
 ) {
     fun snapshot(): JsonObject = JsonObject(rule.view() + ("special" to JsonPrimitive(special)))
 
-    fun quote(capacity: Int): JsonObject =
-        JsonObject(snapshot() + ("version" to JsonPrimitive(digest("$capacity:${snapshot()}"))))
+    fun quote(limits: BookingCapacity): JsonObject {
+        val snapshot = snapshot()
+        val capacityVersion =
+            if (limits.guest == limits.recommended) {
+                limits.guest.toString()
+            } else {
+                "${limits.guest}:${limits.recommended}"
+            }
+        return JsonObject(snapshot + ("version" to JsonPrimitive(digest("$capacityVersion:$snapshot"))))
+    }
 }
 
 internal class BookingDepositRules(

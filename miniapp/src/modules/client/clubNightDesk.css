@@ -621,3 +621,41 @@
     font-size: .8rem;
   }
 }
+
+.night-workspace-booking .night-work-content {
+  padding-top: calc(12px + max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) +
+    var(--tg-content-safe-area-inset-top, 0px));
+  padding-bottom: calc(12px + max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) +
+    var(--tg-content-safe-area-inset-bottom, 0px));
+  scroll-padding-block: 12px;
+}
+
+.night-work-booking-form {
+  margin-inline: auto;
+  max-width: 36rem;
+}
+
+.night-work-booking-form .night-work-form-heading h3 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.night-work-booking-form .ob-field,
+.night-work-booking-form .ob-button {
+  margin: 0;
+}
+
+.night-booking-context {
+  display: grid;
+  gap: 3px;
+  margin: 0 0 6px;
+  color: var(--po-muted);
+}
+
+.night-booking-context strong {
+  color: var(--po-text);
+}
+
+.night-work-booking-form .night-desk-actions > .ob-button {
+  width: 100%;
+}

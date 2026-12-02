@@ -351,7 +351,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
         if ((status === 400 || status === 409) && errorCode(reason) !== 'idempotency_conflict') {
           save({ ...current, uncertain: false });
         }
-        if (errorCode(reason) === 'deposit_changed') {
+        if (['deposit_changed', 'capacity_exceeded'].includes(errorCode(reason) ?? '')) {
           await hold({ ...current, uncertain: false });
         }
         setError(commandError(reason));

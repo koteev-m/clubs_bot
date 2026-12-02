@@ -18,7 +18,7 @@ function draftOf(rule: DepositRule): Draft {
     extra: rule.mode === 'FIXED' ? '' : amountLabel(rule.extraMinor) };
 }
 
-function ruleOf(draft: Draft, capacity: number): DepositRule | undefined {
+function ruleOf(draft: Draft, capacity: number, pricingCapacity: number): DepositRule | undefined {
   const base = parseAmount(draft.base);
   if (base == null || !Number.isInteger(capacity) || capacity < 1 || capacity > 50) return;
   if (draft.mode === 'FIXED') return { mode: 'FIXED', baseMinor: String(base), includedGuests: null, extraMinor: '0' };
@@ -26,7 +26,7 @@ function ruleOf(draft: Draft, capacity: number): DepositRule | undefined {
   const extra = parseAmount(draft.extra);
   if (!Number.isInteger(included) || included < 1 || included > capacity || extra == null || extra === 0n) return;
   const rule: DepositRule = { mode: draft.mode, baseMinor: String(base), includedGuests: included, extraMinor: String(extra) };
-  return depositTotal(rule, capacity) <= 999999999999n ? rule : undefined;
+  return depositTotal(rule, pricingCapacity) <= 999999999999n ? rule : undefined;
 }
 
 function RuleFields({ draft, change, rule, capacity }: {
@@ -61,22 +61,27 @@ function RuleFields({ draft, change, rule, capacity }: {
 
 function RuleEditor({ table, hallName, nightId, changeNight, save, busy }: {
   table: ClientLayoutTable; hallName: string; nightId?: string; changeNight: (id: string | undefined) => void;
-  save: (fields: { capacity?: number; depositRule: DepositRule | null; nightId?: string }) => void; busy: boolean;
+  save: (fields: { capacity?: number; recommendedCapacity?: number; staffCapacity?: number; depositRule: DepositRule | null; nightId?: string }) => void; busy: boolean;
 }) {
   const ordinary = table.depositRule!;
   const nights = table.nightDepositRules ?? [];
   const night = nights.find(({ id }) => id === nightId);
   const [capacity, setCapacity] = useState(String(table.capacity));
+  const [recommended, setRecommended] = useState(String(table.recommendedCapacity ?? table.capacity));
+  const [staff, setStaff] = useState(String(table.staffCapacity ?? table.capacity));
+  const limitsValid = /^[0-9]+$/.test(recommended) && /^[0-9]+$/.test(staff) &&
+    Number(recommended) >= 1 && Number(recommended) <= Number(capacity) &&
+    Number(staff) >= Number(capacity) && Number(staff) <= 50;
   const [special, setSpecial] = useState(Boolean(night?.rule));
   const [draft, setDraft] = useState(() => draftOf(night?.rule ?? ordinary));
   const maximum = Number(capacity);
-  const rule = ruleOf(draft, maximum);
+  const rule = ruleOf(draft, maximum, Number(staff));
   const editable = !nightId || special;
   if (nightId && !night) return <p role="alert">Ночь недоступна для настройки.</p>;
   return <form className="tds-form" onSubmit={(event) => {
     event.preventDefault();
-    if (busy || (editable && !rule)) return;
-    save(nightId ? { nightId, depositRule: special ? rule! : null } : { capacity: maximum, depositRule: rule! });
+    if (busy || (!nightId && !limitsValid) || (editable && !rule)) return;
+    save(nightId ? { nightId, depositRule: special ? rule! : null } : { capacity: maximum, recommendedCapacity: Number(recommended), staffCapacity: Number(staff), depositRule: rule! });
   }}>
     <p className="tds-context">Стол № {table.tableNumber} · {hallName}</p>
     {night ? <>
@@ -87,8 +92,28 @@ function RuleEditor({ table, hallName, nightId, changeNight, save, busy }: {
         <label><input type="radio" checked={!special} onChange={() => setSpecial(false)} />Как в настройках стола</label>
         <label><input type="radio" checked={special} onChange={() => setSpecial(true)} />Особые условия на эту ночь</label>
       </fieldset>
-    </> : <label>Максимум гостей<input type="number" required min="1" max="50" value={capacity}
-      onChange={(event) => setCapacity(event.target.value)} /></label>}
+    </> : <>
+      <h2>Вместимость</h2>
+      <label>Рекомендуемое число гостей
+        <input type="number" inputMode="numeric" required min="1" max={maximum} value={recommended}
+          onChange={(event) => setRecommended(event.target.value)} />
+      </label>
+      <label>Максимум для самостоятельной брони
+        <input type="number" inputMode="numeric" required min="1" max="50" value={capacity}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (recommended === capacity) setRecommended(next);
+            if (staff === capacity) setStaff(next);
+            setCapacity(next);
+          }} />
+      </label>
+      <p>При превышении рекомендации гость увидит предупреждение. Депозит определяется отдельно.</p>
+      <label>Максимум для индивидуальной договорённости
+        <input type="number" inputMode="numeric" required min={maximum} max="50" value={staff}
+          onChange={(event) => setStaff(event.target.value)} />
+      </label>
+      <p>Превышение гостевого максимума подтверждает сотрудник с правом на эту операцию.</p>
+    </>}
     {editable && <RuleFields draft={draft} change={setDraft} capacity={maximum} rule={rule} />}
     {night && !special && <p>Для этой ночи применяется обычное условие стола.</p>}
     {!night && <>
@@ -98,7 +123,7 @@ function RuleEditor({ table, hallName, nightId, changeNight, save, busy }: {
       <p>По умолчанию — настройки стола.</p>
     </>}
     <p className="tds-note">Подтверждённые брони сохранят свои условия.</p>
-    <button className="tds-primary" disabled={busy || (editable && !rule)}>Сохранить</button>
+    <button className="tds-primary" disabled={busy || (!nightId && !limitsValid) || (editable && !rule)}>Сохранить</button>
   </form>;
 }
 

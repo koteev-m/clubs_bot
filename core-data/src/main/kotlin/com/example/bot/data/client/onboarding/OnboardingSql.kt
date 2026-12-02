@@ -153,6 +153,13 @@ internal class OnboardingSql(
         ) != null
     }
 
+    val bookingCapacityPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='tables' AND LOWER(COLUMN_NAME)='recommended_capacity'",
+        ) != null
+    }
+
     val closedCorrectionsPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +

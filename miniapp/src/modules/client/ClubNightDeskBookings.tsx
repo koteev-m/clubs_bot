@@ -57,6 +57,7 @@ function timeInput(value: string) {
 }
 
 export type BookingDraft = {
+  capacityConfirmed?: boolean;
   action: BookingAction;
   night: Night;
   table: Table;
@@ -341,6 +342,7 @@ function BookingCard({
 }
 
 export function BookingForm({
+  clubName,
   draft,
   view,
   timezone,
@@ -351,6 +353,7 @@ export function BookingForm({
   execute,
   close,
 }: {
+  clubName: string;
   draft: BookingDraft;
   view?: Desk;
   timezone: string;
@@ -395,9 +398,15 @@ export function BookingForm({
   const preferred = times.find((candidate) => Date.parse(candidate) === Date.parse(draft.preferredInstant));
   const original = !extending && !draft.arrivalEdited && booking?.arrivalBy;
   const arrival = original || (times.length === 1 ? times[0] : preferred);
-  const depositRule = (current ?? table).depositRule;
+  const liveTable = current ?? table;
+  const depositRule = liveTable.depositRule;
+  const plannedChanged = draft.guests !== String(booking?.guests ?? '');
+  const staffMaximum = liveTable.staffCapacity ?? liveTable.capacity;
+  const depositChanged = String(rublesToMinor(draft.deposit)) !== booking?.bookingDepositMinor;
+  const usesGuestCount = action === 'create_booking' ||
+    (Number(draft.guests) > liveTable.capacity && (plannedChanged || depositChanged));
   const count = Number(draft.guests);
-  const currentMinimum = action === 'create_booking' && depositRule
+  const currentMinimum = usesGuestCount && depositRule
     ? depositTotal(depositRule, count > 0 && Number.isInteger(count) ? count : undefined)
     : rublesToMinor(current?.minDeposit ?? table.minDeposit ?? '0') ?? 0n;
   const savedMinimum = rublesToMinor(booking?.minDeposit ?? '0') ?? 0n;
@@ -410,16 +419,30 @@ export function BookingForm({
             option.status === 'free' &&
             !option.salesStopped &&
             option.id !== table.id &&
-            option.capacity >= (booking?.guests ?? 0),
+            (option.staffCapacity ?? option.capacity) >= (booking?.guests ?? 0),
         )
         .map((option) => ({
           option,
           label: hall.name + ' · ' + tableName(option),
         })),
     ) ?? [];
+  const destination = moveOptions.find(({ option }) => option.id === draft.destination)?.option;
+  const movingException = moving && !!destination && (booking?.guests ?? 0) > destination.capacity;
+  const aboveGuestMaximum = optionalTime
+    ? count > liveTable.capacity && (plannedChanged || depositChanged)
+    : movingException;
+  const destinationMinimum = movingException && destination
+    ? destination.depositRule
+      ? depositTotal(destination.depositRule, booking?.guests ?? undefined)
+      : rublesToMinor(destination.minDeposit ?? '0') ?? 0n
+    : null;
+  const savedAgreement = booking?.bookingDepositMinor ?? '';
+  const moveDepositInsufficient = destinationMinimum != null &&
+    (!/^\d{1,12}$/.test(savedAgreement) || BigInt(savedAgreement) < destinationMinimum);
   const update = (values: Partial<BookingDraft>) => {
     setValidation('');
-    set({ ...draft, ...values });
+    const reviewAgain = 'guests' in values || 'deposit' in values || 'destination' in values;
+    set({ ...draft, ...(reviewAgain ? { capacityConfirmed: false } : {}), ...values });
   };
 
   function submit() {
@@ -429,15 +452,30 @@ export function BookingForm({
       body.bookingId = booking.id;
       body.expectedUpdatedAt = booking.updatedAt;
     }
+    if (moveDepositInsufficient && destinationMinimum != null) {
+      setValidation('Для переноса согласуйте депозит от ' + formatBookingDeposit(String(destinationMinimum)) + '.');
+      return;
+    }
+    if (aboveGuestMaximum) {
+      if (!draft.capacityConfirmed) {
+        setValidation('Подтвердите индивидуальную договорённость.');
+        return;
+      }
+      body.capacityExceptionConfirmed = true;
+    }
     if (optionalTime) {
-      if (draft.guests !== '') {
+      if (aboveGuestMaximum && count > staffMaximum) {
+        setValidation('Для индивидуальной договорённости разрешено до ' + staffMaximum + ' гостей.');
+        return;
+      }
+      if (plannedChanged && draft.guests !== '') {
         const guests = /^\d{1,2}$/.test(draft.guests) ? Number(draft.guests) : 0;
-        if (guests < 1 || guests > Math.min(table.capacity, 50)) {
+        if (guests < 1 || guests > Math.min(staffMaximum, 50)) {
           setValidation('Проверьте число гостей с учётом мест за столом.');
           return;
         }
         body.guests = guests;
-      } else if (booking?.guests != null) body.guests = null;
+      } else if (plannedChanged && booking?.guests != null) body.guests = null;
       if (!draft.localTime && draft.arrivalEdited) body.arrivalBy = null;
     }
     if (asksTime && (!moving || draft.arrivalEdited) && (draft.localTime || action === 'extend_wait')) {
@@ -454,7 +492,7 @@ export function BookingForm({
     }
     if (optionalTime) {
       const deposit = rublesToMinor(draft.deposit);
-      if (deposit === null || (deposit < minimum && String(deposit) !== booking?.bookingDepositMinor)) {
+      if (deposit === null || (deposit < minimum && (usesGuestCount || depositChanged))) {
         setValidation('Укажите депозит не ниже ' + formatBookingDeposit(String(minimum)) + '.');
         return;
       }
@@ -510,13 +548,13 @@ export function BookingForm({
   return (
     <form
       aria-label={titles[action]}
-      className={action === 'create_booking' ? 'night-desk-form night-work-seat-form' : 'night-desk-form'}
+      className={optionalTime ? 'night-desk-form night-work-booking-form' : 'night-desk-form'}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      {action === 'create_booking' ? (
+      {optionalTime ? (
         <div className="night-work-form-heading">
           <h3>{titles[action]}</h3>
           <button type="button" className="ob-button" aria-label="Закрыть форму" disabled={blocked} onClick={close}>
@@ -524,11 +562,16 @@ export function BookingForm({
           </button>
         </div>
       ) : <h3>{titles[action]}</h3>}
-      <p>
-        Ночь {dateFormat(night.businessDate)} · <strong>{draft.hallName ? draft.hallName + ' · ' : ''}{tableName(table)}</strong>
-        {action === 'create_booking' && ' · мест: ' + table.capacity}
-        {booking?.guestName && ' · ' + booking.guestName}
-      </p>
+      {optionalTime ? (
+        <p className="night-booking-context">
+          <span>{clubName} · Ночь {dateFormat(night.businessDate)}</span>
+          <strong>{draft.hallName ? draft.hallName + ' · ' : ''}{tableName(table)}</strong>
+          <span>До {liveTable.capacity} гостей самостоятельно</span>
+        </p>
+      ) : (
+        <p>Ночь {dateFormat(night.businessDate)} · <strong>{draft.hallName ? draft.hallName + ' · ' : ''}{tableName(table)}</strong>
+          {booking?.guestName && ' · ' + booking.guestName}</p>
+      )}
       {scopeChanged && (
         <p className="po-notice" role="alert">
           Исходные данные изменились. Ввод сохранён для сверки. Закройте форму
@@ -552,7 +595,7 @@ export function BookingForm({
           </label>
           <label className="ob-field">
             Плановое число гостей
-            <input type="number" min={1} max={Math.min(table.capacity, 50)} value={draft.guests}
+            <input type="number" inputMode="numeric" value={draft.guests}
               onChange={(event) => update({ guests: event.target.value })} />
           </label>
         </>}
@@ -682,10 +725,18 @@ export function BookingForm({
             )}
           </>
         )}
+        {aboveGuestMaximum && <label className="ob-check">
+          <input type="checkbox" checked={Boolean(draft.capacityConfirmed)}
+            onChange={(event) => update({ capacityConfirmed: event.target.checked })} />
+          Подтверждаю индивидуальное размещение сверх гостевого максимума
+          {' (до ' + (destination?.staffCapacity ?? staffMaximum) + ' гостей).'}
+        </label>}
+        {moveDepositInsufficient && destinationMinimum != null && <p className="po-muted">
+          Для этого стола согласуйте депозит от {formatBookingDeposit(String(destinationMinimum))}.
+        </p>}
       </fieldset>
-      {action !== 'create_booking' && notice}
-      <div className={action === 'create_booking' ? 'night-work-form-submit' : 'night-desk-actions'}>
-        {action === 'create_booking' && notice}
+      {notice}
+      <div className="night-desk-actions">
         <button
           type="submit"
           className="ob-button po-primary"
@@ -693,7 +744,7 @@ export function BookingForm({
         >
           {titles[action]}
         </button>
-        {action !== 'create_booking' && (
+        {!optionalTime && (
           <button
             type="button"
             className="ob-button"

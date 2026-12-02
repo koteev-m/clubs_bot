@@ -683,8 +683,38 @@ test('guest reprices an existing hold and explicitly confirms the new total', as
   await resume.click();
   await expect(page.getByLabel('Гостей', { exact: true })).toHaveValue('7');
   await expect(page.locator('.gc-deposit-total')).toContainText(/40\s000\s₽/);
-  await page.getByRole('button', { name: 'Подтвердить бронь' }).click();
-  await expect(page.getByRole('alert')).toContainText('Условия депозита изменились');
+
+  const confirmation = page.getByRole('button', { name: 'Подтвердить бронь' });
+  await expect(confirmation).toBeEnabled();
+  const checkConfirmation = async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => confirmation.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const nav = document.querySelector('.gc-nav')?.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const top = viewport?.offsetTop ?? 0;
+      const bottom = top + (viewport?.height ?? innerHeight);
+      const x = rect.left + rect.width / 2;
+      return rect.top >= top && rect.bottom <= Math.min(bottom, nav?.height ? nav.top : bottom) &&
+        [rect.top + 2, rect.bottom - 2].every((y) => button.contains(document.elementFromPoint(x, y)));
+    })).toBe(true);
+  };
+  await page.setViewportSize({ width: 320, height: 844 });
+  await checkConfirmation();
+  await page.evaluate(() => document.documentElement.style.setProperty('--tg-content-safe-area-inset-bottom', '96px'));
+  await checkConfirmation();
+  const arrival = page.getByLabel('Время приезда');
+  await arrival.focus();
+  await page.setViewportSize({ width: 320, height: 340 });
+  await expect(page.locator('.gc-nav')).toBeHidden();
+  await checkConfirmation();
+  await arrival.blur();
+  await page.setViewportSize({ width: 320, height: 520 });
+  await expect(page.locator('.gc-nav')).toBeVisible();
+  await checkConfirmation();
+  await expect(arrival).toHaveValue('01:00');
+  await confirmation.click();
+  await expect(page.getByRole('alert')).toContainText('Условия бронирования изменились');
   await expect(page.locator('.gc-deposit-total')).toContainText(/26\s000\s₽/);
   expect(confirmations).toBe(1);
   await page.getByRole('button', { name: 'Подтвердить бронь' }).click();

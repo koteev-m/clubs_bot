@@ -49,6 +49,8 @@ export type Table = {
   number: number;
   label: string;
   capacity: number;
+  recommendedCapacity?: number;
+  staffCapacity?: number;
   status: TableStatus;
   sessionId: string | null;
   lastSessionId: string | null;
@@ -121,6 +123,8 @@ export type Seating = {
   tableId: string;
   tableNumber: number;
   capacity: number;
+  recommendedCapacity?: number;
+  staffCapacity?: number;
   bookingId: string | null;
   version: string;
   details: SeatingDetails;
@@ -159,6 +163,7 @@ export type Desk = {
 };
 
 export type Command = {
+  capacityExceptionConfirmed?: boolean;
   action: Action;
   nightId: string;
   tableId: string;

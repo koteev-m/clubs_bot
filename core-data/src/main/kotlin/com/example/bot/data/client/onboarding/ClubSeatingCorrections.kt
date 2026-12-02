@@ -21,7 +21,9 @@ internal class ClubSeatingCorrections(
     private fun seats(): List<DbRow> =
         sql.rows(
             """
-            SELECT s.id,s.status,s.opened_at,s.staff_booking_id,s.seated_guests,s.note,t.capacity,
+            SELECT s.id,s.status,s.opened_at,s.staff_booking_id,s.seated_guests,s.note,t.capacity${sql.capacityColumns(
+                "t",
+            )},
                    t.table_number,r.hall_table_id
             FROM client_table_operation_receipts r
             JOIN table_sessions s ON s.id=r.session_id AND s.club_id=r.club_id
@@ -66,7 +68,9 @@ internal class ClubSeatingCorrections(
                     put("openedAt", seat.instant("opened_at").toString())
                     put("tableId", seat["hall_table_id"])
                     put("tableNumber", seat.long("table_number"))
-                    put("capacity", seat.long("capacity"))
+                    val limits = seat.bookingCapacity()
+                    put("capacity", limits.guest)
+                    put("staffCapacity", limits.staff)
                     put("bookingId", seat["staff_booking_id"])
                     put("version", metadata?.get("id") ?: "0")
                     put("details", metadata?.snapshot("new_value") ?: original(seat))
@@ -176,6 +180,7 @@ internal class ClubSeatingCorrections(
                     put("sessionId", id.toString())
                     put("operationId", edit.operation?.toString())
                     put("reason", reason)
+                    edit.capacityAudit.forEach { (key, value) -> put(key, value) }
                     edit.closedAssignment?.let { put("closedAssignmentId", it.toString()) }
                 },
         )
@@ -220,7 +225,7 @@ internal class ClubSeatingCorrections(
         body: JsonObject,
     ): Edit {
         val fields = setOf("guests", "note", "promoterId")
-        body.only(COMMON_FIELDS + fields)
+        body.only(COMMON_FIELDS + fields + CAPACITY_CONFIRMATION)
         if (!body.keys.containsAll(fields)) fail("validation_error")
         val last = edits(seat.long("id")).lastOrNull { it["operation_id"] == null }
         body.requireVersion(last?.get("id"))
@@ -232,7 +237,10 @@ internal class ClubSeatingCorrections(
         ) {
             fail("not_found")
         }
-        val guests = body.optionalCount("guests", seat.long("capacity").toInt())
+        val limits = seat.bookingCapacity()
+        val oldGuests = (previous["guests"] as? JsonPrimitive)?.intOrNull
+        val guests = body.optionalCount("guests", maxOf(MAX_BOOKING_CAPACITY, limits.guest, oldGuests ?: 0))
+        limits.checkStaff(guests, body, oldGuests)
         val updated =
             buildJsonObject {
                 put("guests", guests)
@@ -240,7 +248,11 @@ internal class ClubSeatingCorrections(
                 put("promoterId", promoter?.toString())
             }
         if (updated == previous) fail("validation_error")
-        return Edit(previous, updated)
+        return Edit(
+            previous,
+            updated,
+            capacityAudit = buildJsonObject { limits.audit(this, guests, oldGuests) },
+        )
     }
 
     private fun correctPayment(
@@ -310,6 +322,7 @@ internal class ClubSeatingCorrections(
         val operation: Long? = null,
         val payment: RecordedPayment? = null,
         val closedAssignment: UUID? = null,
+        val capacityAudit: JsonObject = JsonObject(emptyMap()),
     )
 
     companion object {

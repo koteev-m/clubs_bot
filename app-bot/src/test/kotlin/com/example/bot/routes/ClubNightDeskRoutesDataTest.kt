@@ -459,6 +459,104 @@ open class ClubNightDeskRoutesDataTest : ClubNightDeskFixture() {
             }
         }
 
+    @Test
+    fun `club capacity exception is bounded confirmed authorized and independent of money`() =
+        database { source ->
+            withApp(source) {
+                val desk = setup(source, openShift = false)
+                val mapped = source.scalar("SELECT booking_table_id FROM hall_tables WHERE id=${desk.table}")
+                val layout = "$C/clubs/${desk.club}/layout"
+                val hall = ok(layout, SECOND_MANAGER)["halls"]!!.jsonArray.single().jsonObject
+                val path = "$C/clubs/${desk.club}/halls/${hall.string("id")}/tables/${desk.table}"
+                val settings =
+                    JsonObject(
+                        obj("expectedVersion" to hall.string("layoutRevision")) +
+                            ("recommendedCapacity" to JsonPrimitive(4)) + ("staffCapacity" to JsonPrimitive(8)),
+                    )
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs(path, THIRD_MANAGER, settings, method = HttpMethod.Patch).status,
+                )
+                ok(path, SECOND_MANAGER, settings, method = HttpMethod.Patch)
+                assertEquals("4", source.scalar("SELECT recommended_capacity FROM tables WHERE id=$mapped"))
+                assertEquals("8", source.scalar("SELECT staff_capacity FROM tables WHERE id=$mapped"))
+                source.execute("UPDATE tables SET min_deposit=40000 WHERE id=$mapped")
+                val booking =
+                    obj(
+                        "action" to "create_booking",
+                        "nightId" to desk.night,
+                        "tableId" to desk.table,
+                        "guestName" to "Individual agreement",
+                        "bookingDepositMinor" to "4000000",
+                    )
+                val body = JsonObject(booking + ("guests" to JsonPrimitive(7)))
+                val confirmed = JsonObject(body + ("capacityExceptionConfirmed" to JsonPrimitive(true)))
+                assertEquals(HttpStatusCode.BadRequest, requestAs(desk.path, THIRD_MANAGER, body).status)
+                assertEquals(
+                    HttpStatusCode.BadRequest,
+                    requestAs(desk.path, THIRD_MANAGER, JsonObject(confirmed + ("guests" to JsonPrimitive(9)))).status,
+                )
+                val created = ok(desk.path, THIRD_MANAGER, confirmed)
+                assertEquals("4000000", agreement(desk).string("bookingDepositMinor"))
+                val edit = bookingAgreementCommand(desk, "update_booking")
+                val change = JsonObject(edit + ("guests" to JsonPrimitive(8)))
+                assertEquals(HttpStatusCode.BadRequest, requestAs(desk.path, THIRD_MANAGER, change).status)
+                ok(desk.path, THIRD_MANAGER, JsonObject(change + ("capacityExceptionConfirmed" to JsonPrimitive(true))))
+                assertEquals("8", agreement(desk).string("guests"))
+                val destination = higherMinimumTable(desk, source)
+                val destinationMapped = source.scalar("SELECT booking_table_id FROM hall_tables WHERE id=$destination")
+                source.execute("UPDATE tables SET staff_capacity=8 WHERE id=$destinationMapped")
+                val move =
+                    JsonObject(
+                        bookingAgreementCommand(desk, "move_booking") + obj("destinationTableId" to destination),
+                    )
+                val reviewedMove = JsonObject(move + ("capacityExceptionConfirmed" to JsonPrimitive(true)))
+                assertEquals(HttpStatusCode.BadRequest, requestAs(desk.path, THIRD_MANAGER, move).status)
+                assertEquals(HttpStatusCode.BadRequest, requestAs(desk.path, THIRD_MANAGER, reviewedMove).status)
+                source.execute("UPDATE tables SET min_deposit=40000 WHERE id=$destinationMapped")
+                ok(desk.path, THIRD_MANAGER, reviewedMove)
+                val seat =
+                    JsonObject(
+                        obj(
+                            "action" to "seat",
+                            "nightId" to desk.night,
+                            "tableId" to destination,
+                            "bookingId" to created.string("bookingId"),
+                            "mode" to "BILL",
+                        ) + ("expectedLastSessionId" to JsonNull) + ("guests" to JsonPrimitive(8)),
+                    )
+                assertEquals(HttpStatusCode.BadRequest, requestAs(desk.path, THIRD_MANAGER, seat).status)
+                val seated =
+                    ok(
+                        desk.path,
+                        THIRD_MANAGER,
+                        JsonObject(seat + ("capacityExceptionConfirmed" to JsonPrimitive(true))),
+                    )
+                val correction =
+                    JsonObject(
+                        obj(
+                            "action" to "correct_seating",
+                            "nightId" to desk.night,
+                            "tableId" to destination,
+                            "sessionId" to seated.string("sessionId"),
+                            "expectedVersion" to "0",
+                            "reason" to "Фактическое число гостей",
+                            "note" to "",
+                        ) + ("guests" to JsonPrimitive(7)) + ("promoterId" to JsonNull),
+                    )
+                assertEquals(HttpStatusCode.BadRequest, requestAs(desk.path, THIRD_MANAGER, correction).status)
+                val confirmedCorrection = JsonObject(correction + ("capacityExceptionConfirmed" to JsonPrimitive(true)))
+                ok(desk.path, THIRD_MANAGER, confirmedCorrection)
+                val sessionId = seated.string("sessionId")
+                assertEquals(
+                    "7",
+                    source.scalar("SELECT seated_guests FROM client_effective_seatings WHERE id=$sessionId"),
+                )
+                assertEquals("4000000", agreement(desk).string("bookingDepositMinor"))
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM table_deposit_operations"))
+            }
+        }
+
     private suspend fun ApplicationTestBuilder.agreement(desk: DeskFixture): JsonObject =
         ok(desk.path, THIRD_MANAGER)["bookings"]!!.jsonArray.single().jsonObject
 

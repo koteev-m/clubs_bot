@@ -31,6 +31,7 @@ internal fun GuestCabinetSession.halls(night: GuestNight): List<JsonObject> =
                     }
                 buildJsonObject {
                     TABLE_FIELDS.forEach { field -> put(field, part.getValue(field)) }
+                    put("recommendedCapacity", table.limits.recommended)
                     val deposit = night.working.deposit(table)
                     put(
                         "minDeposit",
@@ -38,7 +39,7 @@ internal fun GuestCabinetSession.halls(night: GuestNight): List<JsonObject> =
                             .depositRubles()
                             .toPlainString(),
                     )
-                    put("depositRule", deposit.quote(table.capacity))
+                    put("depositRule", deposit.quote(table.limits))
                     put("available", night.cutoffAt > now && night.working.available(table))
                 }
             }

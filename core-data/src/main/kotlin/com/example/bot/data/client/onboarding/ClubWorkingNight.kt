@@ -23,7 +23,7 @@ internal class ClubWorkingNight(
                 """
                 SELECT ht.id,ht.capacity,ht.table_number,h.is_active AS hall_active,ht.is_active,
                     t.active AS booking_active,t.id AS verified_table_id,
-                    ht.booking_table_id,ht.booking_club_id,t.min_deposit
+                    ht.booking_table_id,ht.booking_club_id,t.min_deposit${sql.capacityColumns("t")}
                 FROM halls h JOIN hall_tables ht ON ht.hall_id=h.id
                 LEFT JOIN tables t ON t.id=ht.booking_table_id AND t.club_id=h.club_id AND t.club_id=ht.booking_club_id
                     AND t.table_number=ht.table_number AND t.capacity=ht.capacity
@@ -41,7 +41,7 @@ internal class ClubWorkingNight(
             physicalId,
             bookingId,
             row.long("table_number"),
-            row.long("capacity").toInt(),
+            row.bookingCapacity(),
             checkNotNull(row["min_deposit"]),
         )
     }
@@ -158,9 +158,11 @@ internal data class DeskTable(
     val physicalId: Long,
     val bookingId: Long,
     val number: Long,
-    val capacity: Int,
+    val limits: BookingCapacity,
     val minDeposit: String,
-)
+) {
+    val capacity: Int get() = limits.guest
+}
 
 internal fun JsonObject.optionalUuid(key: String): UUID? =
     string(key)?.let { raw ->

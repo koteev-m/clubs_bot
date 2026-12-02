@@ -67,6 +67,7 @@ export interface Table {
   tableNumber: number;
   available: boolean;
   capacity: number;
+  recommendedCapacity?: number;
   minDeposit: string;
   depositRule?: DepositQuote;
   hallName?: string;
@@ -94,6 +95,7 @@ export interface Hold {
   tableId: string;
   retentionMinutes: number;
   capacity: number;
+  recommendedCapacity?: number;
   depositRule: DepositQuote;
   night: Night;
 }
@@ -147,7 +149,7 @@ export function guestError(error: unknown): string {
     case 'active_hold': return 'У вас уже есть удержание. Вернитесь к оформлению или дождитесь окончания его срока.';
     case 'capacity_exceeded': return 'За этим столом не поместится столько гостей.';
     case 'outside_arrival_window': return 'Выберите будущее время в пределах этой ночи.';
-    case 'deposit_changed': return 'Условия депозита изменились. Проверьте новый расчёт и подтвердите бронь ещё раз.';
+    case 'deposit_changed': return 'Условия бронирования изменились. Проверьте число гостей и сумму, затем подтвердите бронь ещё раз.';
     case 'table_not_available': return 'Стол или условия брони изменились. Обновите список столов.';
     case 'arrival_correction_required': return 'Эта отметка исправлена. Восстановление доступно через историю посещений.';
     case 'version_conflict': return 'Данные изменились. Обновите раздел перед повторным действием.';

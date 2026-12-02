@@ -824,7 +824,11 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     await editor.getByRole('button', { name: 'Настройки стола и депозита' }).click();
     const tableDeposit = editor.getByLabel('Фиксированный депозит, ₽');
     await expect(tableDeposit).toHaveValue(/30\s000/);
-    await expect(editor.getByLabel('Максимум гостей')).toHaveValue('6');
+    await expect(editor.getByLabel('Максимум для самостоятельной брони')).toHaveValue('6');
+    await expect(editor.getByLabel('Рекомендуемое число гостей')).toHaveValue('6');
+    await expect(editor.getByLabel('Максимум для индивидуальной договорённости')).toHaveValue('6');
+    await editor.getByLabel('Рекомендуемое число гостей').fill('5');
+    await editor.getByLabel('Максимум для индивидуальной договорённости').fill('7');
     await tableDeposit.fill('30000,00');
     await takeTableShot('table-edit', tableDeposit.locator('../..'));
     await editor.getByRole('button', { name: 'Сохранить', exact: true }).click();
@@ -843,6 +847,9 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
   }
   const mainExtra = await api(request, clubManager, clubApi + '/layout');
   const demoTables = [...mainExtra.halls[0].tables];
+  expect(demoTables.find((table) => table.tableNumber === 4)).toMatchObject({
+    capacity: 6, recommendedCapacity: 5, staffCapacity: 7,
+  });
   for (const [name, first, count] of [['Лаунж', 101, 6], ['Терраса', 201, 6]] as const) {
     const added = await api(request, clubManager, clubApi + '/halls', { name });
     const addedHall = added.halls.find((value: { name: string }) => value.name === name);
@@ -1002,14 +1009,14 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
       await bookingForm.getByLabel('Имя гостя').fill(guest);
       await bookingForm.getByLabel('Плановое число гостей').fill('3');
       const submit = bookingForm.getByRole('button', { name: 'Создать бронь' });
-      await expect(submit).toBeInViewport();
+      await expect(nav).toHaveCount(0);
       if (tableLabel === 'Стол 3') {
         const details = bookingForm.getByText('Телефон и комментарий (по желанию)');
         await details.click();
         const phone = bookingForm.getByLabel('Телефон для брони (по желанию)');
         await phone.fill('123');
         await submit.click();
-        await expect(bookingForm.getByRole('alert')).toBeInViewport();
+        await expect(bookingForm.getByRole('alert')).toBeVisible();
         await phone.fill('');
         await details.click();
       }
@@ -1313,9 +1320,9 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     const managementPage = await browser.newPage(mobile);
     try {
       await open(managementPage, clubManager, '/app?mode=cabinet');
-      await telegramTheme(managementPage, 'dark');
       const managerDesk = managementPage.getByRole('region', { name: 'Рабочая ночь' });
       await expect(managerDesk.getByRole('heading', { name: club.name, exact: true })).toBeVisible();
+      await telegramTheme(managementPage, 'dark');
       await expect(managementPage.getByRole('heading', { name: 'Мои заведения' })).toHaveCount(0);
       await managerDesk.getByRole('button', { name: 'Управление клубом' }).click();
       await expect(managementPage.getByRole('heading', { name: 'Управление клубом' })).toBeVisible();
@@ -1530,23 +1537,56 @@ test('working roles keep booking and seating in the selected club after Telegram
     await expect(picker.locator('option')).toHaveCount(2);
     await picker.selectOption({ index: 1 });
     await form.getByLabel('Имя гостя').fill('Бронь через промоутера');
+    const viewport = page.viewportSize()!;
     const captureDirectory = process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS;
+    if (captureDirectory) await page.screenshot({
+      path: join(captureDirectory, test.info().project.name + '-create-form.png'),
+    });
+    const phoneDetails = form.getByText('Телефон и комментарий (по желанию)');
+    await phoneDetails.click();
+    const phone = form.getByLabel('Телефон для брони (по желанию)');
+    await phone.fill('+79990000000');
+    await page.setViewportSize({ width: viewport.width, height: 320 });
+    await expect(phone).toBeInViewport({ ratio: 1 });
+    await expect(phone).toBeFocused();
+    await expect(desk.getByRole('navigation', { name: 'Разделы рабочей ночи' })).toHaveCount(0);
+    await expect(desk.getByRole('button', { name: 'Меню кабинета' })).toHaveCount(0);
+    await expect(form.getByLabel('Плановое число гостей')).toHaveAttribute('inputmode', 'numeric');
     const action = form.getByRole('button', { name: 'Создать бронь', exact: true });
-    if (test.info().project.name === 'webkit') {
-      await picker.evaluate((field) => field.scrollIntoView({ block: 'center' }));
-      const pickerBox = (await picker.boundingBox())!;
-      expect(pickerBox.y + pickerBox.height).toBeLessThanOrEqual((await action.boundingBox())!.y);
-    }
-    if (captureDirectory && test.info().project.name === 'webkit') {
-      await page.screenshot({ path: join(captureDirectory, 'webkit-booking-promoter.png') });
-    } else {
-      await photo('booking-promoter.png');
-    }
+    if (captureDirectory) await page.screenshot({
+      path: join(captureDirectory, test.info().project.name + '-create-compact.png'),
+    });
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(phone).toHaveValue('+79990000000');
+    await expect(form.getByLabel('Имя гостя')).toHaveValue('Бронь через промоутера');
     await action.click();
     await expect(desk.getByText(/бронь создана/)).toBeVisible();
     const records = (await api(request, floor, root + '/operations')).bookings;
     expect(records.find((item: { guestName: string }) => item.guestName === 'Бронь через промоутера'))
       .toMatchObject({ guests: null, arrivalBy: null, source: 'PROMOTER', bookingDepositMinor: '0' });
+
+    const bookingsTab = desk.getByRole('button', { name: 'Брони', exact: true });
+    await expect(bookingsTab).toBeVisible();
+    await bookingsTab.click();
+    const bookingCard = desk.getByRole('region', { name: 'Карточка брони' });
+    if (!await bookingCard.isVisible()) await desk.getByRole('button', { name: /Бронь через промоутера/ }).click();
+    await bookingCard.getByRole('button', { name: 'Изменить бронь' }).click();
+    const edit = desk.getByRole('form', { name: 'Изменить бронь' });
+    const party = edit.getByLabel('Плановое число гостей');
+    if (captureDirectory) await page.screenshot({
+      path: join(captureDirectory, test.info().project.name + '-edit-form.png'),
+    });
+    await party.fill('3');
+    await page.setViewportSize({ width: viewport.width, height: 340 });
+    await expect(party).toBeInViewport({ ratio: 1 });
+    await expect(edit.getByLabel('Имя гостя')).toHaveValue('Бронь через промоутера');
+    if (captureDirectory) await page.screenshot({
+      path: join(captureDirectory, test.info().project.name + '-edit-compact.png'),
+    });
+    await edit.getByRole('button', { name: 'Изменить бронь' }).click();
+    await expect(edit).toHaveCount(0);
+    await page.setViewportSize(viewport);
   }
   // Use the same PostgreSQL-backed night for the guest and the working role.
   expect((await request.post('/fixture/publish/' + club.id)).status()).toBe(204);
@@ -1581,6 +1621,12 @@ test('working roles keep booking and seating in the selected club after Telegram
       action: 'cancel_booking', nightId, tableId: hall.tables[1].id, bookingId: booked.id,
       expectedUpdatedAt: booked.updatedAt, reason: 'Освободили стол для гостевой проверки',
     });
+    const currentHall = (await api(request, manager, root + '/layout')).halls[0];
+    await api(request, manager, root + '/halls/' + hall.id + '/tables/' + hall.tables[1].id, {
+      expectedVersion: currentHall.layoutRevision, capacity: 10, recommendedCapacity: 6, staffCapacity: 12,
+      depositRule: { mode: 'FIXED', baseMinor: '4000000', includedGuests: null, extraMinor: '0' },
+    }, 'PATCH');
+    await guest.setViewportSize({ width: test.info().project.name === 'webkit' ? 320 : 390, height: 844 });
     await open(guest, guestCredential, '/app?mode=guest-cabinet&club=' + club.id);
     await guest.getByRole('button', { name: 'Выбрать стол', exact: true }).click();
     await guest.getByRole('button', { name: /Стол 2/ }).click();
@@ -1590,7 +1636,16 @@ test('working roles keep booking and seating in the selected club after Telegram
     await desk.getByRole('button', { name: 'Столы', exact: true }).click();
     await expect(desk.getByRole('button', { name: 'Стол 2', exact: true })).toHaveAccessibleDescription('Оформляется');
 
-    await guest.getByLabel('Гостей', { exact: true }).fill('2');
+    const guestCount = guest.getByLabel('Гостей', { exact: true });
+    await guestCount.fill('11');
+    await expect(guest.getByRole('button', { name: 'Выбрать другой стол' })).toBeVisible();
+    await expect(guest.getByRole('button', { name: 'Подтвердить бронь' })).toBeDisabled();
+    await guestCount.fill('10');
+    await expect(guest.getByText(/Для комфортной посадки рекомендуем до 6 гостей/)).toBeVisible();
+    await expect(guest.getByText(/40\s000/).first()).toBeVisible();
+    if (process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS) await guest.screenshot({
+      path: join(process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS, test.info().project.name + '-guest-flexible.png'),
+    });
     await guest.getByLabel('Время приезда').fill(time.format(new Date(Date.now() + 10 * 60_000)));
     let confirmations = 0;
     await guest.route('**/api/guest-cabinet/clubs/' + club.id + '/bookings', async (route) => {
