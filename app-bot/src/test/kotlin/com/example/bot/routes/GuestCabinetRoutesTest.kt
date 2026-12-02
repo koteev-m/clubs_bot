@@ -28,6 +28,40 @@ import kotlin.test.assertTrue
 
 open class GuestCabinetRoutesTest : GuestCabinetRoutesFixture() {
     @Test
+    fun `flexible capacity refreshes a live hold and does not price the recommendation`() =
+        database { source ->
+            val fixture = prepare(source)
+            val table = source.scalar("SELECT booking_table_id FROM hall_tables WHERE id=${fixture.table}")
+            withGuestApp(source, fixture) {
+                val root = "/api/guest-cabinet/clubs/${fixture.club}"
+                val fields = obj("nightId" to fixture.night, "tableId" to fixture.table)
+                val key = UUID.randomUUID().toString()
+                val original = ok("$root/holds", CABINET_GUEST, fields, key = key)
+                assertEquals("6", original.string("recommendedCapacity"))
+                source.connection.use { connection ->
+                    connection.createStatement().use {
+                        it.executeUpdate("UPDATE tables SET recommended_capacity=4,staff_capacity=8 WHERE id=$table")
+                    }
+                }
+                val outdated = requestAs("$root/bookings", CABINET_GUEST, confirmation(fixture, original, 6))
+                assertEquals(HttpStatusCode.Conflict, outdated.status)
+                assertTrue(outdated.bodyAsText().contains("deposit_changed"))
+                val current = ok("$root/holds", CABINET_GUEST, fields, key = key)
+                assertEquals(original.string("id"), current.string("id"))
+                assertEquals(original.string("expiresAt"), current.string("expiresAt"))
+                assertEquals("4", current.string("recommendedCapacity"))
+                assertEquals(
+                    HttpStatusCode.BadRequest,
+                    requestAs("$root/bookings", CABINET_GUEST, confirmation(fixture, current, 7)).status,
+                )
+                val booked = ok("$root/bookings", CABINET_GUEST, confirmation(fixture, current, 6))
+                assertEquals("6", booked.string("guests"))
+                assertEquals("0.00", booked.string("minDeposit"))
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM table_deposit_operations"))
+            }
+        }
+
+    @Test
     fun `published guest checkout is durable and visible to the assigned floor manager`() =
         database { source ->
             val fixture = prepare(source)

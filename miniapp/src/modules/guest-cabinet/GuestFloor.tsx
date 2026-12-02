@@ -43,7 +43,7 @@ export function GuestFloor({
         {hall.tables.map((table) => <li key={table.id}>
           <button className="gc-row" disabled={!table.available || busy} onClick={() => onSelect({ ...table, hallName: hall.name })}>
             <strong>№ {table.tableNumber} · {table.label}</strong>
-            <span>До {table.capacity} гостей · {table.depositRule ? <DepositCondition rule={table.depositRule} /> : minimum(table.minDeposit)}</span>
+            <span>{table.recommendedCapacity && table.recommendedCapacity < table.capacity && 'Рекомендуем ' + table.recommendedCapacity + ' · '}До {table.capacity} гостей · {table.depositRule ? <DepositCondition rule={table.depositRule} /> : minimum(table.minDeposit)}</span>
             {table.available ? <ChevronRight aria-hidden="true" /> : <small>Сейчас недоступен</small>}
           </button>
         </li>)}
@@ -100,7 +100,7 @@ function HallPlan({ hall, root, credential, busy, onSelect, showList }: {
     <details className="gc-map-deposits">
       <summary>Условия депозитов</summary>
       <dl>{hall.tables.filter((table) => table.available).map((table) => <div key={table.id}>
-        <dt>Стол № {table.tableNumber} · до {table.capacity} гостей</dt>
+        <dt>Стол № {table.tableNumber} · до {table.capacity} гостей{table.recommendedCapacity && table.recommendedCapacity < table.capacity ? ' (рекомендуем ' + table.recommendedCapacity + ')' : ''}</dt>
         <dd>{table.depositRule ? <DepositCondition rule={table.depositRule} /> : minimum(table.minDeposit)}</dd>
       </div>)}</dl>
     </details>

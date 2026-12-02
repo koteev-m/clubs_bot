@@ -15,10 +15,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.sql.SQLException
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 open class GuestDepositRulesRoutesTest : GuestCabinetRoutesFixture() {
@@ -37,7 +39,14 @@ open class GuestDepositRulesRoutesTest : GuestCabinetRoutesFixture() {
                 updateRule(
                     source,
                     fixture,
-                    JsonObject(mapOf("capacity" to JsonPrimitive(8), "depositRule" to ordinary)),
+                    JsonObject(
+                        mapOf(
+                            "capacity" to JsonPrimitive(8),
+                            "recommendedCapacity" to JsonPrimitive(6),
+                            "staffCapacity" to JsonPrimitive(10),
+                            "depositRule" to ordinary,
+                        ),
+                    ),
                 )
                 val hold = ok("$guest/holds", CABINET_GUEST, holdBody, key = holdKey)
                 assertEquals(
@@ -201,7 +210,7 @@ open class GuestDepositRulesRoutesTest : GuestCabinetRoutesFixture() {
         }
 
     @Test
-    fun `V095 leaves fixed table capacity price and historical booking unchanged`() =
+    fun `V095 through V098 leave fixed table capacity price and historical booking unchanged`() =
         databaseAt("94") { source ->
             val fixture = prepare(source)
             source.connection.use { connection ->
@@ -224,7 +233,26 @@ open class GuestDepositRulesRoutesTest : GuestCabinetRoutesFixture() {
                         assertEquals(1, statement.executeUpdate())
                     }
             }
-            upgradeClubFixture(source)
+            val dialect =
+                source.connection.use {
+                    if (it.metaData.databaseProductName == "PostgreSQL") "postgresql" else "h2"
+                }
+            assertEquals(3, migrateBookingRulesFixture(source, dialect, "97"))
+            val historical = "SELECT min_deposit FROM bookings WHERE guest_name='Сохранённая бронь'"
+            val amount = source.scalar(historical)
+            assertEquals(1, migrateBookingRulesFixture(source, dialect))
+            assertEquals(0, migrateBookingRulesFixture(source, dialect))
+            assertEquals(amount, source.scalar(historical))
+            source.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    assertFailsWith<SQLException> {
+                        statement.executeUpdate("UPDATE tables SET recommended_capacity=capacity+1")
+                    }
+                    assertFailsWith<SQLException> {
+                        statement.executeUpdate("UPDATE tables SET staff_capacity=capacity-1")
+                    }
+                }
+            }
             assertEquals(
                 "1",
                 source.scalar(
@@ -244,6 +272,7 @@ open class GuestDepositRulesRoutesTest : GuestCabinetRoutesFixture() {
                         .jsonArray
                 val table = tables.last().jsonObject
                 assertEquals("6", table.string("capacity"))
+                assertEquals("6", table.string("recommendedCapacity"))
                 val deposit = table.getValue("depositRule").jsonObject
                 assertEquals("FIXED", deposit.string("mode"))
                 assertEquals("800000", deposit.string("baseMinor"))

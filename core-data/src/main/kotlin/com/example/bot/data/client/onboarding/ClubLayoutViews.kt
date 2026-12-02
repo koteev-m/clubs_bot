@@ -38,7 +38,7 @@ internal class ClubLayoutViews(
                 "SELECT ht.*,hz.id AS zone_record_id,bt.min_deposit AS booking_min_deposit," +
                     "bt.active AS booking_active," +
                     "CASE WHEN bt.table_number=ht.table_number AND bt.capacity=ht.capacity " +
-                    "THEN bt.id END AS verified_table_id$depositRuleColumn " +
+                    "THEN bt.id END AS verified_table_id$depositRuleColumn" + sql.capacityColumns("bt") + " " +
                     "FROM hall_tables ht LEFT JOIN hall_zones hz ON hz.hall_id=ht.hall_id AND hz.zone_id=ht.zone_id " +
                     "LEFT JOIN tables bt ON bt.id=ht.booking_table_id AND bt.club_id=ht.booking_club_id " +
                     "WHERE ht.hall_id=?" + (if (preview) "" else " AND ht.is_active=TRUE") +
@@ -94,6 +94,11 @@ internal class ClubLayoutViews(
             put("tableNumber", table.long("table_number"))
             put("label", table.getValue("label"))
             put("capacity", table.long("capacity"))
+            if (!preview && sql.bookingCapacityPresent) {
+                val limits = table.bookingCapacity()
+                put("recommendedCapacity", limits.recommended)
+                put("staffCapacity", limits.staff)
+            }
             put("bookingLinked", table["booking_table_id"] != null)
             put("placed", table.placed())
             if (!preview) {

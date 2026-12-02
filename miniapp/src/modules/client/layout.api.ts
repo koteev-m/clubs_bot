@@ -17,6 +17,8 @@ export interface ClientLayoutTable {
   tableNumber: number;
   label: string;
   capacity: number;
+  recommendedCapacity?: number;
+  staffCapacity?: number;
   zoneId?: string | null;
   bookingDeposit?: string | null;
   depositRule?: DepositRule;
@@ -519,7 +521,7 @@ export function createClientLayoutApi(
   return {
     halls,
     editor,
-    updateDeposit: (hallId: string, tableId: string, fields: { capacity?: number; depositRule: DepositRule | null; nightId?: string }) =>
+    updateDeposit: (hallId: string, tableId: string, fields: { capacity?: number; recommendedCapacity?: number; staffCapacity?: number; depositRule: DepositRule | null; nightId?: string }) =>
       patchTable(hallId, tableId, fields),
     zones: {
       create: (

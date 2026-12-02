@@ -184,7 +184,9 @@ internal class ClubNightDeskView(
             val tables =
                 sql.rows(
                     "SELECT ht.id,ht.label,ht.table_number,ht.capacity,ht.booking_club_id,ht.booking_table_id," +
-                        "ht.x,ht.y,ht.is_placed,t.id AS verified_table_id,t.active AS booking_active,t.min_deposit " +
+                        "ht.x,ht.y,ht.is_placed,t.id AS verified_table_id,t.active AS booking_active,t.min_deposit" +
+                        sql.capacityColumns("t") +
+                        " " +
                         "FROM hall_tables ht " +
                         "LEFT JOIN tables t ON " +
                         "t.id=ht.booking_table_id AND t.club_id=ht.booking_club_id AND t.club_id=? " +
@@ -239,7 +241,10 @@ internal class ClubNightDeskView(
             put("id", row["id"])
             put("number", row.long("table_number"))
             put("label", row["label"])
-            put("capacity", row.long("capacity"))
+            val limits = row.bookingCapacity()
+            put("capacity", limits.guest)
+            put("recommendedCapacity", limits.recommended)
+            put("staffCapacity", limits.staff)
             val applied =
                 if (linked && sql.depositRulesPresent) {
                     BookingDepositRules(sql).applicable(clubId, state.night.id, id).rule

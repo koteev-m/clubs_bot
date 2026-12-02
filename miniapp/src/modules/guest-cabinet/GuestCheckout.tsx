@@ -111,6 +111,8 @@ export function Checkout({
   const instant = choices.length === 1 ? choices[0] : choices.find((entry) => entry === draft.instant);
   const wait = instant && new Date(Math.min(Date.parse(night.endsAt), Date.parse(instant) + hold.retentionMinutes * 60000)).toISOString();
   const capacity = hold.capacity ?? draft.table.capacity;
+  const recommended = hold.recommendedCapacity ?? draft.table.recommendedCapacity ?? capacity;
+  const aboveMaximum = draft.guests > capacity;
   const guests = Number.isInteger(draft.guests) && draft.guests >= 1 && draft.guests <= capacity ? draft.guests : undefined;
   const endDay = localDay(night.endsAt, night.timezone);
   return (
@@ -133,7 +135,7 @@ export function Checkout({
       }}>
         <div className="gc-checkout-fields">
           <label>Гостей
-            <input type="number" required min={1} max={capacity} value={draft.guests || ''} onChange={(event) => save({ ...draft, guests: Number(event.target.value) })} />
+            <input type="number" inputMode="numeric" required min={1} max={capacity} value={draft.guests || ''} onChange={(event) => save({ ...draft, guests: Number(event.target.value) })} />
           </label>
           <label>Время приезда
             <input type="text" required inputMode="numeric" autoComplete="off" placeholder="ЧЧ:ММ" maxLength={5}
@@ -145,6 +147,14 @@ export function Checkout({
             {instant && <span className="gc-muted gc-arrival-date">{dayMonth.format(new Date(localDay(instant, night.timezone) + 'T00:00:00Z'))}</span>}
           </label>
         </div>
+        {aboveMaximum && <div className="gc-individual" role="status">
+          <p>За этим столом можно самостоятельно забронировать до {capacity} мест.</p>
+          <button type="button" className="gc-inline" disabled={busy} onClick={onRelease}>Выбрать другой стол</button>
+          {' · '}<button type="button" className="gc-inline" onClick={contact}>Связаться с клубом</button>
+        </div>}
+        {!!guests && guests > recommended && <p className="gc-muted" role="status">
+          Для комфортной посадки рекомендуем до {recommended} гостей. Вы можете забронировать стол на {guests}.
+        </p>}
         {choices.length > 1 && <label>Уточните дату и время приезда
           <select value={draft.instant} onChange={(event) => save({ ...draft, instant: event.target.value })}>
             <option value="">Выберите один вариант</option>

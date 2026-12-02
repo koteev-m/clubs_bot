@@ -53,8 +53,20 @@ internal class ClubLayoutTables(
         body: JsonObject,
     ): Long {
         if ("nightId" in body) return updateNightDeposit(clubId, hallId, body)
-        body.only(TABLE_FIELDS + HALL_FIELDS + listOf("tableId", "zoneId", "depositRule"))
-        if (TABLE_FIELDS.none { it in body } && "zoneId" !in body && "depositRule" !in body) fail("validation_error")
+        body.only(
+            TABLE_FIELDS + HALL_FIELDS +
+                listOf("tableId", "zoneId", "depositRule", "recommendedCapacity", "staffCapacity"),
+        )
+        if ((
+                TABLE_FIELDS + CAPACITY_FIELDS +
+                    listOf(
+                        "zoneId",
+                        "depositRule",
+                    )
+            ).none(body::containsKey)
+        ) {
+            fail("validation_error")
+        }
         val id = body.id("tableId")
         val old =
             sql.row("SELECT * FROM hall_tables WHERE id=? AND hall_id=? AND is_active=TRUE", id, hallId)
@@ -73,14 +85,29 @@ internal class ClubLayoutTables(
         val capacity = if ("capacity" in body) body.capacity(maxCapacity) else old.long("capacity").toInt()
         if (number.toLong() != old.long("table_number")) requireFreeNumber(clubId, number, id, bookingId)
         if (bookingId == null) {
-            if ("minDeposit" in body || "depositRule" in body) fail("table_link_required")
+            if ((
+                    CAPACITY_FIELDS +
+                        listOf(
+                            "minDeposit",
+                            "depositRule",
+                        )
+                ).any(body::containsKey)
+            ) {
+                fail("table_link_required")
+            }
             sql.update("UPDATE hall_tables SET table_number=?,capacity=? WHERE id=?", number, capacity, id)
         } else {
-            if (capacity < old.long("capacity")) requireCapacity(clubId, bookingId, capacity)
             updateBooking(clubId, bookingId, number, capacity, body)
             if (sql.depositRulesPresent) {
-                validateNightCapacity(clubId, bookingId, capacity)
-                updateDepositRule(clubId, id, bookingId, capacity, body)
+                val limits =
+                    sql
+                        .row(
+                            "SELECT capacity" + sql.capacityColumns("tables") + " FROM tables WHERE id=? AND club_id=?",
+                            bookingId,
+                            clubId,
+                        )?.bookingCapacity() ?: fail("not_found")
+                validateNightCapacity(clubId, bookingId, limits)
+                updateDepositRule(clubId, id, bookingId, limits, body)
             } else if ("depositRule" in body) {
                 fail("invalid_state")
             }
@@ -147,7 +174,8 @@ internal class ClubLayoutTables(
     private fun requireCapacity(
         clubId: Long,
         tableId: Long,
-        capacity: Int,
+        guestCapacity: Int,
+        staffCapacity: Int,
     ) {
         // The caller holds club admission; the row lock also coordinates with canonical booking writers.
         sql.row("SELECT id FROM tables WHERE id=? AND club_id=? FOR UPDATE", tableId, clubId) ?: fail("not_found")
@@ -158,14 +186,14 @@ internal class ClubLayoutTables(
                     "AND b.status IN ('BOOKED','SEATED') AND b.slot_end>? LIMIT 1",
                 clubId,
                 tableId,
-                capacity,
+                staffCapacity,
                 session.now,
             )
         val hold =
             sql.row(
                 "SELECT id FROM booking_holds WHERE table_id=? AND guests_count>? AND expires_at>? LIMIT 1",
                 tableId,
-                capacity,
+                guestCapacity,
                 session.now,
             )
         if (booking != null || hold != null) fail("table_capacity_conflict")
@@ -179,6 +207,14 @@ internal class ClubLayoutTables(
         body: JsonObject,
     ) {
         // The FK updates the layout projection when its authoritative booking fields change.
+        if (sql.bookingCapacityPresent) {
+            updateCapacity(clubId, bookingId, number, capacity, body)
+            return
+        }
+        if (CAPACITY_FIELDS.any(body::containsKey)) fail("validation_error")
+        val before =
+            sql.row("SELECT capacity FROM tables WHERE id=? AND club_id=?", bookingId, clubId) ?: fail("not_found")
+        if (capacity < before.long("capacity")) requireCapacity(clubId, bookingId, capacity, capacity)
         if ("minDeposit" in body && !sql.depositRulesPresent) {
             sql.update(
                 "UPDATE tables SET table_number=?,capacity=?,min_deposit=? WHERE id=? AND club_id=?",
@@ -199,22 +235,88 @@ internal class ClubLayoutTables(
         }
     }
 
+    private fun updateCapacity(
+        clubId: Long,
+        bookingId: Long,
+        number: Int,
+        capacity: Int,
+        body: JsonObject,
+    ) {
+        if ((CAPACITY_FIELDS + listOf("tableNumber", "capacity")).none(body::containsKey)) return
+        val row =
+            sql.row(
+                "SELECT capacity,recommended_capacity,staff_capacity FROM tables WHERE club_id=? AND id=? FOR UPDATE",
+                clubId,
+                bookingId,
+            ) ?: fail("not_found")
+        val before = row.bookingCapacity()
+        val recommended =
+            if ("recommendedCapacity" in body) {
+                body.capacityValue("recommendedCapacity")
+            } else {
+                row["recommended_capacity"]?.toInt() ?: capacity
+            }
+        val staff =
+            if ("staffCapacity" in body) {
+                body.capacityValue("staffCapacity")
+            } else {
+                row["staff_capacity"]?.toInt() ?: capacity
+            }
+        if (recommended !in 1..capacity || staff !in capacity..MAX_BOOKING_CAPACITY) fail("validation_error")
+        if (capacity < before.guest || staff < before.staff) requireCapacity(clubId, bookingId, capacity, staff)
+        sql.update(
+            "UPDATE tables SET table_number=?,capacity=?,recommended_capacity=?,staff_capacity=? " +
+                "WHERE id=? AND club_id=?",
+            number,
+            capacity,
+            recommended.takeUnless { it == capacity },
+            staff.takeUnless { it == capacity },
+            bookingId,
+            clubId,
+        )
+        if (BookingCapacity(capacity, recommended, staff) != before) {
+            val client = session.requireClubGrant(clubId)
+            session.audit(
+                "client.club.table.capacity",
+                client,
+                bookingId,
+                1,
+                buildJsonObject {
+                    put("previousRecommendedCapacity", before.recommended)
+                    put("previousGuestCapacity", before.guest)
+                    put("previousStaffCapacity", before.staff)
+                    put("recommendedCapacity", recommended)
+                    put("guestCapacity", capacity)
+                    put("staffCapacity", staff)
+                },
+            )
+        }
+    }
+
+    private fun JsonObject.capacityValue(name: String): Int =
+        optionalCount(name, MAX_BOOKING_CAPACITY) ?: fail("validation_error")
+
     private fun updateDepositRule(
         clubId: Long,
         physicalId: Long,
         bookingId: Long,
-        capacity: Int,
+        limits: BookingCapacity,
         body: JsonObject,
     ) {
         val previous = rules.ordinary(bookingId)
         val next =
             when {
-                "depositRule" in body && "minDeposit" !in body -> BookingDepositRule.parse(body.rule(), capacity)
+                "depositRule" in body && "minDeposit" !in body ->
+                    BookingDepositRule.parse(
+                        body.rule(),
+                        limits.guest,
+                        limits.staff,
+                    )
                 "depositRule" in body -> fail("validation_error")
                 "minDeposit" in body -> previous.copy(baseMinor = body.deposit().movePointRight(2).longValueExact())
                 else -> previous
             }
-        BookingDepositRule.parse(next.view(), capacity)
+        BookingDepositRule.parse(next.view(), limits.guest, limits.staff)
         if (next == previous) return
         sql.update(
             "UPDATE tables SET min_deposit=?,deposit_rule=? WHERE id=? AND club_id=?",
@@ -243,8 +345,10 @@ internal class ClubLayoutTables(
         val nightId = body.id("nightId")
         val table =
             sql.row(
-                "SELECT ht.booking_table_id,ht.capacity FROM hall_tables ht JOIN client_working_tables w " +
+                "SELECT ht.booking_table_id,bt.capacity" + sql.capacityColumns("bt") +
+                    " FROM hall_tables ht JOIN client_working_tables w " +
                     "ON w.table_id=ht.booking_table_id AND w.club_id=ht.booking_club_id " +
+                    "JOIN tables bt ON bt.id=w.table_id AND bt.club_id=w.club_id " +
                     "WHERE ht.id=? AND ht.hall_id=? AND ht.booking_club_id=? AND ht.is_active=TRUE",
                 physicalId,
                 hallId,
@@ -264,7 +368,7 @@ internal class ClubLayoutTables(
             ) {
                 null
             } else {
-                BookingDepositRule.parse(body.rule(), table.long("capacity").toInt())
+                table.bookingCapacity().let { BookingDepositRule.parse(body.rule(), it.guest, it.staff) }
             }
         if (next == previous) return physicalId
         sql.update(
@@ -296,7 +400,7 @@ internal class ClubLayoutTables(
     private fun validateNightCapacity(
         clubId: Long,
         tableId: Long,
-        capacity: Int,
+        limits: BookingCapacity,
     ) {
         sql
             .rows(
@@ -306,7 +410,11 @@ internal class ClubLayoutTables(
                 tableId,
                 session.now,
             ).forEach {
-                BookingDepositRule.parse(BookingDepositRule.stored(checkNotNull(it["deposit_rule"])).view(), capacity)
+                BookingDepositRule.parse(
+                    BookingDepositRule.stored(checkNotNull(it["deposit_rule"])).view(),
+                    limits.guest,
+                    limits.staff,
+                )
             }
     }
 
@@ -429,6 +537,7 @@ internal class ClubLayoutTables(
         const val MAX_LEGACY_CAPACITY = 100
         const val LEGACY_COORDINATE = 0.5
         val DEPOSIT = Regex("[0-9]{1,10}(\\.[0-9]{1,2})?")
+        val CAPACITY_FIELDS = listOf("recommendedCapacity", "staffCapacity")
         val TABLE_FIELDS = listOf("tableNumber", "label", "capacity", "minDeposit", "x", "y")
         val HALL_FIELDS = listOf("hallId", "expectedVersion")
     }

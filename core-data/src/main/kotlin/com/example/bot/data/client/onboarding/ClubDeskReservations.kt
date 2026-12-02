@@ -149,9 +149,15 @@ internal class ClubDeskReservations(
             } else {
                 previous ?: fail("validation_error")
             }
-        if (agreed != previous) {
-            val minimum =
-                maxOf(state.deposit(table).rule.baseMinor, checkNotNull(booking["min_deposit"]).depositMinor())
+        val oldGuests = booking["guests_count"]?.toInt()
+        val guests = if ("guests" in body) plannedGuests(body) else oldGuests
+        val unchanged = oldGuests.takeIf { agreed == previous }
+        table.limits.checkStaff(guests, body, unchanged)
+        val exceptionChanged = guests != unchanged && (guests ?: 0) > table.capacity
+        if (agreed != previous || exceptionChanged) {
+            val rule = state.deposit(table).rule
+            val pricedGuests = guests.takeIf { (guests ?: 0) > table.capacity }
+            val minimum = maxOf(rule.minimum(pricedGuests), checkNotNull(booking["min_deposit"]).depositMinor())
             if (agreed < minimum) fail("validation_error")
         }
         val originalSource = DeskBookingSource.from(booking)
@@ -173,7 +179,6 @@ internal class ClubDeskReservations(
         val phone = if (phoneChanged) newPhone.takeIf { protectedPhone == null } else booking["phone_e164"]
         val encryptedPhone = if (phoneChanged) protectedPhone?.encrypted else booking["encrypted_phone"]
         val phoneHash = if (phoneChanged) protectedPhone?.hash else booking["phone_hash"]
-        val guests = if ("guests" in body) plannedGuests(table, body) else booking["guests_count"]?.toInt()
         val arrival =
             if ("arrivalBy" in
                 body
@@ -214,6 +219,7 @@ internal class ClubDeskReservations(
             bookingId = id,
             auditDetails =
                 buildJsonObject {
+                    table.limits.audit(this, guests, unchanged)
                     source.audit(originalSource).forEach { (key, value) -> put(key, value) }
                     if (agreed != previous) {
                         put("previousBookingDepositMinor", previous?.toString())
@@ -230,13 +236,18 @@ internal class ClubDeskReservations(
         booking: DbRow,
         fields: Set<String>,
     ): DeskResult {
-        body.only(fields + setOf("destinationTableId", "arrivalBy"))
+        body.only(fields + setOf("destinationTableId", "arrivalBy", CAPACITY_CONFIRMATION))
         val destination = if (body["destinationTableId"] == null) table else state.table(body.id("destinationTableId"))
         val originalArrival = booking["arrival_by"]?.let { booking.instant("arrival_by") }
         val newArrival = if (body["arrivalBy"] == null) originalArrival else arrival(body) ?: fail("validation_error")
         if (destination == table && originalArrival == newArrival) fail("validation_error")
+        val guests = booking["guests_count"]?.toInt()
         if (destination != table) {
-            if (booking["guests_count"]?.toInt()?.let { it > destination.capacity } == true) fail("validation_error")
+            destination.limits.checkStaff(guests, body)
+            if (guests != null && guests > destination.capacity) {
+                val agreed = booking["staff_booking_deposit_minor"]?.toLong() ?: fail("validation_error")
+                if (agreed < state.deposit(destination).rule.minimum(guests)) fail("validation_error")
+            }
             state.requireAvailable(destination)
         }
         sql.update(
@@ -252,6 +263,7 @@ internal class ClubDeskReservations(
             bookingId = id,
             auditDetails =
                 buildJsonObject {
+                    if (destination != table) destination.limits.audit(this, guests)
                     put("fromTableId", table.physicalId.toString())
                     put("toTableId", destination.physicalId.toString())
                     put("fromArrivalBy", originalArrival?.toString())
@@ -300,7 +312,8 @@ internal class ClubDeskReservations(
         state.requireAvailable(table)
         val name = body.text("guestName", MAX_GUEST_NAME, required = true)
         val phone = phone(body)
-        val count = plannedGuests(table, body)
+        val count = plannedGuests(body)
+        table.limits.checkStaff(count, body)
         val deposit = state.deposit(table)
         val minimum = deposit.rule.minimum(count)
         val agreed = body.bookingDepositMinor()
@@ -341,15 +354,13 @@ internal class ClubDeskReservations(
             auditDetails =
                 buildJsonObject {
                     put(BOOKING_DEPOSIT_FIELD, agreed.toString())
+                    table.limits.audit(this, count)
                     if (source.channel != null) source.audit(null).forEach { (key, value) -> put(key, value) }
                 },
         )
     }
 
-    private fun plannedGuests(
-        table: DeskTable,
-        body: JsonObject,
-    ): Int? = body.optionalCount("guests", minOf(MAX_BOOKING_GUESTS, table.capacity))
+    private fun plannedGuests(body: JsonObject): Int? = body.optionalCount("guests", MAX_BOOKING_CAPACITY)
 
     private fun phone(body: JsonObject): String? =
         body.text("phone", MAX_PHONE).ifBlank { null }?.also {
@@ -442,7 +453,17 @@ internal class ClubDeskReservations(
         private const val BOOKING_DEPOSIT_FIELD = "bookingDepositMinor"
         private val BOOKING_DEPOSIT_MINOR = Regex("0|[1-9][0-9]{0,11}")
         private val BOOKING_DETAILS =
-            setOf("guestName", "phone", "guests", "arrivalBy", "note", BOOKING_DEPOSIT_FIELD, "source", "promoterId")
+            setOf(
+                "guestName",
+                "phone",
+                "guests",
+                "arrivalBy",
+                "note",
+                BOOKING_DEPOSIT_FIELD,
+                "source",
+                "promoterId",
+                CAPACITY_CONFIRMATION,
+            )
         private val BASE = setOf("action", "nightId", "tableId")
         val actions =
             setOf(
@@ -460,6 +481,5 @@ internal class ClubDeskReservations(
 }
 
 internal const val DESK_NOTE_LENGTH = 500
-private const val MAX_BOOKING_GUESTS = 50
 private const val MAX_GUEST_NAME = 160
 private const val MAX_PHONE = 16

@@ -255,6 +255,8 @@ internal class ClubNightDesk(
         state.requireAvailable(table, booking?.get("id"))
         val bookingId = booking?.get("id")?.let(UUID::fromString)
         val mode = body.string("mode")?.takeIf { it in setOf("DEPOSIT", "BILL", "CLUB") } ?: fail("validation_error")
+        val guests = body.optionalCount("guests", maxOf(MAX_BOOKING_CAPACITY, table.capacity))
+        table.limits.checkStaff(guests, body)
         val payment = initialPayment(client, state, bookingId, mode, body)
         val id =
             sql.insert(
@@ -269,7 +271,7 @@ internal class ClubNightDesk(
                 body.text("note", DESK_NOTE_LENGTH).ifBlank { null },
                 bookingId,
                 mode,
-                body.optionalCount("guests", table.capacity),
+                guests,
             )
         if (bookingId != null) {
             sql.update(
@@ -281,7 +283,12 @@ internal class ClubNightDesk(
         }
         booking?.let { DeskBookingAdmission(state).linkSeat(it) }
         val operation = payment?.let { state.ledger.record(table.bookingId, id, bookingId, it, topUp = false) }
-        return DeskResult(id, operation, bookingId)
+        return DeskResult(
+            id,
+            operation,
+            bookingId,
+            auditDetails = buildJsonObject { table.limits.audit(this, guests) },
+        )
     }
 
     private fun initialPayment(
@@ -394,7 +401,9 @@ internal class ClubNightDesk(
                 "WHERE n.client_id=? AND n.club_id=? AND n.status='SCHEDULED'"
         val SESSION_FIELDS = setOf("action", "nightId", "tableId", "sessionId", "expectedLastSessionId")
         val PAYMENT_FIELDS = setOf("amountMinor", "method", "cashMinor", "categoryVersion", "extras")
-        val SEAT_FIELDS = (SESSION_FIELDS - "sessionId") + setOf("bookingId", "mode", "guests", "note") + PAYMENT_FIELDS
+        val SEAT_FIELDS =
+            (SESSION_FIELDS - "sessionId") + setOf("bookingId", "mode", "guests", "note", CAPACITY_CONFIRMATION) +
+                PAYMENT_FIELDS
     }
 }
 

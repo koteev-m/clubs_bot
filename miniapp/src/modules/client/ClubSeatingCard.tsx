@@ -24,6 +24,8 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
   const [version, setVersion] = useState('');
   const [categoryVersion, setCategoryVersion] = useState('');
   const [guests, setGuests] = useState(String(seating.details.guests ?? ''));
+  const [capacityConfirmed, confirmCapacity] = useState(false);
+  const aboveGuestMaximum = Number(guests) > seating.capacity && Number(guests) !== seating.details.guests;
   const [note, setNote] = useState(seating.details.note ?? '');
   const [promoter, setPromoter] = useState(seating.details.promoterId ?? '');
   const [total, setTotal] = useState('');
@@ -48,6 +50,7 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
   function open(next: 'details' | SeatingPayment) {
     setProblem('');
     setReason('');
+    confirmCapacity(false);
     setVersion(next === 'details' ? seating.version : next.version);
     setCategoryVersion(view.categories.version);
     if (next === 'details') {
@@ -76,9 +79,19 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
       nightId: view.night.id, tableId: seating.tableId, sessionId: seating.id, reason: reason.trim(),
     };
     if (editor === 'details') {
+      if (guests && (!/^[0-9]+$/.test(guests) || Number(guests) < 1 ||
+        (Number(guests) !== seating.details.guests && Number(guests) > (seating.staffCapacity ?? seating.capacity)))) {
+        setProblem('Проверьте фактическое число гостей.');
+        return;
+      }
+      if (aboveGuestMaximum && !capacityConfirmed) {
+        setProblem('Подтвердите размещение сверх гостевого максимума.');
+        return;
+      }
       record({
         ...subject, action: 'correct_seating', expectedVersion: version,
         guests: guests ? Number(guests) : null, note, promoterId: promoter || null,
+        ...(aboveGuestMaximum ? { capacityExceptionConfirmed: true } : {}),
       });
       close();
       return;
@@ -123,8 +136,13 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
       <strong>{editor === 'details' ? 'Изменить посадку' : 'Исправить записанное поступление'}</strong>
       {editor === 'details' ? <>
         <label className="ob-field">Фактическое число гостей
-          <input type="number" min="1" max={seating.capacity} value={guests} onChange={(e) => setGuests(e.target.value)} />
+          <input type="number" inputMode="numeric" min="1" value={guests}
+            onChange={(e) => { setGuests(e.target.value); confirmCapacity(false); }} />
         </label>
+        {aboveGuestMaximum && <label className="ob-check">
+          <input type="checkbox" checked={capacityConfirmed} onChange={(event) => confirmCapacity(event.target.checked)} />
+          Подтверждаю размещение сверх гостевого максимума
+        </label>}
         <label className="ob-field">Источник посадки
           <select value={promoter} onChange={(e) => setPromoter(e.target.value)}>
             <option value="">От клуба</option>

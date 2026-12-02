@@ -8,11 +8,13 @@
   --gc-accent: var(--tg-theme-button-color, #5665d5);
   --gc-button-text: var(--tg-theme-button-text-color, #fff);
   --gc-line: color-mix(in srgb, var(--gc-text) 19%, transparent);
+  --gc-nav-bottom-inset: max(8px, calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) +
+    var(--tg-content-safe-area-inset-bottom, 0px)));
   min-height: 100dvh;
   background: var(--gc-bg);
   color: var(--gc-text);
   padding: max(12px, env(safe-area-inset-top), var(--tg-content-safe-area-inset-top, 0px))
-    max(14px, env(safe-area-inset-right)) calc(86px + env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-right)) calc(78px + var(--gc-nav-bottom-inset))
     max(14px, env(safe-area-inset-left));
   overflow-wrap: break-word;
   line-height: 1.45;
@@ -45,7 +47,7 @@
 .gc-shell dl { margin: 0; }
 .gc-shell dt { color: var(--gc-muted); }
 .gc-shell dd { margin: 0; }
-.gc-nav { position: fixed; z-index: 2; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--gc-card); border-top: 1px solid var(--gc-line); padding: 5px max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom), var(--tg-content-safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left)); }
+.gc-nav { position: fixed; z-index: 2; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--gc-card); border-top: 1px solid var(--gc-line); padding: 5px max(8px, env(safe-area-inset-right)) var(--gc-nav-bottom-inset) max(8px, env(safe-area-inset-left)); }
 .gc-nav button { display: grid; justify-items: center; align-content: center; font-size: .85rem; min-height: 50px; border-radius: 9px; }
 .gc-nav button[aria-current] { background: var(--gc-line); font-weight: 700; }
 .gc-nav svg { width: 19px; height: 19px; }

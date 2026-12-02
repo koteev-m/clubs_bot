@@ -78,6 +78,7 @@ type Draft = {
   amount: string;
   extras: Record<string, string>;
   guests: string;
+  capacityConfirmed?: boolean;
   note: string;
 };
 type Props = {
@@ -670,7 +671,7 @@ function NightDesk({
   }
 
   function set<K extends keyof Draft>(key: K, value: Draft[K]) {
-    setDraft((current) => current && { ...current, [key]: value });
+    setDraft((current) => current && { ...current, ...(key === 'guests' ? { capacityConfirmed: false } : {}), [key]: value });
   }
   const latestTable = view?.halls
     .find(({ id }) => id === draft?.hall.id)
@@ -731,7 +732,7 @@ function NightDesk({
         if (
           !/^\d{1,3}$/.test(draft.guests) ||
           Number(draft.guests) < 1 ||
-          Number(draft.guests) > table.capacity
+          Number(draft.guests) > (latestTable?.staffCapacity ?? latestTable?.capacity ?? table.capacity)
         ) {
           setProblem(
             'Укажите фактическое число гостей или оставьте поле пустым.',
@@ -739,6 +740,13 @@ function NightDesk({
           return;
         }
         body.guests = Number(draft.guests);
+        if (body.guests > (latestTable?.capacity ?? table.capacity)) {
+          if (!draft.capacityConfirmed) {
+            setProblem('Подтвердите размещение сверх гостевого максимума.');
+            return;
+          }
+          body.capacityExceptionConfirmed = true;
+        }
       }
       if (draft.note.trim()) body.note = draft.note.trim();
     }
@@ -909,6 +917,37 @@ function NightDesk({
       .find(({ table }) => table.id === outcome.receipt.tableId && table.status === 'free' && !table.salesStopped)
     : undefined;
   const showingForm = formVisible && Boolean(draft || bookingDraft);
+  const compactBooking = formVisible && (bookingDraft?.action === 'create_booking' || bookingDraft?.action === 'update_booking');
+  useEffect(() => {
+    const scroll = content.current;
+    if (!compactBooking || !scroll) return;
+    let frame = 0;
+    const revealField = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const field = document.activeElement;
+        if (!(field instanceof HTMLElement) || !field.matches('input, select, textarea') || !scroll.contains(field)) return;
+        const viewport = scroll.getBoundingClientRect();
+        const bounds = field.getBoundingClientRect();
+        const offsetTop = window.visualViewport?.offsetTop ?? 0;
+        const top = Math.max(viewport.top, offsetTop);
+        const bottom = Math.min(viewport.bottom, offsetTop + (window.visualViewport?.height ?? window.innerHeight));
+        if (bounds.bottom > bottom - 12) scroll.scrollTop += bounds.bottom - bottom + 12;
+        else if (bounds.top < top + 12) scroll.scrollTop -= top + 12 - bounds.top;
+      });
+    };
+    scroll.addEventListener('focusin', revealField);
+    window.addEventListener('resize', revealField);
+    window.visualViewport?.addEventListener('resize', revealField);
+    window.visualViewport?.addEventListener('scroll', revealField);
+    return () => {
+      cancelAnimationFrame(frame);
+      scroll.removeEventListener('focusin', revealField);
+      window.removeEventListener('resize', revealField);
+      window.visualViewport?.removeEventListener('resize', revealField);
+      window.visualViewport?.removeEventListener('scroll', revealField);
+    };
+  }, [compactBooking]);
   const nightOptions = tab === 'finance' ? view?.recentNights ?? [] : view?.upcomingNights ?? [];
   const canPick = Boolean(view?.night && !view.blocked && permits(view, permissions.seat));
   const showQuickSeat = tab === 'shift' && canPick && !showingForm && !bookingId;
@@ -929,9 +968,9 @@ function NightDesk({
     </section>
   );
   return (
-    <section className="night-desk night-workspace" aria-label="Рабочая ночь">
-      <WorkspaceHeader name={profile.name} view={view} timezone={profile.timezone}
-        menu={[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} />
+    <section className={'night-desk night-workspace' + (compactBooking ? ' night-workspace-booking' : '')} aria-label="Рабочая ночь">
+      {!compactBooking && <WorkspaceHeader name={profile.name} view={view} timezone={profile.timezone}
+        menu={[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} />}
       <div className="night-work-content" ref={content}>
       <RemoteState {...remote} />
       {remote.revalidating && (
@@ -1011,6 +1050,7 @@ function NightDesk({
       {formVisible && draft && (
         <DeskForm
           draft={draft}
+          latestTable={latestTable}
           set={set}
           heading={formAnchor}
           canRecordDeposit={Boolean(view && permits(view, permissions.deposit))}
@@ -1033,6 +1073,7 @@ function NightDesk({
       )}
       {formVisible && bookingDraft && (
         <BookingForm
+          clubName={profile.name}
           draft={bookingDraft}
           view={view}
           timezone={profile.timezone}
@@ -1239,7 +1280,7 @@ function NightDesk({
         </>
       )}
       </div>
-      <footer className="night-work-footer">
+      {!compactBooking && <footer className="night-work-footer">
         {(showQuickBooking || showQuickSeat) && <div className="night-work-quick-actions">
           {showQuickBooking && <button type="button" className="ob-button" onClick={() => returnToTables('booking')}
             disabled={!canNavigate || dirty}><CalendarPlus size={18} aria-hidden="true" /> Новая бронь</button>}
@@ -1249,13 +1290,14 @@ function NightDesk({
           </button>}
         </div>}
         <WorkspaceNavigation tab={tab} finance={tableMoney || canSeeReports} select={chooseTab} />
-      </footer>
+      </footer>}
     </section>
   );
 }
 
 function DeskForm({
   draft,
+  latestTable,
   canRecordDeposit,
   canReadPayments,
   frozen,
@@ -1273,6 +1315,7 @@ function DeskForm({
   close,
 }: {
   draft: Draft;
+  latestTable?: Table;
   canRecordDeposit: boolean;
   canReadPayments: boolean;
   frozen: boolean;
@@ -1290,6 +1333,7 @@ function DeskForm({
   close: () => void;
 }) {
   const money = needsMoney(draft);
+  const capacityTable = latestTable ?? draft.table;
   const { amount, remaining, extraTotal, extraValid } = getAllocation(draft);
   const split = splitTender(draft, amount);
   const allocationError =
@@ -1507,11 +1551,17 @@ function DeskForm({
               <input
                 type="number"
                 min={1}
-                max={Math.min(999, draft.table.capacity)}
+                inputMode="numeric"
+                max={capacityTable.staffCapacity ?? capacityTable.capacity}
                 value={draft.guests}
                 onChange={(event) => set('guests', event.target.value)}
               />
             </label>
+            {Number(draft.guests) > capacityTable.capacity && <label className="ob-check">
+              <input type="checkbox" checked={Boolean(draft.capacityConfirmed)}
+                onChange={(event) => set('capacityConfirmed', event.target.checked)} />
+              Подтверждаю размещение сверх гостевого максимума
+            </label>}
             <label className="ob-field">
               Комментарий
               <textarea

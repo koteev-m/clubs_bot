@@ -106,7 +106,7 @@ internal class GuestCheckout(
         if (!night.working.available(table, request.holdId)) fail("table_not_available")
         val deposit = night.working.deposit(table)
         val minimum = deposit.rule.minimum(request.guests)
-        if (request.depositVersion != deposit.quote(table.capacity).string("version") ||
+        if (request.depositVersion != deposit.quote(table.limits).string("version") ||
             request.expectedDepositMinor != minimum
         ) {
             fail("deposit_changed")
@@ -190,7 +190,8 @@ internal class GuestCheckout(
                     .toPlainString(),
             )
             put("capacity", table.capacity)
-            put("depositRule", deposit.quote(table.capacity))
+            put("recommendedCapacity", table.limits.recommended)
+            put("depositRule", deposit.quote(table.limits))
             put("retentionMinutes", long("guest_retention_minutes"))
             put("night", night.view())
         }
