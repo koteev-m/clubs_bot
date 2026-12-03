@@ -308,15 +308,15 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
   );
 
   const hallForm = (
-        <section className="rounded-lg bg-white p-4 shadow-sm">
+        <section className="rounded-lg bg-surface p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-gray-900">
+            <h2 className="text-base font-semibold text-ink">
               {formTitle}
             </h2>
             {formMode === 'edit' && (
               <button
                 type="button"
-                className="text-sm text-blue-600"
+                className="text-sm text-accent"
                 onClick={handleReset}
                 disabled={busy}
               >
@@ -326,12 +326,12 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
           </div>
           <div className="mt-4 space-y-3">
             <div>
-              <label htmlFor="hall-name" className="text-sm text-gray-600">
+              <label htmlFor="hall-name" className="text-sm text-muted">
                 Название
               </label>
               <input
                 id="hall-name"
-                className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm"
                 value={form.name}
                 onChange={(event) =>
                   setForm((prev) => ({ ...prev, name: event.target.value }))
@@ -339,20 +339,20 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                 disabled={busy}
               />
               {fieldErrors.name && (
-                <p className="mt-1 text-xs text-red-500">{fieldErrors.name}</p>
+                <p className="mt-1 text-xs text-danger">{fieldErrors.name}</p>
               )}
             </div>
             {!clientMode && (
               <div>
                 <label
                   htmlFor="hall-geometry"
-                  className="text-sm text-gray-600"
+                  className="text-sm text-muted"
                 >
                   JSON схемы
                 </label>
                 <textarea
                   id="hall-geometry"
-                  className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm"
                   rows={4}
                   value={form.geometryJson}
                   onChange={(event) =>
@@ -369,14 +369,14 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                   }
                 />
                 {fieldErrors.geometryJson && (
-                  <p className="mt-1 text-xs text-red-500">
+                  <p className="mt-1 text-xs text-danger">
                     {fieldErrors.geometryJson}
                   </p>
                 )}
               </div>
             )}
             {!clientMode && formMode === 'create' && (
-              <label className="flex items-center gap-2 text-sm text-gray-600">
+              <label className="flex items-center gap-2 text-sm text-muted">
                 <input
                   type="checkbox"
                   checked={form.isActive}
@@ -392,11 +392,11 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
               </label>
             )}
             {fieldErrors.payload && (
-              <p className="text-xs text-red-500">{fieldErrors.payload}</p>
+              <p className="text-xs text-danger">{fieldErrors.payload}</p>
             )}
             <button
               type="button"
-              className="mt-2 w-full rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              className="mt-2 w-full rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
               onClick={handleSubmit}
               disabled={busy}
             >
@@ -412,7 +412,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
         {!clientMode && (
           <button
             type="button"
-            className="text-sm text-blue-600"
+            className="text-sm text-accent"
             onClick={back}
             disabled={busy}
           >
@@ -422,7 +422,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
         {!clientMode && (
           <button
             type="button"
-            className="text-sm text-blue-600"
+            className="text-sm text-accent"
             onClick={() => {
               if (leave()) reload();
             }}
@@ -435,21 +435,21 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
 
       {!clientMode && !readOnly && hallForm}
 
-      <section className="rounded-lg bg-white p-4 shadow-sm">
+      <section className="rounded-lg bg-surface p-4 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">
+          <h2 className="text-base font-semibold text-ink">
             {clientMode ? 'Залы' : `Залы клуба #${clubId}`}
           </h2>
         </div>
         {listStatus === 'loading' && (
-          <p className="mt-4 text-sm text-gray-500">Загрузка...</p>
+          <p className="mt-4 text-sm text-muted">Загрузка...</p>
         )}
         {listStatus === 'error' && (
-          <div className="mt-4 space-y-2 text-sm text-gray-600">
+          <div className="mt-4 space-y-2 text-sm text-muted">
             <p>{errorMessage ?? 'Не удалось загрузить залы'}</p>
             <button
               type="button"
-              className="text-blue-600"
+              className="text-accent"
               onClick={() => {
                 if (leave()) reload();
               }}
@@ -460,7 +460,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
           </div>
         )}
         {listStatus === 'ready' && halls.length === 0 && (
-          <p className="mt-4 text-sm text-gray-500">Залов нет</p>
+          <p className="mt-4 text-sm text-muted">Залов нет</p>
         )}
         {listStatus === 'ready' && halls.length > 0 && (
           <div className="mt-4 space-y-3">
@@ -470,7 +470,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                 className={
                   clientMode
                     ? 'client-hall-card'
-                    : `rounded border p-3 ${hall.isActive ? 'border-green-200 bg-green-50' : 'border-gray-100'}`
+                    : `rounded border p-3 ${hall.isActive ? 'border-success bg-success-soft' : 'border-divider'}`
                 }
               >
                 <div className="flex items-center justify-between">
@@ -478,7 +478,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                     {clientMode ? (
                       <h3 className="client-hall-name">{hall.name}</h3>
                     ) : (
-                      <p className="text-sm font-medium text-gray-900">
+                      <p className="text-sm font-medium text-ink">
                         {hall.name}
                       </p>
                     )}
@@ -486,7 +486,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                       className={
                         clientMode
                           ? 'client-hall-count'
-                          : 'text-xs text-gray-500'
+                          : 'text-xs text-muted'
                       }
                     >
                       {clientMode
@@ -498,8 +498,8 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                     <span
                       className={`rounded-full px-2 py-0.5 text-xs ${
                         hall.isActive
-                          ? 'bg-green-100 text-green-700'
-                          : 'bg-gray-100 text-gray-500'
+                          ? 'bg-success-soft text-success'
+                          : 'bg-tint text-muted'
                       }`}
                     >
                       {hall.isActive ? 'Активный' : 'Неактивный'}
@@ -510,7 +510,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                   {!readOnly && api.makeHallActive && !hall.isActive && (
                     <button
                       type="button"
-                      className="rounded border border-blue-200 px-3 py-1 text-xs text-blue-600"
+                      className="rounded border border-divider px-3 py-1 text-xs text-accent"
                       onClick={() => handleMakeActive(hall.id)}
                       disabled={busy}
                     >
@@ -523,7 +523,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                       className={
                         clientMode
                           ? 'ob-button'
-                          : 'rounded border border-gray-200 px-3 py-1 text-xs text-gray-700'
+                          : 'rounded border border-divider px-3 py-1 text-xs text-ink'
                       }
                       onClick={() => {
                         if (leave()) handleEdit(hall);
@@ -538,7 +538,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                     className={
                       clientMode
                         ? 'po-primary client-hall-open'
-                        : 'rounded border border-blue-200 px-3 py-1 text-xs text-blue-600'
+                        : 'rounded border border-divider px-3 py-1 text-xs text-accent'
                     }
                     onClick={() => {
                       if (leave()) onOpenEditor(hall.id);
@@ -554,7 +554,7 @@ export default function ClubHallsScreen<Id extends LayoutId = number>({
                   {!readOnly && api.deleteHall && (
                     <button
                       type="button"
-                      className="rounded border border-red-200 px-3 py-1 text-xs text-red-600"
+                      className="rounded border border-danger-line px-3 py-1 text-xs text-danger"
                       onClick={() => handleDelete(hall.id)}
                       disabled={busy}
                     >

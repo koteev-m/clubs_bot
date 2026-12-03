@@ -16,14 +16,14 @@ const formatWindow = (windowDays: number) => {
 export default function ProgressCard({ rewards }: { rewards: GuestGamificationReward[] }) {
   if (rewards.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-gray-200 bg-white p-4 text-sm text-gray-500">
+      <div className="rounded-lg border border-dashed border-divider bg-surface p-4 text-sm text-muted">
         Пока нет активных уровней наград.
       </div>
     );
   }
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-4 space-y-3">
+    <div className="rounded-lg border border-divider bg-surface p-4 space-y-3">
       <div className="text-base font-semibold">Следующая награда</div>
       <div className="space-y-3">
         {rewards.map((reward) => {
@@ -34,17 +34,17 @@ export default function ProgressCard({ rewards }: { rewards: GuestGamificationRe
             <div key={`${reward.metricType}-${reward.prize.id}`} className="space-y-2">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-medium text-gray-900">{reward.prize.titleRu}</div>
-                  <div className="text-xs text-gray-500">
+                  <div className="text-sm font-medium text-ink">{reward.prize.titleRu}</div>
+                  <div className="text-xs text-muted">
                     {getMetricLabel(reward.metricType)} {formatWindow(reward.windowDays)}
                   </div>
                 </div>
-                <div className="text-xs text-gray-500">Осталось: {reward.remaining}</div>
+                <div className="text-xs text-muted">Осталось: {reward.remaining}</div>
               </div>
-              <div className="h-2 rounded-full bg-gray-100">
-                <div className="h-2 rounded-full bg-blue-500" style={{ width: `${progress}%` }} />
+              <div className="h-2 rounded-full bg-tint">
+                <div className="h-2 rounded-full bg-info" style={{ width: `${progress}%` }} />
               </div>
-              <div className="text-xs text-gray-500">
+              <div className="text-xs text-muted">
                 Прогресс: {reward.current} из {reward.threshold}
               </div>
             </div>

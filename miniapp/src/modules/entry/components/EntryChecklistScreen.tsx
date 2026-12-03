@@ -55,7 +55,7 @@ export default function EntryChecklistScreen({ clubId, eventId }: EntryChecklist
             <span className="text-sm">{item.text}</span>
           </label>
         ))}
-        {!items.length && <div className="text-sm text-gray-500">Чек-лист пуст.</div>}
+        {!items.length && <div className="text-sm text-muted">Чек-лист пуст.</div>}
       </div>
     </div>
   );

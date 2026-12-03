@@ -16,13 +16,15 @@ import {
   ClubRequestScopeProvider,
   createClubRequestScope,
 } from './clubRequestScope';
-import { dateFormat, formatTime } from './clubNightDesk.types';
-import type { Desk } from './clubNightDesk.types';
+import ClubManagement from './ClubManagement';
+import TableDepositSettings from './TableDepositSettings';
+import './club-management.css';
 import './cabinet.css';
 
-type Section =
+export type Section =
   | 'profile'
   | 'layout'
+  | 'table-conditions'
   | 'calendar'
   | 'booking-rules'
   | 'finance'
@@ -42,7 +44,7 @@ type Section =
 type Props = {
   credential: string;
   id: string;
-  mode?: 'overview' | 'settings' | 'management' | 'management-reports' | 'readiness' | 'choice';
+  mode?: 'table-conditions' | 'overview' | 'settings' | 'management' | 'management-reports' | 'readiness' | 'choice';
   back: (clientId?: string) => void;
   leaveClub?: () => void;
   openClub?: (id: string) => void;
@@ -220,27 +222,6 @@ function HallOverview({
 function hasLimitedFloorSettings(profile: ClubProfile) {
   return profile.businessRole === 'FLOOR_MANAGER' &&
     !profile.permissions.includes('client.club.operations.team.manage');
-}
-
-function ManagementSummary({ profile, credential }: { profile: ClubProfile; credential: string }) {
-  const remote = useRemote<Desk>(credential, '/api/client/clubs/' + profile.id + '/operations', undefined, {
-    onSuccess(data) {
-      if (data.clubId !== profile.id || data.clientId !== profile.clientId) throw new OnboardingError(404, 'not_found');
-    },
-  });
-  const desk = remote.data;
-  const night = desk?.night ?? desk?.upcomingNights?.[0];
-  const status = desk?.blocked && desk.blocked !== 'no_current_night'
-    ? 'Рабочие операции требуют проверки'
-    : desk?.night ? 'Текущая ночь доступна для работы'
-      : night ? 'Есть запланированная ночь' : 'Открытой или ближайшей подготовленной ночи нет';
-  return <section className="po-card ob-card" aria-label="Готовность клуба">
-    <RemoteState {...remote} />
-    {desk && <>
-      <h3>{status}</h3>
-      {night && <p>{dateFormat(night.businessDate)} · {formatTime(night.opensAt, profile.timezone)}–{formatTime(night.closesAt, profile.timezone)}</p>}
-    </>}
-  </section>;
 }
 
 function Settings({
@@ -469,6 +450,9 @@ function Cabinet({
     openBookingPreview: () => safeOpen('booking-preview'),
   };
   const deskBack = useRef<() => boolean>();
+  const tableBack = useRef<() => void>();
+  const trackTableBack = useCallback((handler?: () => void) => { tableBack.current = handler; }, []);
+  const managementEntry = clubManager || businessRole === 'BUSINESS_OWNER' || floorSettings;
   const programPermissions = profile?.guestProgramPermissions ?? [];
   if (profile && guestProgramOpen && programPermissions.length > 0) {
     return <Shell title="Гостевая программа" subtitle={profile.name} back={() => setGuestProgramOpen(false)}>
@@ -477,9 +461,8 @@ function Cabinet({
   }
   if (profile && (mode === 'overview' || mode === 'choice') && permits('read')) {
     const menu = [
-      ...(clubManager || floorSettings ? [{ label: 'Настройки клуба', run: () => safeOpen('settings') }] : []),
-      ...(permits('team.manage') ? [{ label: 'Команда клуба', run: () => safeOpen('managers') }] : []),
-      ...(permits('analytics.read') ? [{ label: 'Операционные показатели', run: () => safeOpen('operational-reports') }] : []),
+      ...(!managementEntry && permits('team.manage') ? [{ label: 'Команда клуба', run: () => safeOpen('managers') }] : []),
+      ...(!managementEntry && permits('analytics.read') ? [{ label: 'Операционные показатели', run: () => safeOpen('operational-reports') }] : []),
       ...(programPermissions.length > 0 ? [{ label: 'Гостевая программа', run: () => { if (canLeave()) setGuestProgramOpen(true); } }] : []),
       { label: 'Завершить рабочую сессию', run: () => {
         if (canLeave() && window.confirm('Завершить рабочую сессию?')) {
@@ -495,7 +478,7 @@ function Cabinet({
         <ClubNightDesk credential={credential} profile={profile} reportDirty={trackDirty}
           reportPending={trackPending} reportBack={(handler) => { deskBack.current = handler; }}
           openClub={openClub ? (clubId) => { if (canLeave()) openClub(clubId); } : undefined}
-          openManagement={clubManager ? () => safeOpen('management') : undefined}
+          openManagement={managementEntry ? () => safeOpen('management') : undefined}
           openLayout={profile.permissions.includes('client.club.layout.write') ? callbacks.openLayout : undefined}
           openCalendar={profile.permissions.some((permission) =>
             permission === 'client.club.calendar.write' || permission === 'client.club.night.create')
@@ -506,15 +489,25 @@ function Cabinet({
       </Shell>
     );
   }
+  if (mode === 'settings' || mode === 'management' || mode === 'table-conditions') {
+    const close = () => { if (canLeave()) back(profile?.clientId); };
+    return <Shell title={profile?.name ?? 'Кабинет клуба'} minimal={Boolean(profile)} compact
+      back={() => { if (mode === 'table-conditions' && tableBack.current) tableBack.current(); else close(); }} backDisabled={pending}>
+      <RemoteState {...remote} />
+      {profile && (mode === 'table-conditions'
+        ? profile.permissions.includes('client.club.layout.write')
+          ? <TableDepositSettings credential={credential} club={id} clubName={profile.name} browse back={close}
+              reportPending={trackPending} reportBack={trackTableBack} />
+          : <button type="button" className="ob-button" onClick={close}>Условия столов недоступны · Назад</button>
+        : <ClubManagement profile={profile} open={safeOpen} back={close} busy={pending}
+            guestProgram={programPermissions.length ? () => setGuestProgramOpen(true) : undefined} />)}
+    </Shell>;
+  }
   return (
     <Shell
       title={
-        mode === 'management'
-          ? 'Управление клубом'
-          : mode === 'management-reports'
-            ? 'Показатели'
-            : mode === 'settings'
-              ? 'Настройки клуба'
+        mode === 'management-reports'
+          ? 'Показатели'
           : mode === 'readiness'
             ? 'Проверка готовности'
             : profile?.name || 'Кабинет клуба'
@@ -598,7 +591,7 @@ function Cabinet({
                     {permits('financial_reports.read') && (
                     <BusinessOverview credential={credential} profile={profile} financialOnly />
                   )}
-                  {!limitedStaff && !clubManager && (!floorManager || floorSettings) && (
+                  {!limitedStaff && (!floorManager || floorSettings) && (
                       <button
                         type="button"
                         className="ob-button"
@@ -609,9 +602,11 @@ function Cabinet({
                         (businessRole === 'NETWORK_MANAGER' &&
                           !networkCanConfigure)
                           ? 'Сохранённые настройки'
-                          : owner
-                            ? 'Открыть настройки клуба'
-                            : 'Перейти к настройкам'}
+                          : clubManager || networkCanConfigure
+                            ? 'Управление клубом'
+                            : owner
+                              ? 'Открыть настройки клуба'
+                              : 'Перейти к настройкам'}
                       </button>
                     )}
                     {businessRole &&
@@ -674,9 +669,7 @@ function Cabinet({
                       />
                     </>
                   )}
-                  {(clubManager ||
-                    networkCanConfigure ||
-                    (!businessRole && preparation && !owner)) && (
+                  {!businessRole && preparation && !owner && (
                     <section aria-label="Настройка клуба">
                       <h2>Настройка клуба</h2>
                       <Settings profile={profile} open={safeOpen} />
@@ -714,54 +707,27 @@ function Cabinet({
               )}
             </>
           )}
-          {programPermissions.length > 0 && ['overview', 'choice', 'management'].includes(mode) && (
+          {programPermissions.length > 0 && ['overview', 'choice'].includes(mode) && (
             <button className="ob-button" onClick={() => { if (canLeave()) setGuestProgramOpen(true); }}>Гостевая программа</button>
           )}
-          {mode === 'management' && clubManager && permits('read') && (
-            <>
-              <ManagementSummary profile={profile} credential={credential} />
-              <nav className="cm-sections" aria-label="Управление клубом">
-                {profile.permissions.includes('client.club.calendar.write') &&
-                  <button className="ob-button" onClick={callbacks.openCalendar}>Расписание</button>}
-                {permits('team.manage') &&
-                  <button className="ob-button" onClick={() => safeOpen('managers')}>Команда</button>}
-                <button className="ob-button" onClick={() => safeOpen('settings')}>Настройки клуба</button>
-                {(permits('analytics.read') || permits('financial_reports.read')) &&
-                  <button className="ob-button" onClick={() => safeOpen('management-reports')}>Показатели</button>}
-                <button className="ob-button" onClick={() => safeOpen('readiness')}>Проверка готовности</button>
-              </nav>
-            </>
-          )}
-          {mode === 'management-reports' && clubManager && permits('read') && (
+          {mode === 'management-reports' && (permits('analytics.read') || permits('financial_reports.read') || profile.permissions.includes('client.club.reports.read')) && (
             <>
               {permits('analytics.read') && <section className="po-card ob-card">
                 <h3>Операционные данные</h3>
                 <button className="ob-button" onClick={() => safeOpen('operational-reports')}>Открыть операционные показатели</button>
               </section>}
-              {permits('financial_reports.read') && <section aria-label="Финансовые итоги">
+              {profile.permissions.includes('client.club.reports.read') &&
+                <BusinessOverview credential={credential} profile={profile} />}
+              {!profile.permissions.includes('client.club.reports.read') && permits('financial_reports.read') && <section aria-label="Финансовые итоги">
                 <h3>Финансовые итоги</h3>
                 <BusinessOverview credential={credential} profile={profile} financialOnly />
               </section>}
             </>
           )}
-          {(mode === 'management' || mode === 'management-reports') && (!clubManager || !permits('read')) &&
+          {mode === 'management-reports' &&
+            !permits('analytics.read') && !permits('financial_reports.read') &&
+            !profile.permissions.includes('client.club.reports.read') &&
             <p>Раздел недоступен для текущего назначения.</p>}
-          {mode === 'settings' && (
-            <>
-              <p className="po-muted">
-                Сохранённые значения и изменения доступны по вашим текущим
-                разрешениям.
-              </p>
-              <Settings profile={profile} open={safeOpen} />
-              {!floorManager && <button
-                type="button"
-                className="ob-button"
-                onClick={() => safeOpen('readiness')}
-              >
-                Подробная проверка готовности
-              </button>}
-            </>
-          )}
           {mode === 'readiness' && !floorManager && (
             <ClubSetup
               key={profile.clientId + ':' + id + ':' + profile.timezone}

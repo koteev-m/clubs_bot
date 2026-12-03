@@ -104,7 +104,7 @@ export default function SupportSection() {
     <section className="space-y-3 rounded border p-4">
       <div className="text-lg font-semibold">Помощь</div>
       <label className="block space-y-1 text-sm">
-        <span className="text-gray-600">Тема</span>
+        <span className="text-muted">Тема</span>
         <select
           className="w-full rounded border p-2"
           value={topic}
@@ -119,7 +119,7 @@ export default function SupportSection() {
         </select>
       </label>
       <label className="block space-y-1 text-sm">
-        <span className="text-gray-600">Опишите проблему</span>
+        <span className="text-muted">Опишите проблему</span>
         <textarea
           className="w-full rounded border p-2"
           rows={4}
@@ -130,9 +130,9 @@ export default function SupportSection() {
         />
       </label>
       {!isClubSelected ? (
-        <div className="text-xs text-amber-600">Выберите клуб, чтобы отправить обращение</div>
+        <div className="text-xs text-warning">Выберите клуб, чтобы отправить обращение</div>
       ) : null}
-      <div className="flex items-center justify-between text-xs text-gray-500">
+      <div className="flex items-center justify-between text-xs text-muted">
         <span>{text.length}/{MAX_TEXT_LENGTH}</span>
       </div>
       <button
@@ -145,17 +145,17 @@ export default function SupportSection() {
       </button>
       <div className="pt-2 text-base font-semibold">Мои обращения</div>
       {isLoadingTickets ? (
-        <div className="text-sm text-gray-500">Загрузка...</div>
+        <div className="text-sm text-muted">Загрузка...</div>
       ) : tickets.length === 0 ? (
-        <div className="text-sm text-gray-500">Пока нет обращений</div>
+        <div className="text-sm text-muted">Пока нет обращений</div>
       ) : (
         <div className="space-y-3">
           {sortedTickets.map((ticket) => (
             <div key={ticket.id} className="rounded border p-3 text-sm">
               <div className="font-medium">{resolveTopicLabel(ticket.topic)}</div>
-              <div className="text-gray-600">Статус: {resolveStatusLabel(ticket.status)}</div>
-              <div className="text-gray-600">Обновлено: {formatUpdatedAt(ticket.updatedAt)}</div>
-              <div className="text-gray-600">
+              <div className="text-muted">Статус: {resolveStatusLabel(ticket.status)}</div>
+              <div className="text-muted">Обновлено: {formatUpdatedAt(ticket.updatedAt)}</div>
+              <div className="text-muted">
                 Последнее сообщение: {ticket.lastMessagePreview ? ticket.lastMessagePreview : '—'}
               </div>
             </div>

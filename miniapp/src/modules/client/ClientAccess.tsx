@@ -45,6 +45,7 @@ type Screen =
   | { type: 'application'; id: string }
   | { type: 'club'; id: string }
   | { type: 'profile'; id: string }
+  | { type: 'table-conditions'; id: string }
   | { type: 'settings'; id: string }
   | { type: 'management' | 'management-reports'; id: string }
   | { type: 'deposit-configuration'; id: string }
@@ -100,6 +101,7 @@ function savedScreen(): Screen {
   for (const type of [
     'profile',
     'settings',
+    'table-conditions',
     'management',
     'management-reports',
     'readiness',
@@ -403,7 +405,7 @@ function ClientWorkspace({
   }, [navigate, onTokenConsumed]);
   function directParent(id: string, fallback: 'club' | 'settings'): Screen {
     const trail: string[] = window.history.state?.clientTrail ?? [];
-    for (const parent of ['management', 'management-reports'] as const) {
+    for (const parent of ['management', 'management-reports', 'settings'] as const) {
       if (trail.at(-1) === screenKey({ type: parent, id })) return { type: parent, id };
     }
     return { type: fallback, id };
@@ -491,7 +493,7 @@ function ClientWorkspace({
         key={screen.id}
         credential={credential}
         id={screen.id}
-        back={() => goBack({ type: 'settings', id: screen.id })}
+        back={() => goBack(directParent(screen.id, 'settings'))}
         reportDirty={reportDirty}
         reportPending={reportSectionPending}
       />
@@ -522,7 +524,7 @@ function ClientWorkspace({
         key={screen.id}
         credential={credential}
         id={screen.id}
-        back={() => goBack({ type: 'settings', id: screen.id })}
+        back={() => goBack(directParent(screen.id, 'settings'))}
         reportDirty={reportDirty}
       />
     );
@@ -532,7 +534,7 @@ function ClientWorkspace({
         key={screen.id}
         credential={credential}
         id={screen.id}
-        back={() => goBack({ type: 'settings', id: screen.id })}
+        back={() => goBack(directParent(screen.id, 'settings'))}
         reportDirty={reportDirty}
         reportPending={reportSectionPending}
       />
@@ -553,7 +555,7 @@ function ClientWorkspace({
         key={screen.type + ':' + screen.id}
         credential={credential}
         id={screen.id}
-        back={() => goBack({ type: screen.type === 'team' ? 'club' : 'settings', id: screen.id })}
+        back={() => goBack(directParent(screen.id, screen.type === 'team' ? 'club' : 'settings'))}
         reportDirty={reportDirty}
         reportPending={reportSectionPending}
       />
@@ -581,7 +583,7 @@ function ClientWorkspace({
           goBack(
             screen.hallId
               ? { type: 'layout', id: screen.id }
-              : { type: 'settings', id: screen.id },
+              : directParent(screen.id, 'settings'),
           )
         }
         openHall={(hallId) =>
@@ -592,7 +594,7 @@ function ClientWorkspace({
       />
     );
   if (
-    ['club', 'settings', 'management', 'management-reports', 'readiness', 'preparation-choice'].includes(
+    ['club', 'settings', 'table-conditions', 'management', 'management-reports', 'readiness', 'preparation-choice'].includes(
       screen.type,
     ) &&
     'id' in screen &&
@@ -604,8 +606,8 @@ function ClientWorkspace({
         credential={credential}
         id={screen.id}
         mode={
-          screen.type === 'settings'
-            ? 'settings'
+          screen.type === 'settings' || screen.type === 'table-conditions'
+            ? screen.type
             : screen.type === 'management' || screen.type === 'management-reports'
               ? screen.type
               : screen.type === 'readiness'
@@ -638,7 +640,7 @@ function ClientWorkspace({
         credential={credential}
         id={screen.id}
         home={(clientId) =>
-          goBack(clientId ? { type: 'settings', id: screen.id } : { type: 'home' })
+          goBack(clientId ? directParent(screen.id, 'settings') : { type: 'home' })
         }
         reportDirty={reportDirty}
         reportPending={reportSectionPending}

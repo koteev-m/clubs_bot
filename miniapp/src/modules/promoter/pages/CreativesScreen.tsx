@@ -29,10 +29,10 @@ export default function CreativesScreen() {
 
   return (
     <div className="px-4 py-6">
-      <h2 className="text-lg font-semibold text-gray-900">Креативы</h2>
-      <div className="mt-4 rounded-lg bg-white p-4 shadow-sm">
-        <div className="text-sm font-semibold text-gray-900">Когда отправлять</div>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-gray-700">
+      <h2 className="text-lg font-semibold text-ink">Креативы</h2>
+      <div className="mt-4 rounded-lg bg-surface p-4 shadow-sm">
+        <div className="text-sm font-semibold text-ink">Когда отправлять</div>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
           {hints.map((hint) => (
             <li key={hint}>{hint}</li>
           ))}
@@ -40,11 +40,11 @@ export default function CreativesScreen() {
       </div>
       <div className="mt-4 space-y-3">
         {items.map((item) => (
-          <div key={item.id} className="rounded-lg bg-white p-4 shadow-sm">
-            <p className="text-sm text-gray-700">{item.text}</p>
+          <div key={item.id} className="rounded-lg bg-surface p-4 shadow-sm">
+            <p className="text-sm text-ink">{item.text}</p>
             <button
               type="button"
-              className="mt-3 rounded-md border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700"
+              className="mt-3 rounded-md border border-divider px-3 py-2 text-xs font-semibold text-ink"
               onClick={() => handleCopy(item.text)}
             >
               Копировать текст

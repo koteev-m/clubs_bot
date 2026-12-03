@@ -1,3 +1,4 @@
+import MoneyInput from '../../../shared/MoneyInput';
 import {
   useCallback,
   useEffect,
@@ -619,8 +620,8 @@ function HallEditorSession<Id extends LayoutId = number>({
     (table) => table.x === null || table.y === null,
   );
   const tableList = (
-    <section className="rounded-lg bg-white p-4 shadow-sm">
-      <h2 className="text-base font-semibold text-gray-900">
+    <section className="rounded-lg bg-surface p-4 shadow-sm">
+      <h2 className="text-base font-semibold text-ink">
         {clientMode ? 'Список столов' : 'Столы'}
       </h2>
       {physical &&
@@ -640,7 +641,7 @@ function HallEditorSession<Id extends LayoutId = number>({
               }}
             />
             {creationError && (
-              <p role="alert" className="text-sm text-red-700">
+              <p role="alert" className="text-sm text-danger">
                 {creationError}
               </p>
             )}
@@ -648,7 +649,7 @@ function HallEditorSession<Id extends LayoutId = number>({
         ) : (
           <button
             type="button"
-            className="mt-3 min-h-[44px] rounded border border-blue-200 px-3 text-blue-700"
+            className="mt-3 min-h-[44px] rounded border border-divider px-3 text-accent"
             disabled={busy}
             onClick={() => {
               if (!leave()) return;
@@ -661,14 +662,14 @@ function HallEditorSession<Id extends LayoutId = number>({
           </button>
         ))}
       {tablesStatus === 'loading' && (
-        <p className="mt-4 text-sm text-gray-500">Загрузка...</p>
+        <p className="mt-4 text-sm text-muted">Загрузка...</p>
       )}
       {tablesStatus === 'error' && (
-        <div className="mt-4 space-y-2 text-sm text-gray-600">
+        <div className="mt-4 space-y-2 text-sm text-muted">
           <p>{tablesError ?? 'Не удалось загрузить столы'}</p>
           <button
             type="button"
-            className="text-blue-600"
+            className="text-accent"
             onClick={() => {
               if (leave()) reload();
             }}
@@ -679,7 +680,7 @@ function HallEditorSession<Id extends LayoutId = number>({
         </div>
       )}
       {tablesStatus === 'ready' && tables.length === 0 && (
-        <p className="mt-4 text-sm text-gray-500">Столов пока нет</p>
+        <p className="mt-4 text-sm text-muted">Столов пока нет</p>
       )}
       {tablesStatus === 'ready' && tables.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2">
@@ -695,8 +696,8 @@ function HallEditorSession<Id extends LayoutId = number>({
               }
               className={`rounded border px-3 py-1 text-xs ${
                 table.id === selectedTableId
-                  ? 'border-blue-500 bg-blue-50 text-blue-600'
-                  : 'border-gray-200 text-gray-600'
+                  ? 'border-accent bg-tint text-accent'
+                  : 'border-divider text-muted'
               }`}
               onClick={() => {
                 if (!leave()) return;
@@ -718,10 +719,10 @@ function HallEditorSession<Id extends LayoutId = number>({
       )}
       <div className="mt-6 space-y-3">
         {selectedTable && (
-          <p className="text-sm font-medium text-gray-800">Выбранный стол</p>
+          <p className="text-sm font-medium text-ink">Выбранный стол</p>
         )}
         {!selectedTable && (
-          <p role="status" className="text-sm text-gray-700">
+          <p role="status" className="text-sm text-ink">
             {tableFinished
               ? planStatus === 'ready'
                 ? physical
@@ -736,13 +737,13 @@ function HallEditorSession<Id extends LayoutId = number>({
         {selectedTable && (
           <div className="space-y-3">
             <div>
-              <label htmlFor="table-number" className="text-sm text-gray-600">
+              <label htmlFor="table-number" className="text-sm text-muted">
                 Номер
               </label>
               <input
                 id="table-number"
                 type="number"
-                className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm"
                 value={form.tableNumber}
                 onChange={(event) =>
                   setForm((prev) => ({
@@ -753,18 +754,18 @@ function HallEditorSession<Id extends LayoutId = number>({
                 disabled={isReadOnly}
               />
               {fieldErrors.tableNumber && (
-                <p className="mt-1 text-xs text-red-500">
+                <p className="mt-1 text-xs text-danger">
                   {fieldErrors.tableNumber}
                 </p>
               )}
             </div>
             <div>
-              <label htmlFor="table-label" className="text-sm text-gray-600">
+              <label htmlFor="table-label" className="text-sm text-muted">
                 Название
               </label>
               <input
                 id="table-label"
-                className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm"
                 value={form.label}
                 onChange={(event) =>
                   setForm((prev) => ({
@@ -775,17 +776,17 @@ function HallEditorSession<Id extends LayoutId = number>({
                 disabled={isReadOnly}
               />
               {fieldErrors.label && (
-                <p className="mt-1 text-xs text-red-500">{fieldErrors.label}</p>
+                <p className="mt-1 text-xs text-danger">{fieldErrors.label}</p>
               )}
             </div>
             <div>
-              <label htmlFor="table-capacity" className="text-sm text-gray-600">
+              <label htmlFor="table-capacity" className="text-sm text-muted">
                 Вместимость
               </label>
               <input
                 id="table-capacity"
                 type="number"
-                className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm"
+                className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm"
                 value={form.capacity}
                 onChange={(event) =>
                   setForm((prev) => ({
@@ -796,7 +797,7 @@ function HallEditorSession<Id extends LayoutId = number>({
                 disabled={isReadOnly}
               />
               {fieldErrors.capacity && (
-                <p className="mt-1 text-xs text-red-500">
+                <p className="mt-1 text-xs text-danger">
                   {fieldErrors.capacity}
                 </p>
               )}
@@ -806,12 +807,12 @@ function HallEditorSession<Id extends LayoutId = number>({
                 onClick={() => onDepositSettings?.(selectedTable.id)}>Настройки стола и депозита</button>
             )}
             {physical && selectedTable.bookingLinked && !hasDepositSettings?.(selectedTable.id) && (
-              <label className="block text-sm text-gray-600">
+              <label className="block text-sm text-muted">
                 Минимальный депозит за стол, ₽
-                <input
+                <MoneyInput
                   aria-label="Минимальный депозит за стол, ₽"
                   inputMode="decimal"
-                  className="mt-1 block min-h-[44px] w-full rounded border border-gray-300 px-3 text-gray-900"
+                  className="mt-1 block min-h-[44px] w-full rounded border border-field px-3 text-ink"
                   value={form.minDeposit}
                   disabled={isReadOnly}
                   onChange={(event) =>
@@ -825,7 +826,7 @@ function HallEditorSession<Id extends LayoutId = number>({
               </label>
             )}
             {fieldErrors.payload && (
-              <p role="alert" className="text-sm text-red-700">
+              <p role="alert" className="text-sm text-danger">
                 {fieldErrors.payload}
               </p>
             )}
@@ -833,7 +834,7 @@ function HallEditorSession<Id extends LayoutId = number>({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  className="club-table-edit-save min-h-[44px] flex-1 rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                  className="club-table-edit-save min-h-[44px] flex-1 rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
                   onClick={handleFinishTable}
                   disabled={busy}
                 >
@@ -844,7 +845,7 @@ function HallEditorSession<Id extends LayoutId = number>({
                   selectedTable.y !== null && (
                     <button
                       type="button"
-                      className="min-h-[44px] rounded border border-gray-300 px-3 text-sm"
+                      className="min-h-[44px] rounded border border-field px-3 text-sm"
                       disabled={busy}
                       onClick={() => {
                         if (leave())
@@ -857,7 +858,7 @@ function HallEditorSession<Id extends LayoutId = number>({
                 {api.deleteHallTable && (
                   <button
                     type="button"
-                    className="rounded border border-red-200 px-4 py-2 text-sm text-red-600 disabled:opacity-50"
+                    className="rounded border border-danger-line px-4 py-2 text-sm text-danger disabled:opacity-50"
                     onClick={handleDeleteTable}
                     disabled={busy}
                   >
@@ -878,7 +879,7 @@ function HallEditorSession<Id extends LayoutId = number>({
         {!clientMode && (
           <button
             type="button"
-            className="text-sm text-blue-600"
+            className="text-sm text-accent"
             onClick={back}
             disabled={busy}
           >
@@ -913,7 +914,7 @@ function HallEditorSession<Id extends LayoutId = number>({
           {(!clientMode || !onBackReady) && (
             <button
               type="button"
-              className="text-sm text-blue-600"
+              className="text-sm text-accent"
               onClick={() => {
                 if (leave()) reload();
               }}
@@ -929,9 +930,9 @@ function HallEditorSession<Id extends LayoutId = number>({
         !previewMode &&
         (!previewOnly || planStatus !== 'ready') &&
         tableList}
-      <section className="rounded-lg bg-white p-4 shadow-sm">
+      <section className="rounded-lg bg-surface p-4 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">План зала</h2>
+          <h2 className="text-base font-semibold text-ink">План зала</h2>
         </div>
         {clientMode && (
           <div className="client-plan-actions">
@@ -951,7 +952,7 @@ function HallEditorSession<Id extends LayoutId = number>({
                 }}
               />
             </label>
-            <p className="text-sm text-gray-600" id={planActionsHint}>
+            <p className="text-sm text-muted" id={planActionsHint}>
               PNG/JPEG, до 5 МБ.
               {hasSavedPlan &&
                 ' После замены проверьте положение сохранённых маркеров.'}
@@ -973,14 +974,14 @@ function HallEditorSession<Id extends LayoutId = number>({
               </button>
             )}
             {planActionError && (
-              <p className="text-sm text-red-600" role="alert">
+              <p className="text-sm text-danger" role="alert">
                 {planActionError}
               </p>
             )}
           </div>
         )}
         {physical && tablesStatus === 'ready' && (
-          <div className="mt-2 space-y-1 text-sm text-gray-700">
+          <div className="mt-2 space-y-1 text-sm text-ink">
             <p>
               {clientMode && !hasSavedPlan
                 ? 'Столов с сохранёнными координатами'
@@ -1000,14 +1001,14 @@ function HallEditorSession<Id extends LayoutId = number>({
           </div>
         )}
         {planStatus === 'loading' && (
-          <p className="mt-4 text-sm text-gray-500">Загрузка плана...</p>
+          <p className="mt-4 text-sm text-muted">Загрузка плана...</p>
         )}
         {planStatus === 'error' && (
-          <div className="mt-4 space-y-2 text-sm text-gray-600">
+          <div className="mt-4 space-y-2 text-sm text-muted">
             <p>{planError ?? 'Не удалось загрузить план'}</p>
             <button
               type="button"
-              className="text-blue-600"
+              className="text-accent"
               onClick={() => {
                 if (leave()) reload();
               }}
@@ -1018,11 +1019,11 @@ function HallEditorSession<Id extends LayoutId = number>({
           </div>
         )}
         {planStatus === 'empty' && (
-          <div className="mt-4 space-y-3 text-sm text-gray-600">
+          <div className="mt-4 space-y-3 text-sm text-muted">
             <p>План еще не загружен.</p>
             {!clientMode && !readOnly && (
               <label className="flex flex-col gap-2">
-                <span className="text-xs text-gray-500">
+                <span className="text-xs text-muted">
                   PNG/JPEG, до 5 МБ.
                 </span>
                 <input
@@ -1043,13 +1044,13 @@ function HallEditorSession<Id extends LayoutId = number>({
         {planStatus === 'ready' && planUrl && (
           <div className="mt-4 space-y-3">
             {!showPreview && !readOnly && physical && (
-              <p className="text-sm text-gray-700">
+              <p className="text-sm text-ink">
                 Коснитесь свободного места, чтобы выбрать неразмещённый стол.
                 Перетащите маркер, чтобы переместить стол.
               </p>
             )}
             {!showPreview && !readOnly && !physical && (
-              <div role="status" className="space-y-1 text-sm text-gray-700">
+              <div role="status" className="space-y-1 text-sm text-ink">
                 <p className="font-medium">
                   {selectedTable
                     ? `Редактирование стола №${selectedTable.tableNumber}`
@@ -1066,15 +1067,15 @@ function HallEditorSession<Id extends LayoutId = number>({
               tablesStatus === 'ready' ? (
                 <HallPlanViewer planUrl={planUrl} tables={tables} />
               ) : tablesStatus === 'loading' ? (
-                <p className="text-sm text-gray-500" role="status">
+                <p className="text-sm text-muted" role="status">
                   Загрузка столов…
                 </p>
               ) : (
-                <div className="space-y-2 text-sm text-gray-600" role="alert">
+                <div className="space-y-2 text-sm text-muted" role="alert">
                   <p>{tablesError ?? 'Не удалось загрузить столы'}</p>
                   <button
                     type="button"
-                    className="text-blue-600"
+                    className="text-accent"
                     onClick={reload}
                   >
                     Повторить загрузку столов
@@ -1139,8 +1140,8 @@ function HallEditorSession<Id extends LayoutId = number>({
               </section>
             )}
             {!clientMode && !previewMode && !readOnly && (
-              <label className="flex flex-col gap-2 text-sm text-gray-600">
-                <span className="text-xs text-gray-500">
+              <label className="flex flex-col gap-2 text-sm text-muted">
+                <span className="text-xs text-muted">
                   Обновить план (PNG/JPEG, до 5 МБ).
                   {physical &&
                     ' После замены проверьте положение сохранённых маркеров.'}

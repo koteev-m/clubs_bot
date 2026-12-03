@@ -75,7 +75,7 @@ export default function App() {
   if (entry === 'unavailable') {
     return (
       <main
-        className="min-h-screen bg-gray-50 p-6 flex items-center justify-center"
+        className="min-h-screen bg-canvas p-6 flex items-center justify-center"
         lang="ru"
       >
         <div className="max-w-sm space-y-3">

@@ -13,11 +13,11 @@ export default function ClubProfile() {
   }
 
   return (
-    <div className="p-4 space-y-4 bg-gray-50 min-h-screen">
+    <div className="p-4 space-y-4 bg-canvas min-h-screen">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Профиль клуба</h2>
         <button
-          className="text-sm underline disabled:text-gray-400"
+          className="text-sm underline disabled:text-muted"
           type="button"
           onClick={() => void reload()}
           disabled={!selectedClub || status === 'loading'}
@@ -26,17 +26,17 @@ export default function ClubProfile() {
         </button>
       </div>
       {!selectedClub && (
-        <div className="rounded-lg border border-dashed border-gray-200 bg-white p-4 text-sm text-gray-500">
+        <div className="rounded-lg border border-dashed border-divider bg-surface p-4 text-sm text-muted">
           Выберите клуб, чтобы увидеть прогресс и бейджи.
         </div>
       )}
-      {selectedClub && status === 'loading' && <div className="text-sm text-gray-500">Загрузка...</div>}
+      {selectedClub && status === 'loading' && <div className="text-sm text-muted">Загрузка...</div>}
       {selectedClub && status === 'error' && (
-        <div className="rounded-lg border border-red-100 bg-red-50 p-4 text-sm text-red-700 space-y-3">
+        <div className="rounded-lg border border-danger-line bg-danger-soft p-4 text-sm text-danger space-y-3">
           <div>{errorMessage}</div>
           {canRetry && (
             <button
-              className="rounded bg-red-600 px-3 py-2 text-sm text-white"
+              className="rounded bg-danger px-3 py-2 text-sm text-canvas"
               type="button"
               onClick={() => void reload()}
             >

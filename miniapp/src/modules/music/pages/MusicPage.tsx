@@ -195,10 +195,10 @@ export const MusicPage: React.FC = () => {
 
       <div className="mb-6">
         <h2 className="text-lg mb-2">Микстейп недели</h2>
-        {mixtapeError && <div className="text-sm text-red-600 mb-2">{mixtapeError}</div>}
-        {mixtapeLoading && <div className="text-sm text-gray-600">Загрузка...</div>}
+        {mixtapeError && <div className="text-sm text-danger mb-2">{mixtapeError}</div>}
+        {mixtapeLoading && <div className="text-sm text-muted">Загрузка...</div>}
         {!mixtapeLoading && weeklyMixtape.length === 0 && !mixtapeError && (
-          <div className="text-sm text-gray-500">Пока нет микстейпа недели</div>
+          <div className="text-sm text-muted">Пока нет микстейпа недели</div>
         )}
         {!mixtapeLoading && weeklyMixtape.length > 0 && (
           <MusicList
@@ -211,9 +211,9 @@ export const MusicPage: React.FC = () => {
       </div>
       <div className="mb-6">
         <h2 className="text-lg mb-2">Мой микстейп</h2>
-        {mixtapeLoading && <div className="text-sm text-gray-600">Загрузка...</div>}
+        {mixtapeLoading && <div className="text-sm text-muted">Загрузка...</div>}
         {!mixtapeLoading && personalMixtape.length === 0 && !mixtapeError && (
-          <div className="text-sm text-gray-500">Лайкните сеты, чтобы получить персональную подборку</div>
+          <div className="text-sm text-muted">Лайкните сеты, чтобы получить персональную подборку</div>
         )}
         {!mixtapeLoading && personalMixtape.length > 0 && (
           <MusicList
@@ -224,9 +224,9 @@ export const MusicPage: React.FC = () => {
           />
         )}
       </div>
-      {error && <div className="text-sm text-red-600 mb-2">{error}</div>}
-      {loading && <div className="text-sm text-gray-600">Загрузка...</div>}
-      {!loading && items.length === 0 && !error && <div className="text-sm text-gray-500">Пока нет сетов</div>}
+      {error && <div className="text-sm text-danger mb-2">{error}</div>}
+      {loading && <div className="text-sm text-muted">Загрузка...</div>}
+      {!loading && items.length === 0 && !error && <div className="text-sm text-muted">Пока нет сетов</div>}
       {!loading && items.length > 0 && (
         <MusicList
           items={items}

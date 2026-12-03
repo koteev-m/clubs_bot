@@ -416,7 +416,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   const title = pageTitles[page] ?? (
     page === 'q' ? (selected ? 'Обращение' : 'Вопросы клубу') :
     page === 'n' ? (isCheckout ? 'Оформление' : 'Выбор стола') : home.name);
-  return <main className="gc-shell" lang="ru" data-theme={theme} data-telegram-theme={webApp.colorScheme} data-keyboard={keyboard}>
+  return <main className="gc-shell" lang="ru" data-theme={theme} data-keyboard={keyboard}>
     {owner && <WorkingModeSwitch current="guest" change={owner} />}
     {page !== 'b' && page !== 'confirmed' && !isCheckout && <header className="gc-header">
       <h1>{title}</h1>

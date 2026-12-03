@@ -93,7 +93,7 @@ export default function GuestShell() {
 
   return (
     <div
-      className="min-h-screen bg-gray-50 pb-20"
+      className="min-h-screen bg-canvas pb-20"
       style={{
         paddingBottom: 'calc(5rem + env(safe-area-inset-bottom, 0px))',
       }}
@@ -101,7 +101,7 @@ export default function GuestShell() {
       {content}
       <ToastHost />
       <nav
-        className="fixed bottom-0 left-0 right-0 border-t border-gray-200 bg-white"
+        className="fixed bottom-0 left-0 right-0 border-t border-divider bg-surface"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         aria-label="Guest navigation"
       >
@@ -113,7 +113,7 @@ export default function GuestShell() {
                 key={tab.key}
                 type="button"
                 className={`flex-1 px-2 py-3 text-xs font-medium ${
-                  isActive ? 'text-blue-600' : 'text-gray-500'
+                  isActive ? 'text-accent' : 'text-muted'
                 }`}
                 onClick={() => handleTabChange(tab.key)}
                 aria-current={isActive ? 'page' : undefined}

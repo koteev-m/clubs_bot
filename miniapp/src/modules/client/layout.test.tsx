@@ -177,9 +177,9 @@ describe('cabinet uses the shared layout editor', () => {
         throw new Error('Unexpected synthetic path ' + path);
       });
     render(<ClientAccess initialToken={null} />);
-    await screen.findByRole('heading', { name: 'Настройки клуба' });
+    await screen.findByRole('heading', { name: 'Управление клубом' });
     fireEvent.click(
-      screen.getByRole('button', { name: /Залы, зоны и столы/ }),
+      screen.getByRole('button', { name: /Залы и схемы/ }),
     );
     await screen.findByText('Залов нет');
     expect(screen.queryByLabelText('JSON схемы')).toBeNull();
@@ -309,9 +309,9 @@ describe('cabinet uses the shared layout editor', () => {
       return json(layout);
     });
     render(<ClientAccess initialToken={null} />);
-    await screen.findByRole('button', { name: /Залы, зоны и столы/ });
+    await screen.findByRole('button', { name: /Залы и схемы/ });
     fireEvent.click(
-      screen.getByRole('button', { name: /Залы, зоны и столы/ }),
+      screen.getByRole('button', { name: /Залы и схемы/ }),
     );
     await screen.findByText('Доступный зал');
     expect(screen.queryByRole('button', { name: 'Создать' })).toBeNull();
@@ -397,7 +397,7 @@ describe('cabinet mutation access loss', () => {
     );
     render(<ClientAccess initialToken={null} />);
     fireEvent.click(
-      await screen.findByRole('button', { name: /Залы, зоны и столы/ }),
+      await screen.findByRole('button', { name: /Залы и схемы/ }),
     );
     fireEvent.click(
       await screen.findByRole('button', { name: 'Открыть зал' }),

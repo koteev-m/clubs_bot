@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-export async function telegramTheme(page: Page, scheme: 'light' | 'dark') {
+export async function telegramTheme(page: Page, scheme: 'light' | 'dark', surface = page.locator('.client-cabinet')) {
   await page.emulateMedia({ colorScheme: scheme });
   await page.evaluate((scheme) => {
     const telegram = window as unknown as {
@@ -15,7 +15,7 @@ export async function telegramTheme(page: Page, scheme: 'light' | 'dark') {
       },
     });
   }, scheme);
-  await expect(page.locator('.client-cabinet')).toHaveCSS(
+  await expect(surface).toHaveCSS(
     'color-scheme',
     scheme,
   );

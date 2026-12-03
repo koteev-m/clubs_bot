@@ -38,7 +38,7 @@ async function capture(page: Page, name: string) {
   await page.evaluate((top) => window.scrollTo(0, top), offset);
 }
 
-for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'light' }]) {
+for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'light' }]) {
   test(`packaged guest flow at ${variant.width} px in the ${variant.theme} theme`, async ({ page }) => {
     await page.setViewportSize({ width: variant.width, height: 760 });
     await page.addInitScript((theme) => localStorage.setItem('clubs.guest.1.11.theme', theme), variant.theme);
@@ -203,7 +203,16 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'ligh
     await photo('05-profile');
     const otherTheme = nonzero ? 'dark' : 'light';
     await page.getByLabel('Тема оформления').selectOption(otherTheme);
-    await expect(page.locator('.gc-shell')).toHaveAttribute('data-theme', otherTheme);
+    const shell = page.locator('.gc-shell');
+    await expect(shell).toHaveAttribute('data-theme', otherTheme);
+    await expect(shell).toHaveCSS('background-color', nonzero ? 'rgb(16, 25, 27)' : 'rgb(244, 246, 242)');
+    await telegramTheme(page, variant.theme as 'light' | 'dark', page.locator('#root > [data-theme]'));
+    await expect(shell).toHaveCSS('color-scheme', otherTheme);
+    await page.getByLabel('Тема оформления').selectOption('auto');
+    await expect(shell).toHaveCSS('color-scheme', variant.theme);
+    await telegramTheme(page, otherTheme, shell);
+    await expect(shell).toHaveAttribute('data-theme', 'auto');
+
   });
 }
 
@@ -742,8 +751,12 @@ test('table editor displays fixed, per-guest and canonical night rules', async (
   await page.getByRole('button', { name: /Основной стол/ }).click();
   await page.getByRole('button', { name: 'Настройки стола и депозита' }).click();
   await expect(page.getByRole('heading', { name: 'Настройки стола' })).toBeVisible();
-  await expect(page.locator('.tds-screen')).toHaveCSS('background-color', 'rgb(9, 10, 12)');
+  await expect(page.locator('.tds-screen')).toHaveCSS('background-color', 'rgb(16, 25, 27)');
   await expect(page.getByLabel('Гостей в базовом депозите')).toHaveValue('5');
+  await telegramTheme(page, 'light', page.locator('.tds-screen'));
+  await expect(page.locator('.tds-screen')).toHaveCSS('background-color', 'rgb(244, 246, 242)');
+  await expect(page.getByLabel('Базовый депозит, ₽')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await telegramTheme(page, 'dark', page.locator('.tds-screen'));
   await capture(page, 'deposit-settings-per-guest-390-dark.png');
   await page.getByLabel('Фиксированный', { exact: true }).check();
   await expect(page.getByLabel('Гостей в базовом депозите')).toHaveCount(0);

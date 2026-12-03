@@ -267,23 +267,23 @@ export default function PromotersQuotasScreen({ clubId, onSelectClub, onForbidde
 
   return (
     <div className="space-y-6 px-4 pb-8">
-      <section className="rounded-lg bg-white p-4 shadow-sm">
+      <section className="rounded-lg bg-surface p-4 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">Промоутеры и квоты</h2>
-          <button type="button" className="text-sm text-blue-600" onClick={handleReload} disabled={!clubId}>
+          <h2 className="text-base font-semibold text-ink">Промоутеры и квоты</h2>
+          <button type="button" className="text-sm text-accent" onClick={handleReload} disabled={!clubId}>
             Обновить
           </button>
         </div>
         <div className="mt-4 space-y-2">
-          <label htmlFor="promoter-club" className="text-sm text-gray-600">
+          <label htmlFor="promoter-club" className="text-sm text-muted">
             Клуб
           </label>
-          {clubsStatus === 'loading' && <p className="text-sm text-gray-500">Загрузка списка клубов...</p>}
-          {clubsStatus === 'error' && <p className="text-sm text-red-500">{errorMessage}</p>}
+          {clubsStatus === 'loading' && <p className="text-sm text-muted">Загрузка списка клубов...</p>}
+          {clubsStatus === 'error' && <p className="text-sm text-danger">{errorMessage}</p>}
           {clubsStatus === 'ready' && (
             <select
               id="promoter-club"
-              className="w-full rounded border border-gray-200 px-3 py-2 text-sm"
+              className="w-full rounded border border-divider px-3 py-2 text-sm"
               value={clubId ?? ''}
               onChange={(event) => onSelectClub(event.target.value ? Number(event.target.value) : 0)}
             >
@@ -299,28 +299,28 @@ export default function PromotersQuotasScreen({ clubId, onSelectClub, onForbidde
       </section>
 
       {promoterStatus === 'loading' && (
-        <section className="rounded-lg bg-white p-4 text-sm text-gray-500 shadow-sm">Загрузка промоутеров...</section>
+        <section className="rounded-lg bg-surface p-4 text-sm text-muted shadow-sm">Загрузка промоутеров...</section>
       )}
       {promoterStatus === 'error' && errorMessage && (
-        <section className="rounded-lg bg-white p-4 text-sm text-red-500 shadow-sm">{errorMessage}</section>
+        <section className="rounded-lg bg-surface p-4 text-sm text-danger shadow-sm">{errorMessage}</section>
       )}
       {promoterStatus === 'empty' && (
-        <section className="rounded-lg bg-white p-4 text-sm text-gray-500 shadow-sm">Промоутеры не найдены.</section>
+        <section className="rounded-lg bg-surface p-4 text-sm text-muted shadow-sm">Промоутеры не найдены.</section>
       )}
       {promoterStatus === 'ready' && (
         <section className="space-y-4">
           {promoters.map((promoter) => {
             const displayName = resolveDisplayName(promoter);
             return (
-              <article key={promoter.promoterId} className="rounded-lg bg-white p-4 shadow-sm">
+              <article key={promoter.promoterId} className="rounded-lg bg-surface p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-sm font-semibold text-gray-900">{displayName}</p>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-sm font-semibold text-ink">{displayName}</p>
+                    <p className="text-xs text-muted">
                       ID {promoter.promoterId} · tg {promoter.telegramUserId}
                     </p>
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-gray-600">
+                  <label className="flex items-center gap-2 text-xs text-muted">
                     <input
                       type="checkbox"
                       checked={promoter.accessEnabled}
@@ -331,32 +331,32 @@ export default function PromotersQuotasScreen({ clubId, onSelectClub, onForbidde
                   </label>
                 </div>
                 <div className="mt-4 space-y-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Квоты</h3>
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Квоты</h3>
                   {promoter.quotas.length === 0 && (
-                    <p className="text-xs text-gray-500">Квоты пока не заданы.</p>
+                    <p className="text-xs text-muted">Квоты пока не заданы.</p>
                   )}
                   {promoter.quotas.map((quota) => {
                     const key = `${promoter.promoterId}-${quota.tableId}`;
                     return (
-                      <div key={key} className="rounded border border-gray-100 p-3">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
+                      <div key={key} className="rounded border border-divider p-3">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                           <span>Стол #{quota.tableId}</span>
                           <span>Held: {quota.held}</span>
-                          <span className="text-gray-400">Expires: {quota.expiresAt}</span>
+                          <span className="text-muted">Expires: {quota.expiresAt}</span>
                         </div>
                         <div className="mt-2 flex items-center gap-2">
                           <input
                             type="number"
                             min={0}
                             max={MAX_QUOTA}
-                            className="w-28 rounded border border-gray-200 px-2 py-1 text-sm"
+                            className="w-28 rounded border border-divider px-2 py-1 text-sm"
                             value={quotaDrafts[key]?.quota ?? String(quota.quota)}
                             onChange={(event) => handleQuotaChange(promoter.promoterId, quota.tableId, event.target.value)}
                             disabled={savingQuota[key]}
                           />
                           <button
                             type="button"
-                            className="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                            className="rounded bg-accent px-3 py-1 text-xs font-medium text-on-accent disabled:opacity-50"
                             onClick={() => void handleSaveQuota(promoter.promoterId, quota)}
                             disabled={savingQuota[key]}
                           >
@@ -367,14 +367,14 @@ export default function PromotersQuotasScreen({ clubId, onSelectClub, onForbidde
                     );
                   })}
                 </div>
-                <div className="mt-4 rounded border border-dashed border-gray-200 p-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Добавить квоту</h4>
+                <div className="mt-4 rounded border border-dashed border-divider p-3">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Добавить квоту</h4>
                   <div className="mt-2 grid gap-2 sm:grid-cols-3">
                     <input
                       type="number"
                       min={1}
                       placeholder="ID стола"
-                      className="rounded border border-gray-200 px-2 py-1 text-sm"
+                      className="rounded border border-divider px-2 py-1 text-sm"
                       value={newQuotaDrafts[promoter.promoterId]?.tableId ?? ''}
                       onChange={(event) => handleNewQuotaChange(promoter.promoterId, { tableId: event.target.value })}
                     />
@@ -383,21 +383,21 @@ export default function PromotersQuotasScreen({ clubId, onSelectClub, onForbidde
                       min={0}
                       max={MAX_QUOTA}
                       placeholder="Квота"
-                      className="rounded border border-gray-200 px-2 py-1 text-sm"
+                      className="rounded border border-divider px-2 py-1 text-sm"
                       value={newQuotaDrafts[promoter.promoterId]?.quota ?? ''}
                       onChange={(event) => handleNewQuotaChange(promoter.promoterId, { quota: event.target.value })}
                     />
                     <input
                       type="text"
                       placeholder="expiresAt (ISO)"
-                      className="rounded border border-gray-200 px-2 py-1 text-sm"
+                      className="rounded border border-divider px-2 py-1 text-sm"
                       value={newQuotaDrafts[promoter.promoterId]?.expiresAt ?? ''}
                       onChange={(event) => handleNewQuotaChange(promoter.promoterId, { expiresAt: event.target.value })}
                     />
                   </div>
                   <button
                     type="button"
-                    className="mt-2 rounded bg-gray-900 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                    className="mt-2 rounded bg-accent px-3 py-1 text-xs font-medium text-on-accent disabled:opacity-50"
                     onClick={() => void handleCreateQuota(promoter.promoterId)}
                   >
                     Создать квоту

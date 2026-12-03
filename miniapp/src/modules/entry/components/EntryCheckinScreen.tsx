@@ -132,11 +132,11 @@ export default function EntryCheckinScreen({ clubId, eventId }: EntryCheckinScre
               <div className="flex items-center justify-between">
                 <div>
                   <div className="font-medium">{item.displayName || 'Без имени'}</div>
-                  <div className="text-xs text-gray-500">
+                  <div className="text-xs text-muted">
                     {item.kind} · статус: {item.status}
                   </div>
                 </div>
-                {item.guestCount != null && <div className="text-xs text-gray-500">Гостей: {item.guestCount}</div>}
+                {item.guestCount != null && <div className="text-xs text-muted">Гостей: {item.guestCount}</div>}
               </div>
 
               <div className="flex flex-wrap gap-2 items-center">
@@ -172,7 +172,7 @@ export default function EntryCheckinScreen({ clubId, eventId }: EntryCheckinScre
             </div>
           );
         })}
-        {!results.length && <div className="text-sm text-gray-500">Результаты появятся здесь.</div>}
+        {!results.length && <div className="text-sm text-muted">Результаты появятся здесь.</div>}
       </div>
     </div>
   );

@@ -153,9 +153,9 @@ test('upgraded clubs keep independent setup and preparation access, while creati
     .getByRole('button', { name: 'Настроить самостоятельно', exact: true })
     .click();
   await expect(
-    owner.getByRole('heading', { name: 'Настройки клуба', exact: true }),
+    owner.getByRole('heading', { name: 'Управление клубом', exact: true }),
   ).toBeVisible();
-  await owner.getByRole('button', { name: /^Профиль Название/ }).click();
+  await owner.getByRole('button', { name: /^Профиль (клуба|Название)/ }).click();
   await owner
     .getByLabel('Описание клуба')
     .fill('Сохранённый профиль самостоятельной подготовки');
@@ -246,7 +246,7 @@ test('upgraded clubs keep independent setup and preparation access, while creati
   expect(profile.permissions).not.toContain('client.application.manage');
   await telegramTheme(staff, 'dark');
   await shot(staff, 'assignee-tasks-dark-390.png');
-  await staff.getByRole('button', { name: /^Профиль Название/ }).click();
+  await staff.getByRole('button', { name: /^Профиль (клуба|Название)/ }).click();
   await staff
     .getByLabel('Описание клуба')
     .fill('Настройки сохранены ответственным');
@@ -550,7 +550,7 @@ test('verified business owner assigns a network manager who assigns and revokes 
   await expectCreationDenied(request, owner, issued.clientId);
   const device = {
     baseURL,
-    viewport: { width: 390, height: 844 },
+    viewport: { width: test.info().project.name === 'webkit' ? 390 : 320, height: 844 },
     isMobile: true,
     hasTouch: true,
   };
@@ -563,6 +563,12 @@ test('verified business owner assigns a network manager who assigns and revokes 
     platform,
     '/app?mode=platform-owner&screen=client&resource=' + issued.clientId,
   );
+  await expect(issuer.getByRole('button', { name: 'Люди и доступы' })).toBeVisible();
+  const platformSurface = issuer.locator('.platform-owner');
+  await telegramTheme(issuer, 'dark', platformSurface);
+  await shot(issuer, 'floor-palette-platform-dark.png');
+  await telegramTheme(issuer, 'light', platformSurface);
+  await shot(issuer, 'floor-palette-platform-light.png');
   await issuer.getByRole('button', { name: 'Люди и доступы' }).click();
   await issuer
     .getByRole('button', { name: 'Подтвердить владельца бизнеса' })
@@ -594,7 +600,12 @@ test('verified business owner assigns a network manager who assigns and revokes 
     }),
   ).toHaveCount(0);
   await issuer.getByRole('button', { name: 'Сохранённые настройки' }).click();
-  await issuer.getByRole('button', { name: /Профиль Название/ }).click();
+  await expect(issuer.getByRole('heading', { name: 'Управление клубом' })).toBeVisible();
+  await telegramTheme(issuer, 'light');
+  await shot(issuer, 'floor-palette-owner-light.png');
+  await telegramTheme(issuer, 'dark');
+  await shot(issuer, 'floor-palette-owner-dark.png');
+  await issuer.getByRole('button', { name: 'Профиль клуба' }).click();
   await expect(
     issuer.getByRole('button', { name: 'Сохранить профиль' }),
   ).toHaveCount(0);
@@ -643,12 +654,14 @@ test('verified business owner assigns a network manager who assigns and revokes 
   await expect(
     network.getByText('Управляющий сети', { exact: true }),
   ).toBeVisible();
-  await network.getByRole('button', { name: /Профиль Название/ }).click();
+  await network.getByRole('button', { name: 'Управление клубом', exact: true }).click({ timeout: 10_000 });
+  await network.getByRole('button', { name: 'Профиль клуба' }).click({ timeout: 10_000 });
   await network.getByLabel('Описание клуба').fill('Сохранено управляющим сети');
   await network.getByRole('button', { name: 'Сохранить профиль' }).click();
   await expect(network.getByText('Сохранено', { exact: true })).toBeVisible();
   expect((await api(request, owner, profileUrl)).description).toBe('Сохранено управляющим сети');
   await network.getByRole('button', { name: 'Настройки клуба', exact: true }).click();
+  await network.getByLabel('Меню управления').click();
   await network.getByRole('button', { name: 'Назад к клубу', exact: true }).click();
   const managerId = await participate(
     network,
@@ -681,9 +694,8 @@ test('verified business owner assigns a network manager who assigns and revokes 
   await halls.getByRole('button', { name: 'Стол 7', exact: true }).click();
   await expect(halls.getByText('Мест: 6')).toBeVisible();
   expect(await manager.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await manager.getByRole('button', { name: 'Меню кабинета' }).click();
-  await manager.getByRole('button', { name: 'Настройки клуба', exact: true }).click();
-  await manager.getByRole('button', { name: /^Залы, зоны и столы/ }).click();
+  await manager.getByRole('button', { name: 'Управление клубом', exact: true }).click();
+  await manager.getByRole('button', { name: 'Залы и схемы' }).click();
   await expect(manager.getByText('Основной зал', { exact: true })).toBeVisible();
   await open(manager, await identity(request, 'foreign'), clubUrl);
   for (const credential of [networkId, managerId]) {
@@ -695,9 +707,8 @@ test('verified business owner assigns a network manager who assigns and revokes 
       ).status(),
     ).toBe(404);
   }
-  await manager.getByRole('button', { name: 'Меню кабинета' }).click();
-  await manager.getByRole('button', { name: 'Настройки клуба', exact: true }).click();
-  await manager.getByRole('button', { name: /Профиль Название/ }).click();
+  await manager.getByRole('button', { name: 'Управление клубом', exact: true }).click();
+  await manager.getByRole('button', { name: 'Профиль клуба' }).click({ timeout: 10_000 });
   await manager
     .getByLabel('Описание клуба')
     .fill('Сохранено управляющим клуба');
@@ -1328,8 +1339,56 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
       await expect(managementPage.getByRole('heading', { name: 'Управление клубом' })).toBeVisible();
       await expect(managementPage.getByRole('button', { name: 'Расписание' })).toBeVisible();
       await expect(managementPage.getByRole('button', { name: 'Команда' })).toBeVisible();
-      await expect(managementPage.getByRole('button', { name: 'Настройки клуба' })).toBeVisible();
+      await expect(managementPage.getByRole('heading', { name: 'Настройки заведения' })).toBeVisible();
       await shot(managementPage, 'floor-management.png');
+      await managementPage.getByRole('button', { name: /^Условия столов/ }).click();
+      await expect(managementPage.getByRole('heading', { name: 'Условия столов' })).toBeVisible();
+      const table = managementPage.getByRole('button', { name: /^Стол 1 / });
+      await expect(table).toContainText('Гостевой максимум');
+      await shot(managementPage, 'floor-table-conditions.png');
+      await telegramTheme(managementPage, 'light');
+      await shot(managementPage, 'floor-table-conditions-light.png');
+      await managementPage.getByRole('button', { name: 'Условия на отдельную ночь' }).click();
+      await expect(managementPage.getByLabel('Ночь', { exact: true })).not.toHaveValue('');
+      await expect(table).toBeVisible();
+      await table.click();
+      await expect(managementPage.getByRole('heading', { name: 'Условия на отдельную ночь' })).toBeVisible();
+      await expect(managementPage.getByText('Как в настройках стола', { exact: true })).toBeVisible();
+      await managementPage.getByRole('button', { name: 'К столам', exact: true }).click();
+      await managementPage.getByRole('button', { name: 'Назад', exact: true }).click();
+      await table.click();
+      await expect(managementPage.getByRole('heading', { name: 'Настройки стола' })).toBeVisible();
+      const editor = managementPage.locator('.tds-screen');
+      await expect(editor).toHaveCSS('color-scheme', 'light');
+      await shot(managementPage, 'floor-table-edit-light.png');
+      await telegramTheme(managementPage, 'dark');
+      await expect(editor).toHaveCSS('color-scheme', 'dark');
+      await shot(managementPage, 'floor-table-edit.png');
+      const deposit = managementPage.getByLabel('Фиксированный депозит, ₽');
+      await expect(deposit).toBeVisible();
+      const previousDeposit = await deposit.inputValue();
+      expect(previousDeposit).toBe('0');
+      await deposit.focus();
+      await expect(deposit).toHaveValue('');
+      await managementPage.getByRole('heading', { name: 'Настройки стола' }).click();
+      await expect(deposit).toHaveValue('0');
+      await managementPage.setViewportSize({ width, height: 430 });
+      await deposit.focus();
+      await deposit.scrollIntoViewIfNeeded();
+      await deposit.fill('34567,89');
+      await expect(deposit).toHaveValue('34567,89');
+      await shot(managementPage, 'floor-money-input.png', false, deposit);
+      await deposit.fill(previousDeposit);
+      const save = managementPage.getByRole('button', { name: 'Сохранить', exact: true });
+      await save.scrollIntoViewIfNeeded();
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await managementPage.setViewportSize({ width, height: mobile.viewport.height });
+      await managementPage.getByRole('button', { name: 'К столам', exact: true }).click();
+      await managementPage.getByRole('button', { name: 'Назад', exact: true }).click();
+      await expect(managementPage.getByRole('heading', { name: 'Управление клубом' })).toBeVisible();
+      await telegramTheme(managementPage, 'light');
+      await shot(managementPage, 'floor-management-light.png');
+      expect(await managementPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await managementPage.getByRole('button', { name: 'Показатели' }).click();
       await expect(managementPage.getByRole('heading', { name: 'Операционные данные' })).toBeVisible();
       await expect(managementPage.getByRole('heading', { name: 'Финансовые итоги' })).toHaveCount(0);
@@ -1337,7 +1396,7 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
       await managementPage.close();
     }
     const secondClub = await api(request, owner, '/api/client/clients/' + issued.clientId + '/clubs', {
-      venueName: 'Другой клуб ' + suffix, countryCode: 'RU', cityId: '524901', address: 'Второй синтетический адрес',
+      venueName: 'Другой клуб с длинным названием для проверки переноса ' + suffix, countryCode: 'RU', cityId: '524901', address: 'Второй синтетический адрес',
     });
     const secondRoster = '/api/client/clubs/' + secondClub.id + '/managers';
     const secondTeam = await api(request, owner, secondRoster);
@@ -1358,6 +1417,7 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     await expect(page.getByRole('heading', { name: 'Управление клубом' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Показатели' })).toBeVisible();
     await shot(page, 'floor-management-no-night.png');
+    await page.getByLabel('Меню управления').click();
     await page.getByRole('button', { name: 'Назад к клубу' }).click();
     await desk.getByRole('button', { name: 'Меню кабинета' }).click();
     await desk.getByRole('combobox', { name: 'Клуб', exact: true }).selectOption(club.id);
@@ -1601,6 +1661,12 @@ test('working roles keep booking and seating in the selected club after Telegram
     await programme.getByRole('button', { name: 'Гостевая программа', exact: true }).click();
     await expect(programme.getByRole('heading', { name: 'Персональные приглашения' })).toBeVisible();
     await expect(programme.getByText('Доставить в Telegram')).toHaveCount(0);
+    await expect(programme.getByLabel('ФИО гостя', { exact: true })).toBeVisible();
+    await programme.setViewportSize({ width: test.info().project.name === 'webkit' ? 390 : 320, height: 844 });
+    await telegramTheme(programme, 'dark');
+    await shot(programme, 'floor-palette-promoter-dark.png');
+    await telegramTheme(programme, 'light');
+    await shot(programme, 'floor-palette-promoter-light.png');
     await programme.getByRole('combobox', { name: 'Ночь', exact: true }).selectOption(nightId);
     await programme.getByLabel('ФИО гостя', { exact: true }).fill('Гость по приглашению');
     await programme.getByRole('button', { name: 'Создать приглашение' }).click();
@@ -1635,6 +1701,10 @@ test('working roles keep booking and seating in the selected club after Telegram
     const desk = page.getByRole('region', { name: 'Рабочая ночь' });
     await desk.getByRole('button', { name: 'Столы', exact: true }).click();
     await expect(desk.getByRole('button', { name: 'Стол 2', exact: true })).toHaveAccessibleDescription('Оформляется');
+    await telegramTheme(page, 'dark');
+    await shot(page, 'floor-palette-staff-dark.png');
+    await telegramTheme(page, 'light');
+    await shot(page, 'floor-palette-staff-light.png');
 
     const guestCount = guest.getByLabel('Гостей', { exact: true });
     await guestCount.fill('11');
@@ -1643,10 +1713,36 @@ test('working roles keep booking and seating in the selected club after Telegram
     await guestCount.fill('10');
     await expect(guest.getByText(/Для комфортной посадки рекомендуем до 6 гостей/)).toBeVisible();
     await expect(guest.getByText(/40\s000/).first()).toBeVisible();
-    if (process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS) await guest.screenshot({
-      path: join(process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS, test.info().project.name + '-guest-flexible.png'),
-    });
     await guest.getByLabel('Время приезда').fill(time.format(new Date(Date.now() + 10 * 60_000)));
+    const guestSurface = guest.locator('.gc-shell');
+    const confirm = guest.getByRole('button', { name: 'Подтвердить бронь' });
+    const guestViewport = guest.viewportSize()!;
+    await guest.setViewportSize({ ...guestViewport, height: 430 });
+    await guest.evaluate(() => {
+      document.documentElement.style.setProperty('--tg-content-safe-area-inset-bottom', '16px');
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    const nav = guest.locator('.gc-nav');
+    await expect(nav).toBeHidden();
+    await guest.getByLabel('Время приезда').blur();
+    await guest.setViewportSize(guestViewport);
+    await expect(nav).toBeVisible();
+    await guest.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    const confirmBounds = (await confirm.boundingBox())!;
+    expect(confirmBounds.y + confirmBounds.height).toBeLessThanOrEqual((await nav.boundingBox())!.y);
+    for (const scheme of ['dark', 'light'] as const) {
+      await telegramTheme(guest, scheme, guestSurface);
+      await expect(guestSurface).toHaveCSS('background-color', scheme === 'dark' ? 'rgb(16, 25, 27)' : 'rgb(244, 246, 242)');
+      if (process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS) {
+        const prefix = test.info().project.name + '-' + guestViewport.width + '-guest-checkout-' + scheme;
+        await guest.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await guest.screenshot({ path: join(process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS, prefix + '-actions.png') });
+        await guest.evaluate(() => window.scrollTo(0, 0));
+        await guest.screenshot({ path: join(process.env.CLB_BOOKING_ACCEPTANCE_SCREENSHOTS, prefix + '.png') });
+      }
+    }
     let confirmations = 0;
     await guest.route('**/api/guest-cabinet/clubs/' + club.id + '/bookings', async (route) => {
       confirmations++;
@@ -1658,7 +1754,6 @@ test('working roles keep booking and seating in the selected club after Telegram
         await route.continue();
       }
     });
-    const confirm = guest.getByRole('button', { name: 'Подтвердить бронь' });
     await confirm.evaluate((button: HTMLButtonElement) => {
       button.click();
       button.click();
@@ -1704,4 +1799,24 @@ test('working roles keep booking and seating in the selected club after Telegram
     await guest.close();
   }
 
+});
+
+
+test('legacy catalogue and standalone plan follow the shared palette', async ({ page }) => {
+  const width = test.info().project.name === 'webkit' ? 390 : 320;
+  await page.setViewportSize({ width, height: 744 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  for (const { url, heading } of [
+    { url: '/app', heading: 'Куда пойдём?' },
+    { url: '/app/layout.html', heading: 'Схема клуба' },
+  ]) {
+    await page.goto(url);
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    const header = page.locator('header');
+    await expect(header).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(header).toHaveCSS('background-color', 'rgb(25, 36, 38)');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(header).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  }
 });

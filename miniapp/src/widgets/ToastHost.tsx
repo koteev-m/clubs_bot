@@ -13,7 +13,7 @@ export default function ToastHost() {
   return (
     <div className="fixed bottom-2 left-1/2 -translate-x-1/2 space-y-2">
       {toasts.map((t) => (
-        <div key={t} className="bg-black/70 text-white px-3 py-1 rounded">
+        <div key={t} className="bg-surface text-ink border border-divider shadow-lg px-3 py-1 rounded">
           {t}
         </div>
       ))}

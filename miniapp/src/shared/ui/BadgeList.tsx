@@ -14,7 +14,7 @@ const formatEarnedAt = (value?: string | null) => {
 export default function BadgeList({ badges }: { badges: GuestGamificationBadge[] }) {
   if (badges.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-gray-200 bg-white p-4 text-sm text-gray-500">
+      <div className="rounded-lg border border-dashed border-divider bg-surface p-4 text-sm text-muted">
         Бейджей пока нет.
       </div>
     );
@@ -29,20 +29,20 @@ export default function BadgeList({ badges }: { badges: GuestGamificationBadge[]
           <div
             key={badge.code}
             className={`rounded-lg border p-3 space-y-1 ${
-              earned ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-white'
+              earned ? 'border-success bg-success-soft' : 'border-divider bg-surface'
             }`}
           >
             <div className="flex items-center gap-2">
               <div
                 className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold ${
-                  earned ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'
+                  earned ? 'bg-success-soft text-success' : 'bg-tint text-muted'
                 }`}
               >
                 {badge.icon ?? '★'}
               </div>
-              <div className="text-sm font-medium text-gray-900">{badge.nameRu}</div>
+              <div className="text-sm font-medium text-ink">{badge.nameRu}</div>
             </div>
-            <div className="text-xs text-gray-500">
+            <div className="text-xs text-muted">
               {earned ? `Получен ${earnedText}` : 'Ещё не получен'}
             </div>
           </div>

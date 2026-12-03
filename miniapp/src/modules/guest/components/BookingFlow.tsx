@@ -387,10 +387,10 @@ export default function BookingFlow() {
   return (
     <div className="space-y-4 border rounded-lg p-4">
       <h3 className="text-lg font-semibold">Бронирование</h3>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-gray-700">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-ink">
         <div>Стол #{selectedTable} · Ночь {selectedNight}</div>
         <button
-          className="rounded border px-3 py-1 text-xs text-gray-700"
+          className="rounded border px-3 py-1 text-xs text-ink"
           type="button"
           disabled={loading}
           onClick={changeTable}
@@ -423,7 +423,7 @@ export default function BookingFlow() {
           disabled={loading || hasHold}
         />
         <button
-          className="bg-blue-600 text-white px-3 py-2 rounded"
+          className="bg-accent text-on-accent px-3 py-2 rounded"
           disabled={loading || hasHold}
           type="button"
           onClick={() => setStep('rules')}
@@ -441,7 +441,7 @@ export default function BookingFlow() {
           </label>
           <div className="space-x-2">
             <button
-              className="bg-green-600 text-white px-3 py-2 rounded"
+              className="bg-success text-canvas px-3 py-2 rounded"
               disabled={loading}
               type="button"
               onClick={performHold}
@@ -449,7 +449,7 @@ export default function BookingFlow() {
               Забронировать
             </button>
             <button
-              className="bg-gray-200 text-gray-900 px-3 py-2 rounded"
+              className="bg-subdued text-ink px-3 py-2 rounded"
               disabled={loading}
               type="button"
               onClick={() => setStep('guests')}
@@ -469,7 +469,7 @@ export default function BookingFlow() {
           )}
           <div className="space-x-2">
             <button
-              className="bg-purple-600 text-white px-3 py-2 rounded"
+              className="bg-stopped text-canvas px-3 py-2 rounded"
               disabled={loading || hold.booking.status === 'BOOKED'}
               type="button"
               onClick={performConfirm}
@@ -481,7 +481,7 @@ export default function BookingFlow() {
               hold.booking.status === 'BOOKED' &&
               !atCapacity && (
               <button
-                className="bg-amber-500 text-white px-3 py-2 rounded"
+                className="bg-warning text-canvas px-3 py-2 rounded"
                 disabled={loading}
                 type="button"
                 onClick={performPlusOne}
@@ -489,11 +489,11 @@ export default function BookingFlow() {
                 Добавить +1
               </button>
             )}
-            {atCapacity && <span className="text-sm text-gray-600">Достигнута вместимость стола</span>}
+            {atCapacity && <span className="text-sm text-muted">Достигнута вместимость стола</span>}
           </div>
           {hold.booking.status !== 'BOOKED' && (
             <div>
-              <button className="bg-gray-200 text-gray-900 px-3 py-2 rounded" disabled={loading} type="button" onClick={editBooking}>
+              <button className="bg-subdued text-ink px-3 py-2 rounded" disabled={loading} type="button" onClick={editBooking}>
                 Изменить данные
               </button>
             </div>
@@ -502,11 +502,11 @@ export default function BookingFlow() {
       )}
 
       {error && (
-        <div className="text-red-600 text-sm space-x-2 flex items-center">
+        <div className="text-danger text-sm space-x-2 flex items-center">
           <span>{error}</span>
           {lastAction && (
             <button
-              className="px-2 py-1 bg-red-100 text-red-700 rounded"
+              className="px-2 py-1 bg-danger-soft text-danger rounded"
               disabled={loading}
               type="button"
               onClick={retryLastAction}
@@ -522,7 +522,7 @@ export default function BookingFlow() {
 
 function StepPill({ step, active }: { step: string; active?: boolean }) {
   return (
-    <div className={`inline-flex items-center px-2 py-1 text-xs rounded-full ${active ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-600'}`}>
+    <div className={`inline-flex items-center px-2 py-1 text-xs rounded-full ${active ? 'bg-tint text-accent' : 'bg-tint text-muted'}`}>
       {step}
     </div>
   );

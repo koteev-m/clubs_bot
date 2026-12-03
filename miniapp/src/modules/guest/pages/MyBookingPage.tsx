@@ -243,12 +243,12 @@ export default function MyBookingPage() {
           Обновить
         </button>
       </div>
-      {loading && <div className="text-sm text-gray-500">Загрузка...</div>}
+      {loading && <div className="text-sm text-muted">Загрузка...</div>}
       {!loading && !booking && error && (
-        <div className="rounded-lg border border-red-100 bg-red-50 p-4 text-sm text-red-700 space-y-3">
+        <div className="rounded-lg border border-danger-line bg-danger-soft p-4 text-sm text-danger space-y-3">
           <div>{error}</div>
           <button
-            className="rounded bg-red-600 px-3 py-2 text-sm text-white disabled:opacity-60"
+            className="rounded bg-danger px-3 py-2 text-sm text-canvas disabled:opacity-60"
             type="button"
             onClick={() => void loadBooking()}
             disabled={busy}
@@ -258,30 +258,30 @@ export default function MyBookingPage() {
         </div>
       )}
       {!loading && !booking && !error && (
-        <div className="rounded-lg border border-dashed border-gray-300 bg-white p-4 text-sm text-gray-600 space-y-3">
+        <div className="rounded-lg border border-dashed border-field bg-surface p-4 text-sm text-muted space-y-3">
           <div>Активной брони нет.</div>
-          <button className="rounded bg-blue-600 px-3 py-2 text-sm text-white" type="button" onClick={goToBooking}>
+          <button className="rounded bg-accent px-3 py-2 text-sm text-on-accent" type="button" onClick={goToBooking}>
             Перейти к бронированию
           </button>
         </div>
       )}
       {booking && (
-        <div className="rounded-lg border bg-white p-4 space-y-3">
-          {error && <div className="text-sm text-red-600">{error}</div>}
+        <div className="rounded-lg border bg-surface p-4 space-y-3">
+          {error && <div className="text-sm text-danger">{error}</div>}
           <div className="flex items-center justify-between">
             <div>
               <div className="font-semibold">Клуб #{booking.booking.clubId}</div>
-              <div className="text-sm text-gray-600">Ивент #{booking.booking.eventId}</div>
+              <div className="text-sm text-muted">Ивент #{booking.booking.eventId}</div>
             </div>
-            <span className="text-xs rounded bg-gray-100 px-2 py-1 text-gray-700">{booking.booking.status}</span>
+            <span className="text-xs rounded bg-tint px-2 py-1 text-ink">{booking.booking.status}</span>
           </div>
-          <div className="text-sm text-gray-700">Стол #{booking.booking.tableId ?? '—'}</div>
-          <div className="text-sm text-gray-700">
+          <div className="text-sm text-ink">Стол #{booking.booking.tableId ?? '—'}</div>
+          <div className="text-sm text-ink">
             Окно прибытия: {arrivalWindowText || 'не указано'}
           </div>
           <div className="flex flex-wrap gap-2">
             <button
-              className="rounded bg-blue-600 px-3 py-2 text-sm text-white disabled:opacity-60"
+              className="rounded bg-accent px-3 py-2 text-sm text-on-accent disabled:opacity-60"
               type="button"
               onClick={() => void toggleQr()}
               disabled={busy}
@@ -289,7 +289,7 @@ export default function MyBookingPage() {
               {isQrVisible ? 'Скрыть QR' : qrLoading ? 'Загрузка QR...' : 'Показать QR'}
             </button>
             <button
-              className="rounded bg-gray-200 px-3 py-2 text-sm text-gray-800 disabled:opacity-60"
+              className="rounded bg-subdued px-3 py-2 text-sm text-ink disabled:opacity-60"
               type="button"
               onClick={() => void saveIcs()}
               disabled={busy}
@@ -297,7 +297,7 @@ export default function MyBookingPage() {
               {icsLoading ? 'Скачивание...' : 'Скачать .ics'}
             </button>
             <button
-              className="rounded bg-green-600 px-3 py-2 text-sm text-white disabled:opacity-60"
+              className="rounded bg-success px-3 py-2 text-sm text-canvas disabled:opacity-60"
               type="button"
               onClick={() => void addPlusOne()}
               disabled={!booking.canPlusOne || busy}
@@ -306,7 +306,7 @@ export default function MyBookingPage() {
             </button>
           </div>
           {booking.canPlusOne && (
-            <div className="text-xs text-green-700 bg-green-50 border border-green-100 rounded px-2 py-1">
+            <div className="text-xs text-success bg-success-soft border border-success rounded px-2 py-1">
               +1 доступен до {plusOneDeadlineText || 'не указано'}
             </div>
           )}

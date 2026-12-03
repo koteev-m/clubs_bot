@@ -1,3 +1,4 @@
+import MoneyInput from '../../../shared/MoneyInput';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { useUiStore } from '../../../shared/store/ui';
@@ -128,7 +129,7 @@ const buildRevenueRows = (details: AdminShiftReportDetails): RevenueEntryRow[] =
       articleId: article.id,
       name: article.name,
       groupId: entry?.groupId ?? article.groupId,
-      amount: String(entry?.amountMinor ?? 0),
+      amount: entry ? String(entry.amountMinor) : '',
       includeInTotal: entry?.includeInTotal ?? article.includeInTotal,
       showSeparately: entry?.showSeparately ?? article.showSeparately,
       orderIndex: entry?.orderIndex ?? article.orderIndex,
@@ -561,7 +562,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
         key: `custom-${createKey()}`,
         name: '',
         groupId: fallbackGroupId,
-        amount: '0',
+        amount: '',
         includeInTotal: false,
         showSeparately: false,
         hasExisting: false,
@@ -826,12 +827,12 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
   return (
     <div className="px-4 py-6 space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-gray-900">Финансы · Закрытие смены</h2>
-        <div className="mt-3 rounded-lg bg-white p-4 shadow-sm space-y-4">
-          <label className="text-xs text-gray-500">
+        <h2 className="text-lg font-semibold text-ink">Финансы · Закрытие смены</h2>
+        <div className="mt-3 rounded-lg bg-surface p-4 shadow-sm space-y-4">
+          <label className="text-xs text-muted">
             Клуб
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={clubId ?? ''}
               onChange={(event) => {
                 const value = Number(event.target.value);
@@ -847,21 +848,21 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
               ))}
             </select>
           </label>
-          {clubsStatus === 'loading' && <div className="text-xs text-gray-500">Загрузка клубов...</div>}
+          {clubsStatus === 'loading' && <div className="text-xs text-muted">Загрузка клубов...</div>}
           {clubsStatus === 'error' && (
-            <div className="space-y-2 text-xs text-red-600">
+            <div className="space-y-2 text-xs text-danger">
               <div>{clubsError || 'Не удалось загрузить клубы'}</div>
               {clubsCanRetry && (
-                <button type="button" className="rounded border border-red-200 px-3 py-1" onClick={loadClubs}>
+                <button type="button" className="rounded border border-danger-line px-3 py-1" onClick={loadClubs}>
                   Повторить
                 </button>
               )}
             </div>
           )}
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Ночь
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={selectedNight}
               onChange={(event) => setSelectedNight(event.target.value)}
               disabled={!clubId || nightsStatus === 'loading'}
@@ -874,12 +875,12 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
               ))}
             </select>
           </label>
-          {nightsStatus === 'loading' && <div className="text-xs text-gray-500">Загрузка ночей...</div>}
+          {nightsStatus === 'loading' && <div className="text-xs text-muted">Загрузка ночей...</div>}
           {nightsStatus === 'error' && (
-            <div className="space-y-2 text-xs text-red-600">
+            <div className="space-y-2 text-xs text-danger">
               <div>{nightsError || 'Не удалось загрузить ночи'}</div>
               {nightsCanRetry && (
-                <button type="button" className="rounded border border-red-200 px-3 py-1" onClick={loadNights}>
+                <button type="button" className="rounded border border-danger-line px-3 py-1" onClick={loadNights}>
                   Повторить
                 </button>
               )}
@@ -888,77 +889,77 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
         </div>
       </div>
 
-      {!clubId && <div className="text-sm text-gray-500">Выберите клуб, чтобы начать работу с отчетом.</div>}
-      {clubId && !selectedNight && <div className="text-sm text-gray-500">Выберите ночь, чтобы открыть отчет.</div>}
-      {status === 'loading' && <div className="text-sm text-gray-500">Загрузка отчета...</div>}
+      {!clubId && <div className="text-sm text-muted">Выберите клуб, чтобы начать работу с отчетом.</div>}
+      {clubId && !selectedNight && <div className="text-sm text-muted">Выберите ночь, чтобы открыть отчет.</div>}
+      {status === 'loading' && <div className="text-sm text-muted">Загрузка отчета...</div>}
       {status === 'error' && (
-        <div className="space-y-2 text-sm text-red-600">
+        <div className="space-y-2 text-sm text-danger">
           <div>{errorMessage || 'Не удалось загрузить отчет'}</div>
           {canRetry && (
-            <button type="button" className="rounded border border-red-200 px-3 py-1 text-red-600" onClick={reload}>
+            <button type="button" className="rounded border border-danger-line px-3 py-1 text-danger" onClick={reload}>
               Повторить
             </button>
           )}
         </div>
       )}
-      {status === 'forbidden' && <div className="text-sm text-gray-500">Нет доступа к отчету.</div>}
+      {status === 'forbidden' && <div className="text-sm text-muted">Нет доступа к отчету.</div>}
 
       {details && status === 'ready' && (
         <div className="space-y-6">
-          <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
+          <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
-              <div className="text-sm font-semibold text-gray-900">Отчет смены</div>
-              {isClosed && <span className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">Закрыта</span>}
+              <div className="text-sm font-semibold text-ink">Отчет смены</div>
+              {isClosed && <span className="rounded bg-tint px-2 py-1 text-xs text-muted">Закрыта</span>}
             </div>
             <div className="grid gap-3 md:grid-cols-3">
-              <label className="text-xs text-gray-500">
+              <label className="text-xs text-muted">
                 Женщины
                 <input
-                  className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+                  className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
                   value={peopleWomen}
                   onChange={(event) => setPeopleWomen(event.target.value)}
                   disabled={isClosed}
                 />
               </label>
-              <label className="text-xs text-gray-500">
+              <label className="text-xs text-muted">
                 Мужчины
                 <input
-                  className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+                  className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
                   value={peopleMen}
                   onChange={(event) => setPeopleMen(event.target.value)}
                   disabled={isClosed}
                 />
               </label>
-              <label className="text-xs text-gray-500">
+              <label className="text-xs text-muted">
                 Отказы
                 <input
-                  className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+                  className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
                   value={peopleRejected}
                   onChange={(event) => setPeopleRejected(event.target.value)}
                   disabled={isClosed}
                 />
               </label>
             </div>
-            <label className="text-xs text-gray-500">
+            <label className="text-xs text-muted">
               Комментарий
               <textarea
                 ref={commentRef}
-                className={`mt-1 w-full rounded-md border p-2 text-sm ${commentError ? 'border-red-400' : 'border-gray-200'}`}
+                className={`mt-1 w-full rounded-md border p-2 text-sm ${commentError ? 'border-danger-line' : 'border-divider'}`}
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
                 disabled={isClosed}
                 rows={3}
               />
-              {commentError && <div className="mt-1 text-xs text-red-500">{commentError}</div>}
+              {commentError && <div className="mt-1 text-xs text-danger">{commentError}</div>}
             </label>
           </div>
 
-          <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
+          <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
-              <div className="text-sm font-semibold text-gray-900">Браслеты</div>
+              <div className="text-sm font-semibold text-ink">Браслеты</div>
               <button
                 type="button"
-                className="rounded border border-blue-200 px-2 py-1 text-xs text-blue-600"
+                className="rounded border border-divider px-2 py-1 text-xs text-accent"
                 onClick={handleAddBracelet}
                 disabled={isClosed}
               >
@@ -968,10 +969,10 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
             <div className="space-y-2">
               {bracelets.map((row) => (
                 <div key={row.key} className="grid gap-2 md:grid-cols-[2fr_1fr_auto] items-center" data-bracelet-key={row.key}>
-                  <div className="text-xs text-gray-500">
+                  <div className="text-xs text-muted">
                     {row.isCustom ? (
                       <input
-                        className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+                        className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
                         value={row.name}
                         onChange={(event) =>
                           setBracelets((prev) => prev.map((item) => (item.key === row.key ? { ...item, name: event.target.value } : item)))
@@ -981,14 +982,14 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                         disabled={isClosed}
                       />
                     ) : (
-                      <div className="text-sm text-gray-900">
+                      <div className="text-sm text-ink">
                         {row.name}
-                        {!row.enabled && <span className="ml-2 text-xs text-gray-400">(архив)</span>}
+                        {!row.enabled && <span className="ml-2 text-xs text-muted">(архив)</span>}
                       </div>
                     )}
                   </div>
                   <input
-                    className="w-full rounded-md border border-gray-200 p-2 text-sm"
+                    className="w-full rounded-md border border-divider p-2 text-sm"
                     value={row.count}
                     onChange={(event) => handleBraceletChange(row.key, event.target.value)}
                     data-bracelet-field="count"
@@ -998,7 +999,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                     <div className="flex flex-col gap-2">
                       <button
                         type="button"
-                        className="rounded border border-blue-200 px-2 py-1 text-xs text-blue-600"
+                        className="rounded border border-divider px-2 py-1 text-xs text-accent"
                         onClick={() => handleSaveBraceletToTemplate(row)}
                         disabled={isClosed}
                       >
@@ -1006,7 +1007,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                       </button>
                       <button
                         type="button"
-                        className="rounded border border-gray-200 px-2 py-1 text-xs text-gray-600"
+                        className="rounded border border-divider px-2 py-1 text-xs text-muted"
                         onClick={() => handleRemoveBracelet(row.key)}
                         disabled={isClosed}
                       >
@@ -1018,16 +1019,16 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                   )}
                 </div>
               ))}
-              {bracelets.length === 0 && <div className="text-xs text-gray-500">Нет типов браслетов.</div>}
+              {bracelets.length === 0 && <div className="text-xs text-muted">Нет типов браслетов.</div>}
             </div>
           </div>
 
-          <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-4">
+          <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
-              <div className="text-sm font-semibold text-gray-900">Выручка</div>
+              <div className="text-sm font-semibold text-ink">Выручка</div>
               <button
                 type="button"
-                className="rounded border border-blue-200 px-2 py-1 text-xs text-blue-600"
+                className="rounded border border-divider px-2 py-1 text-xs text-accent"
                 onClick={handleAddRevenueEntry}
                 disabled={isClosed || enabledGroups.length === 0}
               >
@@ -1035,21 +1036,21 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
               </button>
             </div>
             {enabledGroups.length === 0 && (
-              <div className="text-xs text-red-500">Нет групп выручки, добавьте группу в шаблон.</div>
+              <div className="text-xs text-danger">Нет групп выручки, добавьте группу в шаблон.</div>
             )}
 
             {enabledGroups.map((group) => {
               const groupEntries = entriesByGroup.get(group.id) ?? [];
               return (
                 <div key={group.id} className="space-y-2">
-                  <div className="text-xs font-semibold text-gray-500">{group.name}</div>
-                  {groupEntries.length === 0 && <div className="text-xs text-gray-400">Нет статей</div>}
+                  <div className="text-xs font-semibold text-muted">{group.name}</div>
+                  {groupEntries.length === 0 && <div className="text-xs text-muted">Нет статей</div>}
                   {groupEntries.map((entry) => (
                     <div key={entry.key} className="grid gap-2 md:grid-cols-[2fr_1fr_auto] items-center" data-revenue-key={entry.key}>
-                      <div className="text-xs text-gray-500">
+                      <div className="text-xs text-muted">
                         {entry.isCustom ? (
                           <input
-                            className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+                            className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
                             value={entry.name}
                             onChange={(event) =>
                               setRevenueEntries((prev) =>
@@ -1061,14 +1062,14 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                             disabled={isClosed}
                           />
                         ) : (
-                          <div className="text-sm text-gray-900">
+                          <div className="text-sm text-ink">
                             {entry.name}
-                            {!entry.isTemplateArticle && <span className="ml-2 text-xs text-gray-400">(архив)</span>}
+                            {!entry.isTemplateArticle && <span className="ml-2 text-xs text-muted">(архив)</span>}
                           </div>
                         )}
                         {entry.isCustom && (
                           <select
-                            className="mt-2 w-full rounded-md border border-gray-200 p-2 text-sm"
+                            className="mt-2 w-full rounded-md border border-divider p-2 text-sm"
                             value={entry.groupId ?? ''}
                             onChange={(event) =>
                               handleRevenueToggle(entry.key, {
@@ -1090,14 +1091,14 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                         )}
                       </div>
                       <div className="space-y-2">
-                        <input
-                          className="w-full rounded-md border border-gray-200 p-2 text-sm"
+                        <MoneyInput inputMode="numeric"
+                          className="w-full rounded-md border border-divider p-2 text-sm"
                           value={entry.amount}
                           onChange={(event) => handleRevenueAmountChange(entry.key, event.target.value)}
                           data-revenue-field="amount"
                           disabled={isClosed}
                         />
-                        <div className="flex gap-3 text-xs text-gray-500">
+                        <div className="flex gap-3 text-xs text-muted">
                           <label className="flex items-center gap-2">
                             <input
                               type="checkbox"
@@ -1122,7 +1123,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                         <div className="flex flex-col gap-2">
                           <button
                             type="button"
-                            className="rounded border border-blue-200 px-2 py-1 text-xs text-blue-600"
+                            className="rounded border border-divider px-2 py-1 text-xs text-accent"
                             onClick={() => handleSaveRevenueToTemplate(entry)}
                             disabled={isClosed}
                           >
@@ -1130,7 +1131,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                           </button>
                           <button
                             type="button"
-                            className="rounded border border-gray-200 px-2 py-1 text-xs text-gray-600"
+                            className="rounded border border-divider px-2 py-1 text-xs text-muted"
                             onClick={() => handleRemoveRevenueEntry(entry.key)}
                             disabled={isClosed}
                           >
@@ -1148,16 +1149,16 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
 
             {revenueEntries.filter((entry) => !entry.groupId).length > 0 && (
               <div className="space-y-2">
-                <div className="text-xs font-semibold text-gray-500">Без группы</div>
+                <div className="text-xs font-semibold text-muted">Без группы</div>
                 {revenueEntries
                   .filter((entry) => !entry.groupId)
                   .map((entry) => (
                     <div key={entry.key} className="grid gap-2 md:grid-cols-[2fr_1fr_auto] items-center" data-revenue-key={entry.key}>
-                      <div className="text-xs text-gray-500">
+                      <div className="text-xs text-muted">
                         {entry.isCustom ? (
                           <>
                             <input
-                              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+                              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
                               value={entry.name}
                               onChange={(event) =>
                                 setRevenueEntries((prev) =>
@@ -1169,7 +1170,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                               disabled={isClosed}
                             />
                             <select
-                              className="mt-2 w-full rounded-md border border-gray-200 p-2 text-sm"
+                              className="mt-2 w-full rounded-md border border-divider p-2 text-sm"
                               value={entry.groupId ?? ''}
                               onChange={(event) =>
                                 handleRevenueToggle(entry.key, {
@@ -1190,18 +1191,18 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                             </select>
                           </>
                         ) : (
-                          <div className="text-sm text-gray-900">{entry.name || 'Без названия'}</div>
+                          <div className="text-sm text-ink">{entry.name || 'Без названия'}</div>
                         )}
                       </div>
                       <div className="space-y-2">
-                        <input
-                          className="w-full rounded-md border border-gray-200 p-2 text-sm"
+                        <MoneyInput inputMode="numeric"
+                          className="w-full rounded-md border border-divider p-2 text-sm"
                           value={entry.amount}
                           onChange={(event) => handleRevenueAmountChange(entry.key, event.target.value)}
                           data-revenue-field="amount"
                           disabled={isClosed}
                         />
-                        <div className="flex items-center gap-2 text-xs text-gray-500">
+                        <div className="flex items-center gap-2 text-xs text-muted">
                           <span>В итог: {entry.includeInTotal ? 'да' : 'нет'}</span>
                           <span>·</span>
                           <span>Индикатор: {entry.showSeparately ? 'да' : 'нет'}</span>
@@ -1211,7 +1212,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                         <div className="flex flex-col gap-2">
                           <button
                             type="button"
-                            className="rounded border border-gray-200 px-2 py-1 text-xs text-gray-600"
+                            className="rounded border border-divider px-2 py-1 text-xs text-muted"
                             onClick={() => handleRemoveRevenueEntry(entry.key)}
                             disabled={isClosed}
                           >
@@ -1228,22 +1229,22 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
 
             {disabledGroupEntries.length > 0 && (
               <div className="space-y-2">
-                <div className="text-xs font-semibold text-gray-500">Архивные группы</div>
+                <div className="text-xs font-semibold text-muted">Архивные группы</div>
                 {disabledGroupEntries.map((entry) => {
                   const group = templateGroups.find((item) => item.id === entry.groupId);
                   return (
                     <div key={entry.key} className="grid gap-2 md:grid-cols-[2fr_1fr_auto] items-center" data-revenue-key={entry.key}>
-                      <div className="text-sm text-gray-900">
+                      <div className="text-sm text-ink">
                         {entry.name} · {normalizeGroupLabel(group)}
                       </div>
-                      <input
-                        className="w-full rounded-md border border-gray-200 p-2 text-sm"
+                      <MoneyInput inputMode="numeric"
+                        className="w-full rounded-md border border-divider p-2 text-sm"
                         value={entry.amount}
                         onChange={(event) => handleRevenueAmountChange(entry.key, event.target.value)}
                         data-revenue-field="amount"
                         disabled={isClosed}
                       />
-                      <div className="flex items-center gap-2 text-xs text-gray-500">
+                      <div className="flex items-center gap-2 text-xs text-muted">
                         <span>В итог: {entry.includeInTotal ? 'да' : 'нет'}</span>
                         <span>·</span>
                         <span>Индикатор: {entry.showSeparately ? 'да' : 'нет'}</span>
@@ -1255,10 +1256,10 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
             )}
           </div>
 
-          <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-            <div className="text-sm font-semibold text-gray-900">Итоги</div>
-            <div className="text-sm text-gray-700">Итого по выручке: {totals.totalAmount}</div>
-            <div className="space-y-1 text-xs text-gray-600">
+          <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
+            <div className="text-sm font-semibold text-ink">Итоги</div>
+            <div className="text-sm text-ink">Итого по выручке: {totals.totalAmount}</div>
+            <div className="space-y-1 text-xs text-muted">
               {Array.from(totals.totalsByGroup.entries()).map(([groupId, amount]) => {
                 const group = templateGroups.find((item) => item.id === groupId);
                 return (
@@ -1270,8 +1271,8 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
               })}
               {totals.totalsByGroup.size === 0 && <div>Нет данных по группам.</div>}
             </div>
-            <div className="pt-2 border-t border-gray-100 space-y-2 text-xs text-gray-600">
-              <div className="font-semibold text-gray-500">Не в итого</div>
+            <div className="pt-2 border-t border-divider space-y-2 text-xs text-muted">
+              <div className="font-semibold text-muted">Не в итого</div>
               {nonTotalEntries.length === 0 && <div>Нет статей вне итога.</div>}
               {nonTotalEntries.map((entry) => (
                 <div key={entry.key} className="flex items-center justify-between">
@@ -1279,7 +1280,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                   <span>{entry.amount}</span>
                 </div>
               ))}
-              <div className="pt-2 font-semibold text-gray-500">Индикаторы</div>
+              <div className="pt-2 font-semibold text-muted">Индикаторы</div>
               {indicatorEntries.length === 0 && <div>Нет индикаторов.</div>}
               {indicatorEntries.map((entry) => (
                 <div key={`indicator-${entry.key}`} className="flex items-center justify-between">
@@ -1288,20 +1289,20 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
                 </div>
               ))}
             </div>
-            <div className="pt-2 border-t border-gray-100 space-y-1 text-xs text-gray-600">
+            <div className="pt-2 border-t border-divider space-y-1 text-xs text-muted">
               <div>Индикаторы вне итога: {indicatorsSum}</div>
-              <div className={depositMismatch.mismatch > 0 ? 'text-red-600' : 'text-gray-600'}>
+              <div className={depositMismatch.mismatch > 0 ? 'text-danger' : 'text-muted'}>
                 Депозиты по столам: {depositMismatch.sumDeposits} · Расхождение: {depositMismatch.mismatch}
               </div>
             </div>
           </div>
 
-          <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-            <div className="text-sm font-semibold text-gray-900">Подсказки по столам</div>
-            <div className="text-xs text-gray-600">
+          <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
+            <div className="text-sm font-semibold text-ink">Подсказки по столам</div>
+            <div className="text-xs text-muted">
               Сумма депозитов за ночь: {details.depositHints.sumDepositsForNight}
             </div>
-            <div className="space-y-1 text-xs text-gray-600">
+            <div className="space-y-1 text-xs text-muted">
               {Object.entries(details.depositHints.allocationSummaryForNight).map(([key, value]) => (
                 <div key={key} className="flex items-center justify-between">
                   <span>{key}</span>
@@ -1312,12 +1313,12 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
             </div>
           </div>
 
-          {formError && <div className="text-sm text-red-600">{formError}</div>}
+          {formError && <div className="text-sm text-danger">{formError}</div>}
 
           <div className="flex flex-col gap-2 md:flex-row">
             <button
               type="button"
-              className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              className="rounded bg-accent px-4 py-2 text-sm font-semibold text-on-accent disabled:opacity-50"
               onClick={handleSaveReport}
               disabled={isSaving || isClosing || isClosed}
             >
@@ -1325,7 +1326,7 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
             </button>
             <button
               type="button"
-              className="rounded border border-red-200 px-4 py-2 text-sm font-semibold text-red-600 disabled:opacity-50"
+              className="rounded border border-danger-line px-4 py-2 text-sm font-semibold text-danger disabled:opacity-50"
               onClick={handleCloseReport}
               disabled={isSaving || isClosing || isClosed}
             >

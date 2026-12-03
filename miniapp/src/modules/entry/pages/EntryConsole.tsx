@@ -28,7 +28,7 @@ export default function EntryConsole() {
   return (
     <div className="p-4 space-y-4">
       <div className="space-y-2">
-        <div className="text-sm text-gray-500">Клуб / событие: {contextLabel}</div>
+        <div className="text-sm text-muted">Клуб / событие: {contextLabel}</div>
         <div className="grid grid-cols-2 gap-2">
           <input
             value={clubIdInput}
@@ -54,7 +54,7 @@ export default function EntryConsole() {
             type="button"
             onClick={() => setActiveTab(tab.id)}
             className={`px-3 py-1 rounded border ${
-              activeTab === tab.id ? 'bg-black text-white' : 'bg-white text-black'
+              activeTab === tab.id ? 'bg-accent text-on-accent' : 'bg-surface text-ink'
             }`}
           >
             {tab.label}
@@ -67,7 +67,7 @@ export default function EntryConsole() {
       {activeTab === 'waitlist' && <EntryWaitlistScreen clubId={clubId} eventId={eventId} />}
       {activeTab === 'checklist' && <EntryChecklistScreen clubId={clubId} eventId={eventId} />}
 
-      {lastResult && <div className="text-sm text-gray-600">Last: {lastResult}</div>}
+      {lastResult && <div className="text-sm text-muted">Last: {lastResult}</div>}
       <ToastHost />
     </div>
   );

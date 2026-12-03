@@ -17,9 +17,9 @@ const minTierSelect = document.getElementById('minTier');
 const state = { layout: null, geometry: null, etag: null, layoutAbort: null, geometryAbort: null };
 
 const STATUS_COLORS = {
-  FREE: '#2f855a',
-  HOLD: '#b7791f',
-  BOOKED: '#c53030',
+  FREE: 'var(--nc-success)',
+  HOLD: 'var(--nc-info)',
+  BOOKED: 'var(--nc-occupied)',
 };
 
 function parseQueryDefaults() {
@@ -71,7 +71,7 @@ function setFilterHint(tablesCount, filteredCount) {
 function stableZoneColor(id) {
   let hash = 0;
   for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) % 360;
-  return `hsl(${hash}, 55%, 82%)`;
+  return `color-mix(in srgb, hsl(${hash}, 55%, 50%) 24%, var(--nc-card))`;
 }
 
 function statusColor(status) {
@@ -134,7 +134,7 @@ function renderLayout() {
     const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
     polygon.setAttribute('points', zone.polygon.map(([x, y]) => `${x},${y}`).join(' '));
     polygon.setAttribute('fill', stableZoneColor(zone.id));
-    polygon.setAttribute('stroke', '#ccc');
+    polygon.setAttribute('stroke', 'var(--nc-field-line)');
     polygon.setAttribute('stroke-width', '0.05');
     svg.appendChild(polygon);
     const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
@@ -157,7 +157,7 @@ function renderLayout() {
     node.setAttribute('r', '0.35');
     node.setAttribute('fill', statusColor(table.status));
     node.setAttribute('class', `table-node ${table.status === 'BOOKED' ? 'booked' : ''}`);
-    node.setAttribute('stroke', '#111');
+    node.setAttribute('stroke', 'var(--nc-text)');
     node.setAttribute('stroke-width', '0.05');
     const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
     title.textContent = `${table.label} • ${table.capacity} мест • tier: ${table.minimumTier}`;

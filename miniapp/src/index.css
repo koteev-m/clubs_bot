@@ -1,3 +1,15 @@
+@import './main/resources/miniapp/assets/css/night-concierge.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  html { font-family: var(--nc-font); }
+  *, ::before, ::after { border-color: var(--nc-line); }
+  input::placeholder, textarea::placeholder { color: var(--nc-muted); opacity: 1; }
+  :where(input:not([type='radio'], [type='checkbox']), textarea, select) {
+    background-color: var(--nc-card);
+    color: var(--nc-text);
+  }
+}

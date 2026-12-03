@@ -31,25 +31,25 @@ export default function GuestHome() {
 
       <section className="space-y-2">
         <div className="text-base font-semibold">Шаг 2. Выбор ночи</div>
-        {hasClub ? <NightPicker /> : <div className="text-sm text-gray-500">Сначала выберите клуб.</div>}
+        {hasClub ? <NightPicker /> : <div className="text-sm text-muted">Сначала выберите клуб.</div>}
       </section>
 
       <section className="space-y-2">
         <div className="text-base font-semibold">Шаг 3. Схема зала</div>
         {hasClub && hasNight ? (
           hasTable ? (
-            <div className="text-sm text-gray-600">Стол выбран. Можно перейти к оформлению.</div>
+            <div className="text-sm text-muted">Стол выбран. Можно перейти к оформлению.</div>
           ) : (
             <HallMap />
           )
         ) : (
-          <div className="text-sm text-gray-500">Выберите клуб и ночь, чтобы увидеть схему.</div>
+          <div className="text-sm text-muted">Выберите клуб и ночь, чтобы увидеть схему.</div>
         )}
       </section>
 
       <section className="space-y-2">
         <div className="text-base font-semibold">Шаг 4. Оформление брони</div>
-        {hasTable ? null : <div className="text-sm text-gray-500">Выберите стол, чтобы продолжить.</div>}
+        {hasTable ? null : <div className="text-sm text-muted">Выберите стол, чтобы продолжить.</div>}
         {hasClub && hasNight ? <BookingFlow /> : null}
       </section>
 
@@ -63,12 +63,12 @@ function FlowStep({ index, label, active, done }: { index: number; label: string
     <li className="flex items-center gap-2">
       <span
         className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${
-          done ? 'bg-green-100 text-green-700' : active ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-500'
+          done ? 'bg-success-soft text-success' : active ? 'bg-tint text-accent' : 'bg-tint text-muted'
         }`}
       >
         {index}
       </span>
-      <span className={done ? 'text-gray-900' : 'text-gray-600'}>{label}</span>
+      <span className={done ? 'text-ink' : 'text-muted'}>{label}</span>
     </li>
   );
 }

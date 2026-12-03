@@ -1,0 +1,69 @@
+/* Product tokens. A future guest brand can override these on the guest surface. */
+:root {
+  --nc-font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --nc-control-radius: 10px;
+  --nc-card-radius: 12px;
+  --nc-focus-width: 2px;
+  --nc-focus-offset: 2px;
+}
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --nc-bg: #10191b;
+  --nc-card: #192426;
+  --nc-accent: #d5f58b;
+  --nc-text: #f4f5ef;
+  --nc-muted: #a9b8b9;
+  --nc-line: #2e3b3d;
+  --nc-field-line: #72817b;
+  --nc-tint: #283931;
+  --nc-disabled: #2e3b3d;
+  --nc-on-accent: #162019;
+  --nc-accent-hover: #e1ffa5;
+  --nc-danger: #ffc5b6;
+  --nc-danger-line: #a16e64;
+  --nc-success: #a3e8b7;
+  --nc-info: #a8caff;
+  --nc-warning: #f7d486;
+  --nc-occupied: #ffa7af;
+  --nc-stopped: #d2bdf9;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --nc-bg: #f4f6f2;
+  --nc-card: #ffffff;
+  --nc-accent: #315e27;
+  --nc-text: #18271f;
+  --nc-muted: #4d6056;
+  --nc-line: #c3cec5;
+  --nc-field-line: #738579;
+  --nc-tint: #e7eee2;
+  --nc-disabled: #e1e7df;
+  --nc-on-accent: #ffffff;
+  --nc-accent-hover: #254c1d;
+  --nc-danger: #972c20;
+  --nc-danger-line: #b35c50;
+  --nc-success: #226139;
+  --nc-info: #24578b;
+  --nc-warning: #795208;
+  --nc-occupied: #92243a;
+  --nc-stopped: #5f3d8b;
+}
+
+:root, [data-theme] {
+  background: var(--nc-bg);
+  color: var(--nc-text);
+  font-family: var(--nc-font);
+  accent-color: var(--nc-accent);
+}
+
+:where(button, a, input, textarea, select, summary):focus-visible {
+  outline: var(--nc-focus-width) solid var(--nc-accent);
+  outline-offset: var(--nc-focus-offset);
+}
+
+:where(input, textarea)::placeholder {
+  color: var(--nc-muted);
+}

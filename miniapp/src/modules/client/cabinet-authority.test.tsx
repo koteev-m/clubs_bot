@@ -108,27 +108,20 @@ it('shows saved settings and their current actions without deriving edit access 
   const open = vi.fn();
   render(<ClubCabinet {...props} mode="settings" open={open} />);
   const sections = await screen.findByRole('navigation', {
-    name: 'Разделы настройки',
+    name: 'Настройки заведения',
   });
-  for (const name of [
-    /Профиль/,
-    /Расписание и ночи/,
-    /Залы, зоны и столы/,
-    /Правила бронирования/,
-  ]) {
-    const section = within(sections).getByRole('button', { name });
-    expect(within(section).getByText('Только просмотр')).toBeTruthy();
-    fireEvent.click(section);
-  }
+  fireEvent.click(within(sections).getByRole('button', { name: 'Профиль клуба' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Расписание и ночи/ }));
+  fireEvent.click(within(sections).getByRole('button', { name: 'Залы и схемы' }));
+  fireEvent.click(within(sections).getByRole('button', { name: 'Правила бронирования' }));
   expect(open.mock.calls.map(([section]) => section)).toEqual([
     'profile',
     'calendar',
     'layout',
     'booking-rules',
   ]);
-  expect(
-    within(sections).queryByRole('button', { name: /Финансовые шаблоны/ }),
-  ).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Условия столов/ })).toBeNull();
+  expect(within(sections).queryByRole('button', { name: 'Финансовые настройки' })).toBeNull();
   expect(
     fetch.mock.calls.every(
       ([path, request]) =>
@@ -461,9 +454,8 @@ it('shows the assigned club’s hall capacity and opens configuration without re
     within(halls).getByRole('button', { name: 'Открыть залы и столы' }),
   );
   expect(open).toHaveBeenCalledWith('layout');
-  expect(
-    screen.getByRole('button', { name: /Профиль.*Просмотр и изменение/ }),
-  ).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Управление клубом' }));
+  expect(open).toHaveBeenCalledWith('settings');
   expect(screen.queryByRole('button', { name: 'Управляющие' })).toBeNull();
   expect(
     screen.queryByRole('heading', { name: 'Отчёты закрытых смен' }),

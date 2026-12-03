@@ -84,8 +84,8 @@ export default function NightPicker() {
           </option>
         ))}
       </select>
-      {loading ? <div className="text-sm text-gray-500">Загрузка...</div> : null}
-      {error ? <div className="text-sm text-red-600">{error}</div> : null}
+      {loading ? <div className="text-sm text-muted">Загрузка...</div> : null}
+      {error ? <div className="text-sm text-danger">{error}</div> : null}
     </div>
   );
 }

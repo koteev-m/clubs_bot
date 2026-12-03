@@ -228,14 +228,14 @@ export default function GuestListsScreen({
 
   return (
     <div className="px-4 py-6">
-      <h2 className="text-lg font-semibold text-gray-900">Списки</h2>
-      <div className="mt-4 rounded-lg bg-white p-4 shadow-sm">
-        <div className="text-sm font-semibold text-gray-900">Создать список</div>
+      <h2 className="text-lg font-semibold text-ink">Списки</h2>
+      <div className="mt-4 rounded-lg bg-surface p-4 shadow-sm">
+        <div className="text-sm font-semibold text-ink">Создать список</div>
         <div className="mt-3 grid gap-3">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Клуб
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={createClubId ?? ''}
               onChange={(event) => {
                 const next = parseOptionalId(event.target.value);
@@ -251,19 +251,19 @@ export default function GuestListsScreen({
               ))}
             </select>
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Дата
             <input
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               type="date"
               value={date}
               onChange={(event) => setDate(event.target.value)}
             />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Событие
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={eventId ?? ''}
               onChange={(event) => setEventId(parseOptionalId(event.target.value))}
             >
@@ -275,36 +275,36 @@ export default function GuestListsScreen({
               ))}
             </select>
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Окно прибытия (HH:mm-HH:mm)
             <input
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={arrivalWindow}
               onChange={(event) => setArrivalWindow(event.target.value)}
               placeholder="23:00-01:00"
             />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Лимит
             <input
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               type="number"
               min={1}
               value={limit}
               onChange={(event) => setLimit(Number(event.target.value))}
             />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Название (опционально)
             <input
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
             />
           </label>
           <button
             type="button"
-            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+            className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent"
             onClick={handleCreate}
           >
             Создать
@@ -312,12 +312,12 @@ export default function GuestListsScreen({
         </div>
       </div>
 
-      <div className="mt-6 rounded-lg bg-white p-4 shadow-sm">
-        <div className="text-sm font-semibold text-gray-900">Добавить гостей</div>
-        <label className="mt-3 block text-xs text-gray-500">
+      <div className="mt-6 rounded-lg bg-surface p-4 shadow-sm">
+        <div className="text-sm font-semibold text-ink">Добавить гостей</div>
+        <label className="mt-3 block text-xs text-muted">
           Гостевой список
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={guestListId ?? ''}
               onChange={(event) => onSelectGuestList(parseOptionalId(event.target.value))}
             >
@@ -330,10 +330,10 @@ export default function GuestListsScreen({
           </select>
         </label>
         <div className="mt-3 grid gap-3">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Массовая вставка (1 строка = 1 гость)
             <textarea
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               rows={4}
               value={bulkText}
               onChange={(event) => setBulkText(event.target.value)}
@@ -341,24 +341,24 @@ export default function GuestListsScreen({
           </label>
           <button
             type="button"
-            className="rounded-md border border-blue-600 px-4 py-2 text-sm font-semibold text-blue-600"
+            className="rounded-md border border-accent px-4 py-2 text-sm font-semibold text-accent"
             onClick={handleBulkAdd}
           >
             Добавить пачкой
           </button>
         </div>
         <div className="mt-4 grid gap-3">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Добавить по одному
             <input
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={singleName}
               onChange={(event) => setSingleName(event.target.value)}
             />
           </label>
           <button
             type="button"
-            className="rounded-md border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-700"
+            className="rounded-md border border-divider px-4 py-2 text-sm font-semibold text-ink"
             onClick={handleAddSingle}
           >
             Добавить гостя
@@ -366,22 +366,22 @@ export default function GuestListsScreen({
         </div>
       </div>
 
-      <div className="mt-6 rounded-lg bg-white p-4 shadow-sm">
-        <div className="text-sm font-semibold text-gray-900">Ваши списки</div>
+      <div className="mt-6 rounded-lg bg-surface p-4 shadow-sm">
+        <div className="text-sm font-semibold text-ink">Ваши списки</div>
         {loadingLists ? (
-          <div className="mt-2 text-sm text-gray-500">Загрузка...</div>
+          <div className="mt-2 text-sm text-muted">Загрузка...</div>
         ) : guestLists.length === 0 ? (
-          <div className="mt-2 text-sm text-gray-500">Пока нет списков.</div>
+          <div className="mt-2 text-sm text-muted">Пока нет списков.</div>
         ) : (
-          <ul className="mt-2 space-y-2 text-sm text-gray-700">
+          <ul className="mt-2 space-y-2 text-sm text-ink">
             {guestLists.map((list) => (
               <li
                 key={list.id}
-                className={`rounded-md border px-3 py-2 ${list.id === guestListId ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}`}
+                className={`rounded-md border px-3 py-2 ${list.id === guestListId ? 'border-accent bg-tint' : 'border-divider'}`}
               >
                 <button type="button" className="w-full text-left" onClick={() => onSelectGuestList(list.id)}>
                   <div className="font-medium">{list.name}</div>
-                  <div className="text-xs text-gray-500">
+                  <div className="text-xs text-muted">
                     Club #{list.clubId} · Event #{list.eventId} · лимит {list.limit}
                   </div>
                 </button>

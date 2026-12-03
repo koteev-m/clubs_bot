@@ -179,7 +179,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
       {status !== "allowed" && (
         <main
           lang="ru"
-          className="min-h-screen bg-gray-50 p-6"
+          className="min-h-screen bg-canvas p-6"
           aria-busy={status === "loading"}
         >
           <h1>

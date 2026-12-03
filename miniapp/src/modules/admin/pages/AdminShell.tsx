@@ -237,13 +237,13 @@ export default function AdminShell() {
 
   return (
     <div
-      className="min-h-screen bg-gray-50 pb-20"
+      className="min-h-screen bg-canvas pb-20"
       style={{ paddingBottom: 'calc(5rem + env(safe-area-inset-bottom, 0px))' }}
     >
-      <header className="sticky top-0 z-10 bg-white px-4 py-3 shadow-sm">
+      <header className="sticky top-0 z-10 bg-surface px-4 py-3 shadow-sm">
         <div className="flex items-center justify-between">
-          <h1 className="text-base font-semibold text-gray-900">Admin</h1>
-          <button type="button" className="text-sm text-blue-600" onClick={removeAdminMode}>
+          <h1 className="text-base font-semibold text-ink">Admin</h1>
+          <button type="button" className="text-sm text-accent" onClick={removeAdminMode}>
             Выйти
           </button>
         </div>
@@ -251,35 +251,35 @@ export default function AdminShell() {
           <div className="mt-3 flex gap-2 text-xs font-medium">
             <button
               type="button"
-              className={`rounded px-3 py-1 ${section === 'clubs' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              className={`rounded px-3 py-1 ${section === 'clubs' ? 'bg-accent text-on-accent' : 'bg-tint text-muted'}`}
               onClick={() => handleSwitchSection('clubs')}
             >
               Клубы и залы
             </button>
             <button
               type="button"
-              className={`rounded px-3 py-1 ${section === 'promoters' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              className={`rounded px-3 py-1 ${section === 'promoters' ? 'bg-accent text-on-accent' : 'bg-tint text-muted'}`}
               onClick={() => handleSwitchSection('promoters')}
             >
               Промоутеры и квоты
             </button>
             <button
               type="button"
-              className={`rounded px-3 py-1 ${section === 'tables' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              className={`rounded px-3 py-1 ${section === 'tables' ? 'bg-accent text-on-accent' : 'bg-tint text-muted'}`}
               onClick={() => handleSwitchSection('tables')}
             >
               Столы
             </button>
             <button
               type="button"
-              className={`rounded px-3 py-1 ${section === 'finance' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              className={`rounded px-3 py-1 ${section === 'finance' ? 'bg-accent text-on-accent' : 'bg-tint text-muted'}`}
               onClick={() => handleSwitchSection('finance')}
             >
               Финансы
             </button>
             <button
               type="button"
-              className={`rounded px-3 py-1 ${section === 'analytics' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              className={`rounded px-3 py-1 ${section === 'analytics' ? 'bg-accent text-on-accent' : 'bg-tint text-muted'}`}
               onClick={() => handleSwitchSection('analytics')}
             >
               Аналитика

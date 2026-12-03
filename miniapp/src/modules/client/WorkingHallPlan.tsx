@@ -6,12 +6,12 @@ import { tableName } from './clubNightDesk.types';
 import type { Hall, Table, TableStatus } from './clubNightDesk.types';
 
 const badges: Record<TableStatus, { label: string; symbol: string; color: string }> = {
-  free: { label: 'Свободен', symbol: '●', color: 'bg-green-100 text-green-900' },
-  holding: { label: 'Оформляется', symbol: '◷', color: 'bg-blue-100 text-blue-900' },
-  reserved: { label: 'Бронь', symbol: '●', color: 'bg-yellow-100 text-yellow-900' },
-  seated: { label: 'Занят', symbol: '●', color: 'bg-red-100 text-red-900' },
-  unavailable: { label: 'Недоступен', symbol: '×', color: 'bg-gray-100 text-gray-800' },
-  stopped: { label: 'Стоп продаж', symbol: '×', color: 'bg-purple-100 text-purple-900' },
+  free: { label: 'Свободен', symbol: '●', color: 'bg-success-soft text-success' },
+  holding: { label: 'Оформляется', symbol: '◷', color: 'bg-info-soft text-info' },
+  reserved: { label: 'Бронь', symbol: '●', color: 'bg-warning-soft text-warning' },
+  seated: { label: 'Занят', symbol: '●', color: 'bg-occupied-soft text-occupied' },
+  unavailable: { label: 'Недоступен', symbol: '×', color: 'bg-tint text-ink' },
+  stopped: { label: 'Стоп продаж', symbol: '×', color: 'bg-stopped-soft text-stopped' },
 };
 
 export default function WorkingHallPlan({

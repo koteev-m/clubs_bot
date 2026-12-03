@@ -92,7 +92,7 @@ for (const theme of ['light', 'dark'] as const) {
           tgWebAppPlatform: 'ios',
         }),
     );
-    await page.getByRole('button', { name: 'Клуб A1 Открыть клуб' }).click();
+    await page.getByRole('button', { name: 'Клуб A1', exact: true }).click();
     await page
       .getByRole('button', {
         name: /Перейти к настройкам|Открыть настройки клуба/,
@@ -155,6 +155,7 @@ for (const theme of ['light', 'dark'] as const) {
       })
       .click();
     await expect(page).toHaveURL(/screen=settings&resource=100/);
+    await page.getByLabel('Меню управления').click();
     await page
       .getByRole('button', { name: 'Назад к клубу', exact: true })
       .click();

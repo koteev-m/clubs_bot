@@ -1,3 +1,4 @@
+import MoneyInput from '../../../shared/MoneyInput';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { useTelegram } from '../../../app/providers/TelegramProvider';
@@ -476,20 +477,20 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
 
   const tablesContent = useMemo(() => {
     if (!clubId) {
-      return <div className="text-sm text-gray-500">Выберите клуб, чтобы увидеть столы.</div>;
+      return <div className="text-sm text-muted">Выберите клуб, чтобы увидеть столы.</div>;
     }
     if (!selectedNight) {
-      return <div className="text-sm text-gray-500">Выберите ночь.</div>;
+      return <div className="text-sm text-muted">Выберите ночь.</div>;
     }
     if (status === 'loading') {
-      return <div className="text-sm text-gray-500">Загрузка столов...</div>;
+      return <div className="text-sm text-muted">Загрузка столов...</div>;
     }
     if (status === 'error') {
       return (
-        <div className="space-y-2 text-sm text-red-600">
+        <div className="space-y-2 text-sm text-danger">
           <div>{errorMessage || 'Не удалось загрузить столы'}</div>
           {canRetry && (
-            <button type="button" className="rounded border border-red-200 px-3 py-1 text-red-600" onClick={reload}>
+            <button type="button" className="rounded border border-danger-line px-3 py-1 text-danger" onClick={reload}>
               Повторить
             </button>
           )}
@@ -497,33 +498,33 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
       );
     }
     if (status === 'forbidden') {
-      return <div className="text-sm text-gray-500">Нет доступа к столам.</div>;
+      return <div className="text-sm text-muted">Нет доступа к столам.</div>;
     }
     if (status === 'ready' && data && data.length === 0) {
-      return <div className="text-sm text-gray-500">Столы не найдены.</div>;
+      return <div className="text-sm text-muted">Столы не найдены.</div>;
     }
     if (status === 'ready' && data) {
       return (
         <div className="space-y-3">
           {data.map((table) => (
-            <div key={table.tableId} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+            <div key={table.tableId} className="rounded-lg border border-divider bg-surface p-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-semibold text-gray-900">
+                  <div className="text-sm font-semibold text-ink">
                     {table.label} · #{table.tableNumber}
                   </div>
-                  <div className="text-xs text-gray-500">
+                  <div className="text-xs text-muted">
                     {table.isOccupied ? 'Занят' : 'Свободен'}
                   </div>
                   {table.activeDeposit && (
-                    <div className="mt-1 text-xs text-gray-600">Депозит: {table.activeDeposit.amountMinor}</div>
+                    <div className="mt-1 text-xs text-muted">Депозит: {table.activeDeposit.amountMinor}</div>
                   )}
                 </div>
                 <div className="flex flex-col gap-2 text-xs">
                   {!table.isOccupied && (
                     <button
                       type="button"
-                      className="rounded border border-blue-200 px-3 py-1 text-blue-600"
+                      className="rounded border border-divider px-3 py-1 text-accent"
                       onClick={() => openSeatModal(table)}
                     >
                       Посадить
@@ -532,7 +533,7 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
                   {table.isOccupied && (
                     <button
                       type="button"
-                      className="rounded border border-gray-200 px-3 py-1 text-gray-700"
+                      className="rounded border border-divider px-3 py-1 text-ink"
                       onClick={() => handleFreeTable(table)}
                     >
                       Освободить
@@ -541,7 +542,7 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
                   {table.activeDeposit && (
                     <button
                       type="button"
-                      className="rounded border border-gray-200 px-3 py-1 text-gray-700"
+                      className="rounded border border-divider px-3 py-1 text-ink"
                       onClick={() => openEditModal(table)}
                     >
                       Редактировать депозит
@@ -564,12 +565,12 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
   return (
     <div className="px-4 py-6 space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-gray-900">Столы</h2>
-        <div className="mt-3 rounded-lg bg-white p-4 shadow-sm space-y-4">
-          <label className="text-xs text-gray-500">
+        <h2 className="text-lg font-semibold text-ink">Столы</h2>
+        <div className="mt-3 rounded-lg bg-surface p-4 shadow-sm space-y-4">
+          <label className="text-xs text-muted">
             Клуб
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={clubId ?? ''}
               onChange={(event) => {
                 const value = Number(event.target.value);
@@ -585,21 +586,21 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
               ))}
             </select>
           </label>
-          {clubsStatus === 'loading' && <div className="text-xs text-gray-500">Загрузка клубов...</div>}
+          {clubsStatus === 'loading' && <div className="text-xs text-muted">Загрузка клубов...</div>}
           {clubsStatus === 'error' && (
-            <div className="space-y-2 text-xs text-red-600">
+            <div className="space-y-2 text-xs text-danger">
               <div>{clubsError || 'Не удалось загрузить клубы'}</div>
               {clubsCanRetry && (
-                <button type="button" className="rounded border border-red-200 px-3 py-1" onClick={loadClubs}>
+                <button type="button" className="rounded border border-danger-line px-3 py-1" onClick={loadClubs}>
                   Повторить
                 </button>
               )}
             </div>
           )}
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Ночь
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={selectedNight}
               onChange={(event) => setSelectedNight(event.target.value)}
               disabled={!clubId || nightsStatus === 'loading'}
@@ -612,12 +613,12 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
               ))}
             </select>
           </label>
-          {nightsStatus === 'loading' && <div className="text-xs text-gray-500">Загрузка ночей...</div>}
+          {nightsStatus === 'loading' && <div className="text-xs text-muted">Загрузка ночей...</div>}
           {nightsStatus === 'error' && (
-            <div className="space-y-2 text-xs text-red-600">
+            <div className="space-y-2 text-xs text-danger">
               <div>{nightsError || 'Не удалось загрузить ночи'}</div>
               {nightsCanRetry && (
-                <button type="button" className="rounded border border-red-200 px-3 py-1" onClick={loadNights}>
+                <button type="button" className="rounded border border-danger-line px-3 py-1" onClick={loadNights}>
                   Повторить
                 </button>
               )}
@@ -627,14 +628,14 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
       </div>
 
       <div className="space-y-3">
-        <div className="text-sm font-semibold text-gray-900">Список столов</div>
+        <div className="text-sm font-semibold text-ink">Список столов</div>
         {tablesContent}
       </div>
 
       {seatState.isOpen && seatState.table && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-lg bg-white p-5 space-y-4">
-            <div className="text-sm font-semibold text-gray-900">Посадить: {seatState.table.label}</div>
+          <div className="w-full max-w-md rounded-lg bg-surface p-5 space-y-4">
+            <div className="text-sm font-semibold text-ink">Посадить: {seatState.table.label}</div>
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
                 {(['WITH_QR', 'NO_QR'] as const).map((mode) => (
@@ -642,7 +643,7 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
                     key={mode}
                     type="button"
                     className={`rounded border px-3 py-2 text-xs ${
-                      seatState.mode === mode ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-600'
+                      seatState.mode === mode ? 'border-accent bg-tint text-accent' : 'border-divider text-muted'
                     }`}
                     onClick={() => setSeatState((prev) => ({ ...prev, mode }))}
                   >
@@ -653,22 +654,22 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
               {seatState.mode === 'WITH_QR' && (
                 <div className="space-y-2">
                   <input
-                    className="w-full rounded-md border border-gray-200 p-2 text-sm"
+                    className="w-full rounded-md border border-divider p-2 text-sm"
                     placeholder="QR строка"
                     value={seatState.qr}
                     onChange={(event) => setSeatState((prev) => ({ ...prev, qr: event.target.value }))}
                   />
                   <button
                     type="button"
-                    className="w-full rounded-md border border-gray-200 px-3 py-2 text-xs text-gray-700"
+                    className="w-full rounded-md border border-divider px-3 py-2 text-xs text-ink"
                     onClick={scanQr}
                   >
                     Сканировать QR
                   </button>
                 </div>
               )}
-              <input
-                className="w-full rounded-md border border-gray-200 p-2 text-sm"
+              <MoneyInput
+                className="w-full rounded-md border border-divider p-2 text-sm"
                 placeholder="Сумма депозита"
                 inputMode="numeric"
                 value={seatState.amount}
@@ -676,10 +677,10 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
               />
               <div className="space-y-2">
                 {seatState.categories.map((category) => (
-                  <label key={category.code} className="block text-xs text-gray-500">
+                  <label key={category.code} className="block text-xs text-muted">
                     {category.label}
-                    <input
-                      className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+                    <MoneyInput
+                      className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
                       inputMode="numeric"
                       value={seatState.allocations[category.code] ?? ''}
                       onChange={(event) =>
@@ -692,12 +693,12 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
                   </label>
                 ))}
               </div>
-              {seatState.error && <div className="text-xs text-red-600">{seatState.error}</div>}
+              {seatState.error && <div className="text-xs text-danger">{seatState.error}</div>}
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
-                className="flex-1 rounded-md border border-gray-200 px-4 py-2 text-sm text-gray-700"
+                className="flex-1 rounded-md border border-divider px-4 py-2 text-sm text-ink"
                 onClick={closeSeatModal}
                 disabled={seatState.isSaving}
               >
@@ -705,7 +706,7 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
               </button>
               <button
                 type="button"
-                className="flex-1 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+                className="flex-1 rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent"
                 onClick={handleSeatSubmit}
                 disabled={seatState.isSaving}
               >
@@ -718,11 +719,11 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
 
       {editState.isOpen && editState.table?.activeDeposit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-lg bg-white p-5 space-y-4">
-            <div className="text-sm font-semibold text-gray-900">Редактировать депозит</div>
+          <div className="w-full max-w-md rounded-lg bg-surface p-5 space-y-4">
+            <div className="text-sm font-semibold text-ink">Редактировать депозит</div>
             <div className="space-y-3">
-              <input
-                className="w-full rounded-md border border-gray-200 p-2 text-sm"
+              <MoneyInput
+                className="w-full rounded-md border border-divider p-2 text-sm"
                 placeholder="Сумма депозита"
                 inputMode="numeric"
                 value={editState.amount}
@@ -730,10 +731,10 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
               />
               <div className="space-y-2">
                 {editState.categories.map((category) => (
-                  <label key={category.code} className="block text-xs text-gray-500">
+                  <label key={category.code} className="block text-xs text-muted">
                     {category.label}
-                    <input
-                      className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+                    <MoneyInput
+                      className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
                       inputMode="numeric"
                       value={editState.allocations[category.code] ?? ''}
                       onChange={(event) =>
@@ -747,18 +748,18 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
                 ))}
               </div>
               <textarea
-                className="w-full rounded-md border border-gray-200 p-2 text-sm"
+                className="w-full rounded-md border border-divider p-2 text-sm"
                 placeholder="Причина изменения"
                 value={editState.reason}
                 onChange={(event) => setEditState((prev) => ({ ...prev, reason: event.target.value }))}
                 rows={3}
               />
-              {editState.error && <div className="text-xs text-red-600">{editState.error}</div>}
+              {editState.error && <div className="text-xs text-danger">{editState.error}</div>}
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
-                className="flex-1 rounded-md border border-gray-200 px-4 py-2 text-sm text-gray-700"
+                className="flex-1 rounded-md border border-divider px-4 py-2 text-sm text-ink"
                 onClick={closeEditModal}
                 disabled={editState.isSaving}
               >
@@ -766,7 +767,7 @@ export default function ManagerTablesScreen({ clubId, onSelectClub, onForbidden 
               </button>
               <button
                 type="button"
-                className="flex-1 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+                className="flex-1 rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent"
                 onClick={handleUpdateDeposit}
                 disabled={editState.isSaving}
               >

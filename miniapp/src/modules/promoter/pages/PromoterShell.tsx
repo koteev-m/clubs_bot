@@ -116,7 +116,7 @@ export default function PromoterShell() {
   const content = useMemo(() => {
     if (forbidden) {
       return (
-        <div className="px-4 py-8 text-center text-sm text-gray-600">
+        <div className="px-4 py-8 text-center text-sm text-muted">
           Нет доступа к кабинету промоутера.
         </div>
       );
@@ -172,16 +172,16 @@ export default function PromoterShell() {
 
   return (
     <div
-      className="min-h-screen bg-gray-50 pb-20"
+      className="min-h-screen bg-canvas pb-20"
       style={{ paddingBottom: 'calc(5rem + env(safe-area-inset-bottom, 0px))' }}
     >
-      <header className="sticky top-0 z-10 flex items-center justify-between bg-white px-4 py-3 shadow-sm">
-        <h1 className="text-base font-semibold text-gray-900">Promoter</h1>
-        <button type="button" className="text-sm text-blue-600" onClick={removePromoterMode}>
+      <header className="sticky top-0 z-10 flex items-center justify-between bg-surface px-4 py-3 shadow-sm">
+        <h1 className="text-base font-semibold text-ink">Promoter</h1>
+        <button type="button" className="text-sm text-accent" onClick={removePromoterMode}>
           Выйти
         </button>
       </header>
-      <nav className="sticky top-[3.25rem] z-10 flex gap-2 overflow-x-auto bg-white px-4 py-2 text-xs font-medium text-gray-500 shadow-sm">
+      <nav className="sticky top-[3.25rem] z-10 flex gap-2 overflow-x-auto bg-surface px-4 py-2 text-xs font-medium text-muted shadow-sm">
         {([
           ['overview', 'Обзор'],
           ['lists', 'Списки'],
@@ -192,7 +192,7 @@ export default function PromoterShell() {
           <button
             key={key}
             type="button"
-            className={`rounded-full px-3 py-1 ${tab === key ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+            className={`rounded-full px-3 py-1 ${tab === key ? 'bg-accent text-on-accent' : 'bg-tint text-muted'}`}
             onClick={() => handleTabChange(key)}
           >
             {label}
