@@ -404,12 +404,14 @@ test('packed club journey picks a later night and a table in the second hall', a
   await expect(page.getByRole('listitem')).toHaveCount(3);
   await shot('02-calendar');
   await page.getByRole('button', { name: /Глубокий звук/ }).click();
+  await page.getByRole('button', { name: 'Выбрать стол', exact: true }).click();
   await expect(page.getByRole('button', { name: /У сцены/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Схема', exact: true })).toHaveCount(0);
   await shot('03-halls');
   await page.getByRole('button', { name: 'К календарю' }).click();
   await expect(page.getByRole('heading', { name: 'Календарь' })).toBeVisible();
   await page.getByRole('button', { name: /Глубокий звук/ }).click();
+  await page.getByRole('button', { name: 'Выбрать стол', exact: true }).click();
   await page.getByRole('button', { name: 'Лаунж', exact: true }).click();
   await expect(page.getByRole('button', { name: /У сцены/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Схема', exact: true }).click();

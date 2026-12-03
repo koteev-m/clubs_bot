@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+const baseURL = 'http://127.0.0.1:' + (process.env.CLB_BROWSER_PORT || '5183');
+
 export default defineConfig({
   testDir: './tests',
   testMatch: [
@@ -17,11 +19,13 @@ export default defineConfig({
     'owner-setup.spec.ts',
     'owner-profile-access.spec.ts',
     'guest-cabinet-dist.spec.ts',
+    'guest-showcase-media.spec.ts',
+    'financial-shift.spec.ts',
     'guest-program-dist.spec.ts',
   ],
   outputDir: join(tmpdir(), `clubs-owner-ux-${randomUUID()}`),
   use: {
-    baseURL: 'http://127.0.0.1:5183',
+    baseURL,
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -32,7 +36,7 @@ export default defineConfig({
   ],
   webServer: {
     command: 'node tests/serve-onboarding-dist.mjs',
-    url: 'http://127.0.0.1:5183/app?mode=client',
+    url: baseURL + '/app?mode=client',
     reuseExistingServer: false,
   },
 });

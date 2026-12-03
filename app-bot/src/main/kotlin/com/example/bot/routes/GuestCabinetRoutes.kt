@@ -4,6 +4,7 @@ import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestConfirmation
 import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingFailure
+import com.example.bot.data.client.onboarding.ShowcaseScope
 import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.http.respondError
 import com.example.bot.plugins.MiniAppUserKey
@@ -53,6 +54,20 @@ fun Application.guestCabinetRoutes(
                 }
             }
             route("/clubs/{club}") {
+                get("/showcase/{scope}/{asset}/{variant}") {
+                    call.guestReply {
+                        val scope = parameters["scope"].takeUnless { it == "0" }?.let(::guestId)
+                        val image =
+                            repository.showcase.image(
+                                guestActor(),
+                                ShowcaseScope(guestClub(), scope),
+                                showcaseRouteKey(parameters["asset"]),
+                                showcaseRouteVariant(parameters["variant"]),
+                            )
+                        respondShowcaseImage(image)
+                    }
+                }
+
                 get("/visits") {
                     call.guestReply {
                         val before = request.queryParameters["before"]?.let(::guestId)

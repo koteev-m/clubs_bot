@@ -23,6 +23,7 @@ import com.example.bot.data.client.JdbcClientContextRepository
 import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
+import com.example.bot.data.client.onboarding.ShowcaseRepository
 import com.example.bot.data.club.GuestListCsvParser
 import com.example.bot.data.club.GuestListDbRepository
 import com.example.bot.data.club.GuestListEntryDbRepository
@@ -138,6 +139,7 @@ import com.example.bot.routes.promoterQuotasAdminRoutes
 import com.example.bot.routes.promoterRatingRoutes
 import com.example.bot.routes.readinessRoute
 import com.example.bot.routes.securedBookingRoutes
+import com.example.bot.routes.showcaseRoutes
 import com.example.bot.routes.supportRoutes
 import com.example.bot.routes.telegramGuestInvitationDelivery
 import com.example.bot.routes.telegramWebhookRoutes
@@ -438,6 +440,7 @@ fun Application.module() {
         botUsername = config.bot.username,
         botTokenProvider = { config.bot.token },
     )
+    showcaseRoutes(ShowcaseRepository(checkNotNull(DataSourceHolder.dataSource), appClock))
     pingRoute()
     guestListRoutes(
         repository = guestListRepository,

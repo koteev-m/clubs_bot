@@ -65,6 +65,7 @@ export async function onboardingRequest<T>(
     key?: string;
     isCurrent?: () => boolean;
     responseType?: 'blob';
+    redirect?: RequestRedirect;
   } = {},
 ): Promise<T> {
   if (!credential) throw new OnboardingError(401, 'unauthorized');
@@ -75,22 +76,23 @@ export async function onboardingRequest<T>(
   const timeout = window.setTimeout(abort, 15000);
   let response: Response;
   try {
+    const multipart = options.body instanceof FormData ? options.body : undefined;
     response = await fetch(path, {
       method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
       cache: 'no-store',
       credentials: 'same-origin',
       referrerPolicy: 'no-referrer',
+      ...(multipart ? { redirect: 'error' } : { redirect: options.redirect }),
       headers: {
         'X-Telegram-Init-Data': credential,
         ...((path.startsWith('/api/client/') || path.startsWith('/api/guest-cabinet-invitations/staff/clubs/')) && Date.now() - recentInteraction < 10_000
           ? { 'X-Club-Work-Activity': '1' } : {}),
-        ...(options.body !== undefined
+        ...(options.body !== undefined && !multipart
           ? { 'Content-Type': 'application/json' }
           : {}),
         ...(options.key ? { 'Idempotency-Key': options.key } : {}),
       },
-      body:
-        options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: multipart ?? JSON.stringify(options.body),
       signal: controller.signal,
     });
     if (response.headers?.get('X-Club-Work-Session') === 'active' &&

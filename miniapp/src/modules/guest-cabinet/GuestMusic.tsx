@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Disc3, Play } from 'lucide-react';
 import { guestApi, guestError } from './guest-api';
 import { GuestMusicPlayer } from './GuestMusicPlayer';
@@ -72,11 +72,14 @@ export function ReleaseCard({ item, base, credential, selected, listen, children
   </article>;
 }
 
-export function GuestMusic(props: MusicContext) {
+type MusicCatalogueContext = MusicContext & { request?: ReturnType<typeof guestApi> };
+
+export function GuestMusic(props: MusicCatalogueContext) {
   return <GuestMusicCatalogue key={props.clubId + '/' + props.credential} {...props} />;
 }
 
-function GuestMusicCatalogue({ clubId, credential }: MusicContext) {
+function GuestMusicCatalogue({ clubId, credential, request }: MusicCatalogueContext) {
+  const load = useMemo(() => request ?? guestApi(credential), [request, credential]);
   const [items, setItems] = useState<Release[]>([]);
   const [before, setBefore] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -88,14 +91,14 @@ function GuestMusicCatalogue({ clubId, credential }: MusicContext) {
   useEffect(() => {
     const controller = new AbortController();
     setError(''); setBusy(true);
-    void guestApi(credential)<ReleasePage>(base + (before ? '?before=' + before : ''), { signal: controller.signal }).then(page => {
+    void load<ReleasePage>(base + (before ? '?before=' + before : ''), { signal: controller.signal }).then(page => {
       if (controller.signal.aborted) return;
       setItems(old => before ? [...old, ...page.items.filter(item => !old.some(it => it.id === item.id))] : page.items);
       setNext(page.next);
     }).catch(reason => { if (!controller.signal.aborted) setError(guestError(reason)); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [base, before, credential, attempt]);
+  }, [base, before, load, attempt]);
   return <section className="gc-music" aria-label="Музыка клуба">
     {items.map(item => <ReleaseCard key={item.id} item={item} base={base} credential={credential}
       selected={selected === item.id} listen={() => select(item.id)} />)}

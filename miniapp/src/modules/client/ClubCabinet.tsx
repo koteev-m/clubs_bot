@@ -18,6 +18,7 @@ import {
   createClubRequestScope,
 } from './clubRequestScope';
 import ClubManagement from './ClubManagement';
+import ClubShowcaseEditor from './ClubShowcaseEditor';
 import TableDepositSettings from './TableDepositSettings';
 import './club-management.css';
 import './cabinet.css';
@@ -401,6 +402,7 @@ function Cabinet({
   const [profile, setProfile] = useState<ClubProfile>();
   const [guestProgramOpen, setGuestProgramOpen] = useState(false);
   const [financeShiftOpen, setFinanceShiftOpen] = useState(false);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
   const client = useRef<string>();
   const remote = useRemote<ClubProfile>(
     credential,
@@ -472,6 +474,7 @@ function Cabinet({
         reportDirty={trackDirty} reportPending={trackPending} />
     </Shell>;
   }
+  const canEditShowcase = profile?.permissions.includes('client.club.profile.write');
   if (profile && guestProgramOpen && programPermissions.length > 0) {
     return <Shell title="Гостевая программа" subtitle={profile.name} back={() => setGuestProgramOpen(false)}>
       <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions} />
@@ -509,6 +512,10 @@ function Cabinet({
     );
   }
   if (mode === 'settings' || mode === 'management' || mode === 'table-conditions') {
+    if (showcaseOpen && canEditShowcase) return <ClubShowcaseEditor
+      credential={credential} clubId={id}
+      canEditNights={profile?.permissions.includes('client.club.calendar.write')}
+      back={() => setShowcaseOpen(false)} reportDirty={trackDirty} reportPending={trackPending} />;
     const close = () => { if (canLeave()) back(profile?.clientId); };
     return <Shell title={profile?.name ?? 'Кабинет клуба'} minimal={Boolean(profile)} compact
       back={() => { if (mode === 'table-conditions' && tableBack.current) tableBack.current(); else close(); }} backDisabled={pending}>
@@ -519,6 +526,7 @@ function Cabinet({
               reportPending={trackPending} reportBack={trackTableBack} />
           : <button type="button" className="ob-button" onClick={close}>Условия столов недоступны · Назад</button>
         : <ClubManagement profile={profile} open={safeOpen} back={close} busy={pending}
+            showcase={canEditShowcase ? () => { if (canLeave()) setShowcaseOpen(true); } : undefined}
             guestProgram={programPermissions.length ? () => setGuestProgramOpen(true) : undefined} />)}
     </Shell>;
   }

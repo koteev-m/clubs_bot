@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, FlaskConical, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound } from 'lucide-react';
 import { depositTotal } from '../../shared/bookingDeposit';
 import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import { useTelegram } from '../../app/providers/TelegramProvider';
@@ -8,6 +8,10 @@ import { Checkout, DepositCondition, commandError, loadDraft, saveDraft, Waiting
 import { dates, distinctDate, money, nightHours, time } from './guest-format';
 import { ClubAddress, ClubNights, GuestCalendar } from './GuestCalendar';
 import { GuestFloor } from './GuestFloor';
+import {
+  publishedNight, publishedShowcase, ShowcaseClubDescription, ShowcaseClubHeading, ShowcaseNightDetails, ShowcasePhotos, ShowcasePicture,
+  type ShowcaseMedia,
+} from './GuestShowcaseMedia';
 import { GuestQuestions } from './GuestQuestions';
 import { GuestMusic } from './GuestMusic';
 import { GuestInvitations, guestInvitationRoot, type GuestInvitationCard } from './GuestInvitations';
@@ -23,7 +27,7 @@ const launchPattern = new RegExp(`^gc_(${id})(?:_(n|b|q)_([0-9a-f-]+))?$`);
 const networkLaunchPattern = new RegExp(`^gn_(${id})$`);
 const clubIdPattern = new RegExp(`^${id}$`);
 const invitationLaunchPattern = new RegExp(`^gc_(${id})_i_([0-9a-f]{32})$`);
-const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|music|visits|loyalty|invitations|q|[nq]/${id}|(?:b|confirmed)/${uuid})$`);
+const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|music|visits|loyalty|invitations|q|[enq]/${id}|(?:b|confirmed)/${uuid})$`);
 
 function guestLaunch(start?: string): { club?: string; route?: string; token?: string; network?: string } {
   const network = start?.match(networkLaunchPattern);
@@ -146,7 +150,9 @@ function initialRoute(value?: string) {
   return value && routePattern.test(value) ? value : 'home';
 }
 
-function GuestSession({ credential, request, home, initialRoute: first, invitationToken, refresh, owner, changeClub }: {
+export function GuestSession({
+  credential, request, home, initialRoute: first, invitationToken, refresh, owner, changeClub, showcase,
+}: {
   credential: string;
   request: ReturnType<typeof guestApi>;
   home: Home;
@@ -155,6 +161,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   refresh: () => Promise<void>;
   owner?: () => void;
   changeClub?: () => void;
+  showcase?: ShowcaseMedia;
 }) {
   const webApp = useTelegram();
   const storageKey = `clubs.guest.${home.clubId}.${home.guestId}`;
@@ -164,6 +171,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   const [pendingInvitationToken, setPendingInvitationToken] = useState(invitationToken);
   const [theme, setTheme] = useState<Theme>(() => savedTheme(storageKey));
   const [floor, setFloor] = useState<Floor>();
+  const tables = useRef<HTMLDivElement>(null);
   const [revision, reloadFloor] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -181,6 +189,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   }, []);
   const root = `${guestRoot}/clubs/${home.clubId}`;
   const [page, selected] = route.split('/');
+  const media = useMemo(() => showcase ?? publishedShowcase(home, credential), [showcase, home, credential]);
   const isCheckout = Boolean(draft && page === 'n' && draft.nightId === selected);
   const booking = home.bookings.find((item) => item.id === selected);
 
@@ -195,6 +204,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     if (!active.current) return;
     setCancel(false);
     setError('');
+    if (next.startsWith('e/')) setFloor(undefined);
     if (next !== 'q' && !next.startsWith('q/')) setContact(undefined);
     if (next !== 'invitations') setPendingInvitationToken(undefined);
     setRoute(next);
@@ -204,7 +214,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
 
   const back = useCallback(() => {
     if (page === 'b' || page === 'confirmed') go('bookings');
-    else if (page === 'n') go('calendar');
+    else if (page === 'n' || page === 'e') go('calendar');
     else if (page === 'loyalty' || page === 'visits') go('profile');
     else if (page === 'q' && selected) go('q');
     else if (page === 'q' && contact) go(contact.from);
@@ -218,13 +228,19 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   }
 
   useEffect(() => {
-    const hash = () => { setError(''); setCancel(false); setRoute(initialRoute(first)); };
+    const hash = () => {
+      const next = initialRoute(first);
+      if (next.startsWith('e/')) setFloor(undefined);
+      setError('');
+      setCancel(false);
+      setRoute(next);
+    };
     window.addEventListener('hashchange', hash);
     return () => window.removeEventListener('hashchange', hash);
   }, [first]);
 
   useEffect(() => {
-    if (!(page === 'home' && changeClub) && !['calendar', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations'].includes(page)) return;
+    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations'].includes(page)) return;
     webApp.BackButton?.show();
     webApp.BackButton?.onClick(back);
     return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
@@ -285,7 +301,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
   }, [home.bookings, refresh]);
 
   useEffect(() => {
-    if (page !== 'n' || isCheckout) return;
+    if ((page !== 'n' && page !== 'e') || isCheckout) return;
     const controller = new AbortController();
     setFloor((current) => current?.night.id === selected ? current : undefined);
     void request<Floor>(`${root}/nights/${selected}`, { signal: controller.signal }).then(
@@ -407,23 +423,47 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
     <button className="gc-primary" onClick={() => go('n/' + activeDraft.nightId)}>Продолжить оформление</button>
   </section>;
   const description = home.description?.trim();
-  const homeTab = ['home', 'calendar', 'n', 'q', 'invitations'].includes(page);
+  const photos = media?.photos;
+  const floorReady = floor?.night.id === selected ? floor : undefined;
+  const nightShowcase = !floorReady ? undefined : showcase
+    ? showcase.nights[floorReady.night.id]
+    : publishedNight(floorReady.night, { clubId: home.clubId, credential });
+  const poster = nightShowcase?.poster;
+  const homeTab = ['home', 'calendar', 'e', 'n', 'q', 'invitations'].includes(page);
   const openNight = (nightId: string) => go('n/' + nightId);
+  const openDetails = (nightId: string) => {
+    const hasTitle = home.nights.find(({ id }) => id === nightId)?.title?.trim();
+    if (!showcase && (hasTitle || media?.nights[nightId])) go('e/' + nightId);
+    else openNight(nightId);
+  };
+  const eventDetails = page === 'e' || Boolean(showcase && page === 'n');
   const pageTitles: Record<string, string> = {
     profile: 'Профиль', bookings: 'Мои брони', calendar: 'Календарь', music: 'Музыка',
     invitations: 'Приглашения', visits: 'Мои ночи', loyalty: 'Лояльность и достижения',
   };
   const title = pageTitles[page] ?? (
     page === 'q' ? (selected ? 'Обращение' : 'Вопросы клубу') :
-    page === 'n' ? (isCheckout ? 'Оформление' : 'Выбор стола') : home.name);
-  return <main className="gc-shell" lang="ru" data-theme={theme} data-keyboard={keyboard}>
+    page === 'e' ? 'Подробности ночи' : page === 'n' ? (isCheckout ? 'Оформление' : 'Выбор стола') : home.name);
+  const enhancedHome = page === 'home' && media;
+  const liveHome = enhancedHome && !showcase;
+  const hasPriorityCard = activeDraft || upcoming.length > 0;
+  const homeClass = `${enhancedHome ? ' gs-home' : ''}${liveHome ? ' gs-live-home' : ''}${liveHome && hasPriorityCard ? ' gs-home-priority' : ''}`;
+  return <main className={`gc-shell${homeClass}`}
+    lang="ru" data-theme={theme} data-keyboard={keyboard}>
+    {showcase && <div className="gs-demo-label"><FlaskConical aria-hidden="true" />Демо-витрина · вымышленные данные</div>}
     {owner && <WorkingModeSwitch current="guest" change={owner} />}
-    {page !== 'b' && page !== 'confirmed' && !isCheckout && <header className="gc-header">
-      <h1>{title}</h1>
+    {page !== 'b' && page !== 'confirmed' && !isCheckout && !(eventDetails && floorReady) && <header className="gc-header">
+      {media && page === 'home' ? <ShowcaseClubHeading title={title} caption={showcase ? 'Ночной клуб' : undefined}
+        logo={media.logo && <ShowcasePicture key={media.logo.src} image={{ ...media.logo, alt: '' }} className="gs-logo" />}
+      /> : <h1>{title}</h1>}
       {page === 'home' && changeClub && <button className="gc-link" onClick={changeClub}>К клубам</button>}
       {page === 'home' && (home.address || description) && <div className="gc-club-info">
-        {home.address && <ClubAddress address={home.address} />}
-        {description && <p className="gc-club-description">{description}</p>}
+        {home.address && (showcase
+          ? <p className="gc-address"><MapPin aria-hidden="true" />{home.address}</p>
+          : <ClubAddress address={home.address} />)}
+        {description && (media && !showcase
+          ? <ShowcaseClubDescription key={description} text={description} />
+          : <p className="gc-club-description">{description}</p>)}
       </div>}
     </header>}
     {error && <p role="alert" className="gc-error">{error}</p>}
@@ -433,12 +473,24 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
         <h2>Ближайшая бронь</h2>
         <BookingRow booking={upcoming[0]} open={() => go('b/' + upcoming[0].id)} />
       </section>}
-      <ClubNights nights={home.nights} reserve={openNight} calendar={() => go('calendar')}
+      {media?.cover && <ShowcasePicture key={media.cover.src} image={media.cover} className="gs-cover" />}
+      <ClubNights nights={home.nights} reserve={openNight} open={openDetails} calendar={() => go('calendar')} artwork={media?.nights}
         invitations={invitationUntil > now ? () => go('invitations') : undefined} contact={() => go('q')} hasDraft={Boolean(activeDraft)} />
+      {photos && photos.length > 0 && <ShowcasePhotos photos={photos} />}
     </>}
-    {page === 'calendar' && <GuestCalendar nights={home.nights} open={openNight} back={back} />}
-    {page === 'n' && <>
-      {!isCheckout && <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />К календарю</button></div>}
+    {page === 'calendar' && <GuestCalendar nights={home.nights} open={openDetails} back={back} artwork={media?.nights} />}
+    {(page === 'n' || page === 'e') && <>
+      {!isCheckout && <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />{showcase ? 'К ночам клуба' : 'К календарю'}</button></div>}
+      {eventDetails && !isCheckout && floorReady && <ShowcaseNightDetails night={floorReady.night}
+        title={floorReady.night.title ?? ''} summary={nightShowcase?.summary} secondary={Boolean(activeDraft)}
+        label={page === 'e' ? 'Выбрать стол' : 'К выбору стола'}
+        reserve={() => {
+          if (page === 'e') { openNight(floorReady.night.id); return; }
+          tables.current?.focus({ preventScroll: true });
+          tables.current?.scrollIntoView({ block: 'start' });
+        }}
+        poster={poster && <ShowcasePicture key={poster.src} image={poster} className="gs-poster" />}
+      />}
       {isCheckout && draft && <Checkout key={draft.holdKey} draft={draft} save={save} now={now} busy={busy} clubName={home.name}
         details={checkoutDetails?.key === draft.holdKey ? checkoutDetails.value : emptyCheckout}
         setDetails={(value) => setCheckoutDetails({ key: draft.holdKey, value })}
@@ -446,14 +498,16 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
         onRecover={recover} onRelease={release} contact={() => contactClub(
           `Оформление стола № ${draft.table.tableNumber}${draft.hold ? ' · ' + nightHours(draft.hold.night) : ''}${draft.guests > 0 ? ' · гостей: ' + draft.guests : ''}`
         )} />}
-      {floor?.night.id === selected && floor
-        ? <div hidden={isCheckout}><GuestFloor key={selected} floor={floor} root={root} credential={credential} busy={busy} onSelect={(table) => {
+      {floorReady && page === 'n'
+        ? <div ref={tables} hidden={isCheckout} className={showcase ? 'gs-tables' : undefined} tabIndex={showcase ? -1 : undefined}>
+          <GuestFloor key={selected} floor={floorReady} root={root} credential={credential} busy={busy}
+            showNightHeading={!showcase} onSelect={(table) => {
           if (activeDraft) { go('n/' + activeDraft.nightId); return; }
           setCheckoutDetails(undefined);
-          const next: Draft = { nightId: floor.night.id, table, holdKey: crypto.randomUUID(), confirmKey: crypto.randomUUID(), guests: 0, time: '', instant: '', uncertain: false };
+          const next: Draft = { nightId: floorReady.night.id, table, holdKey: crypto.randomUUID(), confirmKey: crypto.randomUUID(), guests: 0, time: '', instant: '', uncertain: false };
           void run(() => hold(next));
         }} /></div>
-        : !isCheckout && (error
+        : !floorReady && !isCheckout && (error
           ? <button onClick={() => { setError(''); reloadFloor((value) => value + 1); }}>Обновить</button>
           : <p role="status">Загружаем столы…</p>)}
     </>}
@@ -480,7 +534,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
       <div className="gc-booking-nav">
         <button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />Мои брони</button>
       </div>
-      {booking ? <BookingCard booking={booking} name={home.name} address={home.address} now={now} busy={busy}
+      {booking ? <BookingCard booking={booking} name={home.name} address={showcase ? null : home.address} now={now} busy={busy}
         cancelling={cancel} setCancelling={setCancel}
         contact={() => contactClub(`Бронь стола № ${booking.tableNumber} · ${nightHours(booking)}`)}
         confirmCancel={() => void run(async () => {
@@ -489,7 +543,7 @@ function GuestSession({ credential, request, home, initialRoute: first, invitati
           setCancel(false);
         })} /> : <section className="gc-card"><h1>Бронь недоступна</h1></section>}
     </>}
-    {page === 'music' && <GuestMusic clubId={home.clubId} credential={credential} />}
+    {page === 'music' && <GuestMusic clubId={home.clubId} credential={credential} request={request} />}
     {page === 'invitations' && <>
       <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />На главную</button></div>
       <GuestInvitations clubId={home.clubId} credential={credential} token={pendingInvitationToken} />
