@@ -299,6 +299,10 @@ The historical CLB-126 evidence closes the local support transport finding; it d
 
 ### Phase 5 — Guest retention and content
 
+Для CB1 предложен [визуальный пилот карточки ночи](GUEST_SHOWCASE_DESIGN_PROPOSED.md)
+на текущей теме. Управляемые медиа требуют отдельно согласованного контракта.
+Состав обязательств MVP сохраняется.
+
 - **Первый утверждённый объём:** «Мои ночи», клубная дата запуска, один штамп
   за подтверждённую ночь, ранний приход, два первых бейджа; каталог
   опубликованных треков и DJ-сетов, путь загрузки, права и публикация.
@@ -340,6 +344,13 @@ The historical CLB-126 evidence closes the local support transport finding; it d
 
 ### Phase 8 — iBota safe read/draft layer
 
+[Детализация от 03.12.2026](AI_ASSISTANT_DIRECTION_PROPOSED.md) сохраняет
+эту фазу и Phase 9. Внутри неё предложены чтение и безопасные переходы,
+подбор и подготовка обычных форм, затем подтверждённые разрешённые действия
+и рабочие/управленческие ответы. Managed Bots и товарный учёт не становятся
+prerequisites первого чтения. Политика данных, провайдер, бюджет, состав
+первого slice и открытые решения сохраняют отдельное согласование.
+
 - **Category:** New implementation.
 - **User outcome:** selected roles ask questions and receive grounded read-only answers or prefilled drafts; no AI mutation bypasses normal services.
 - **Included IDs:** cross-cutting `PROD-002`, `RBAC-003`, `IBCHAT-001`–`IBCHAT-003`, `IBAPP-001`–`IBAPP-003`, `AIFORM-001`–`AIFORM-004`, `AIAN-001`–`AIAN-003`, `AISAFE-001`–`AISAFE-005`; domain assistants `CAL-007`, `CAL-008`, `CAT-004`, `BKG-008`, `BKG-009`, `UX-004`, `UX-005`, `GL-004`, `GL-005`, `GL-007`, `CHK-004`, `TOPS-003`, `TOPS-007`, `DEP-007`, `FIN-009`, `LOY-008`, `SUP-003`, `SUP-006`, `MUS-008`, `COM-006`, `ANL-005`, `ANL-006`, `OPS-003`, `OPS-005`, `ONB-009`, `DEG-004`.
@@ -351,6 +362,7 @@ The historical CLB-126 evidence closes the local support transport finding; it d
 
 ### Phase 9 — Deferred advanced Telegram modes
 
+- **Материалы для проектирования:** [аудитория Guest Mode и персональное продолжение](AI_ASSISTANT_DIRECTION_PROPOSED.md#guest-mode-и-аудитория).
 - **Category:** Deferred advanced modules.
 - **User outcome:** iBota may be invoked safely outside its private chat; optional agents/business accounts operate within strict boundaries.
 - **Included IDs:** `GM-001`–`GM-003`, `BTB-001`–`BTB-003`, `BUS-001`–`BUS-003`.
@@ -557,3 +569,30 @@ attribution correction UI и promoter rewards остаются будущими 
 Сверка и закрытие смены финансовым менеджером остаются следующим этапом.
 Переход legacy-клубов, гостевой cutover, публикация и изменения реального
 окружения требуют отдельного разрешения.
+
+<a id="cb2-financial-close-candidate"></a>
+### CB2. Сверка и закрытие смены — рекомендуемая следующая задача, 2026-12-03
+
+Для клиентского клуба уже предусмотрены автоматическое начало смены,
+журнал поступлений и поправка к закрытой смене по отдельному допуску.
+Незавершённый пользовательский путь — финансовый менеджер своего клуба
+сверяет поступления и подтверждает закрытие. Это ограниченный результат
+[Phase 4](#phase-4--table-operations-and-financial-close) по
+`FIN-007`, `FIN-008`, `DEP-006` и `ANL-003`.
+[§29.20](PRODUCT_SPEC.md#automatic-club-operations-20261127) задаёт полномочия
+и условия закрытия, [§29.29](PRODUCT_SPEC.md#staff-session-closed-correction-20261201)
+задаёт правила исторического итога и поправок.
+
+Приёмка первого сценария охватывает одну операционную ночь. Финансовый
+менеджер видит поступления, суммы по способам оплаты и расхождения сверки.
+Явное подтверждение фиксирует итог закрытия. Проверяются конфликт с
+изменившимися данными, безопасный повтор, отказ для чужого клуба и отказ
+в обычной денежной записи после закрытия. Поправка по отдельному допуску
+сохраняет исходный итог. Первый шаг задачи — сверить применимость
+существующих расчётов, команд закрытия и серверных проверок к клиентскому
+клубу и определить минимальную дельту.
+
+Сценарий закрывает разрыв между автоматическим открытием смены и
+доказуемым финансовым итогом. Он выполняется независимо от витрины CB1,
+медиаполей, AI и Managed Bots. Более широкая ролевая аналитика и рассылки
+относятся к Phase 6, интеллектуальные ответы — к Phase 8.

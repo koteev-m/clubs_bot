@@ -1,5 +1,14 @@
 # Product rebaseline: как читать документы
 
+<a id="proposals-20261203"></a>
+## Материалы следующего этапа — PROPOSED, 2026-12-03
+
+[Гостевая витрина и дизайн-ресурсы](GUEST_SHOWCASE_DESIGN_PROPOSED.md) описывают
+пилот CB1 на общей теме Night Concierge и будущие медиаполя клуба и ночи.
+[Интеллектуальный помощник](AI_ASSISTANT_DIRECTION_PROPOSED.md) детализирует
+сценарии, зависимости и приёмку в рамках §22 и Phase 8/9. Открытые вопросы
+привязаны к [существующим решениям](OPEN_DECISIONS.md#proposal-decisions-20261203).
+
 Следующий узкий [trusted TARGET binding contract](ROLE_TARGET_TRUSTED_BINDING_CONTRACT_PROPOSED.md)
 имеет статус **PROPOSED**: multi-client platform entry, single-client branded scope,
 terminal binding incarnations, durable generation/mapping epoch и commit-time
