@@ -1,3 +1,4 @@
+import MoneyInput from '../../shared/MoneyInput';
 import { useEffect, useState } from 'react';
 import type { Command, Desk, Method, Seating, SeatingPayment } from './clubNightDesk.types';
 
@@ -157,17 +158,17 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
       </> : <>
         <p>Записано {formatMinor(editor.amountMinor)}. Исправление относится только к этому поступлению.</p>
         <label className="ob-field">Фактически получено, ₽
-          <input required inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
+          <MoneyInput required inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
         </label>
         <label className="ob-field">Способ оплаты<select value={method} onChange={(e) => setMethod(e.target.value as Method)}>
           {Object.entries(methodLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
         {method === 'MIXED' && <label className="ob-field">Наличными, ₽
-          <input required inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
+          <MoneyInput required inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
           {cardMinor !== null && cardMinor > 0n && <span>Картой {formatMinor(String(cardMinor))}</span>}
         </label>}
         {categories(editor).map(({ id, name }) => <label className="ob-field" key={id}>{name}, ₽
-          <input inputMode="decimal" value={extras[id] ?? ''} onChange={(e) => setExtras({ ...extras, [id]: e.target.value })} />
+          <MoneyInput inputMode="decimal" value={extras[id] ?? ''} onChange={(e) => setExtras({ ...extras, [id]: e.target.value })} />
         </label>)}
         <p className="po-muted">Остаток попадёт в «{editor.allocations.find(({ code }) => code === 'primary')?.name ?? view.categories.primary.name}».</p>
       </>}

@@ -114,12 +114,12 @@ export default function InvitationsScreen({ guestListId, onSelectGuestList, onFo
 
   return (
     <div className="px-4 py-6">
-      <h2 className="text-lg font-semibold text-gray-900">Приглашения</h2>
-      <div className="mt-4 rounded-lg bg-white p-4 shadow-sm">
-        <label className="text-xs text-gray-500">
+      <h2 className="text-lg font-semibold text-ink">Приглашения</h2>
+      <div className="mt-4 rounded-lg bg-surface p-4 shadow-sm">
+        <label className="text-xs text-muted">
           Гостевой список
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={guestListId ?? ''}
               onChange={(event) => onSelectGuestList(parseOptionalId(event.target.value))}
             >
@@ -134,20 +134,20 @@ export default function InvitationsScreen({ guestListId, onSelectGuestList, onFo
       </div>
       <div className="mt-4 space-y-3">
         {loading ? (
-          <div className="text-sm text-gray-500">Загрузка...</div>
+          <div className="text-sm text-muted">Загрузка...</div>
         ) : entries.length === 0 ? (
-          <div className="text-sm text-gray-500">Нет приглашений для списка.</div>
+          <div className="text-sm text-muted">Нет приглашений для списка.</div>
         ) : (
           entries.map((item) => (
-            <div key={item.entry.id} className="rounded-lg bg-white p-4 shadow-sm">
+            <div key={item.entry.id} className="rounded-lg bg-surface p-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-semibold text-gray-900">{item.entry.displayName}</div>
-                  <div className="text-xs text-gray-500">Статус: {item.entry.status}</div>
+                  <div className="text-sm font-semibold text-ink">{item.entry.displayName}</div>
+                  <div className="text-xs text-muted">Статус: {item.entry.status}</div>
                 </div>
                 <button
                   type="button"
-                  className="text-xs text-blue-600"
+                  className="text-xs text-accent"
                   onClick={() => setOpenQr(openQr === item.entry.id ? null : item.entry.id)}
                 >
                   QR
@@ -156,23 +156,23 @@ export default function InvitationsScreen({ guestListId, onSelectGuestList, onFo
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white"
+                  className="rounded-md bg-accent px-3 py-2 text-xs font-semibold text-on-accent"
                   onClick={() => handleShare(item.invitationUrl)}
                 >
                   Отправить в Telegram
                 </button>
                 <button
                   type="button"
-                  className="rounded-md border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700"
+                  className="rounded-md border border-divider px-3 py-2 text-xs font-semibold text-ink"
                   onClick={() => handleCopy(item.invitationUrl)}
                 >
                   Копировать ссылку
                 </button>
               </div>
               {openQr === item.entry.id ? (
-                <div className="mt-3 rounded-md border border-dashed border-gray-200 p-3 text-center">
+                <div className="mt-3 rounded-md border border-dashed border-divider p-3 text-center">
                   <QRCodeCanvas value={item.invitationUrl} size={140} />
-                  <div className="mt-2 text-xs text-gray-500">Срок до: {new Date(item.expiresAt).toLocaleString()}</div>
+                  <div className="mt-2 text-xs text-muted">Срок до: {new Date(item.expiresAt).toLocaleString()}</div>
                 </div>
               ) : null}
             </div>

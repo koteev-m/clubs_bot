@@ -248,6 +248,7 @@ test('manager reaches the four programme tools from the club cabinet', async ({ 
     tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
   });
   await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
+  await page.getByLabel('Меню управления').click();
   await page.getByRole('button', { name: 'Гостевая программа', exact: true }).click();
   const tabs = page.getByRole('navigation', { name: 'Настройки гостевой программы' });
   await expect(page.getByText('Черновик', { exact: true })).toBeVisible();

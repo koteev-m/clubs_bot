@@ -191,7 +191,7 @@ describe('private club onboarding B', () => {
       await screen.findByRole('button', { name: 'Перейти к настройкам' }),
     );
     fireEvent.click(
-      await screen.findByRole('button', { name: /^Профиль Название/ }),
+      await screen.findByRole('button', { name: 'Профиль клуба' }),
     );
     await screen.findByLabelText('Отображаемое название заведения');
     expect(value('Описание клуба')).toBe('Synthetic description');

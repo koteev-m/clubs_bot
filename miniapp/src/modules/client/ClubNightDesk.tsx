@@ -1,3 +1,4 @@
+import MoneyInput from '../../shared/MoneyInput';
 import type { ClientAuthorityFailure } from './onboarding.api';
 import SupportShell from '../support/pages/SupportShell';
 import { Armchair, CalendarPlus, ChevronLeft } from 'lucide-react';
@@ -1450,7 +1451,7 @@ function DeskForm({
           <>
             <label className="ob-field">
               <span>Фактически получено <span aria-hidden="true">· ₽</span></span>
-              <input
+              <MoneyInput
                 aria-label="Фактически получено"
                 inputMode="decimal"
                 value={draft.amount}
@@ -1484,7 +1485,7 @@ function DeskForm({
               <div className="night-desk-allocation night-work-tender-split">
                 <label className="ob-field">
                   Наличными
-                  <input
+                  <MoneyInput
                     inputMode="decimal"
                     value={draft.cash ?? ''}
                     onChange={(event) => set('cash', event.target.value)}
@@ -1508,7 +1509,7 @@ function DeskForm({
                   {draft.categories.extras.map((category) => (
                 <label className="ob-field" key={category.id}>
                   {category.name}
-                  <input
+                  <MoneyInput
                     inputMode="decimal"
                     value={draft.extras[category.id] || ''}
                     placeholder="0,00"

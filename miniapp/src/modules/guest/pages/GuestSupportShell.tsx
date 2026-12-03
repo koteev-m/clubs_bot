@@ -52,14 +52,14 @@ function senderLabel(senderType: string): string {
 function ThreadMessage({ message }: { message: GuestSupportTicketMessage }) {
   return (
     <article
-      className="rounded-lg border border-gray-100 bg-gray-50 p-3"
+      className="rounded-lg border border-divider bg-canvas p-3"
       data-testid="guest-support-message"
     >
       <div className="flex items-start justify-between gap-3">
-        <span className="text-xs font-medium text-gray-700">{senderLabel(message.senderType)}</span>
-        <time className="text-xs text-gray-500">{formatDate(message.createdAt)}</time>
+        <span className="text-xs font-medium text-ink">{senderLabel(message.senderType)}</span>
+        <time className="text-xs text-muted">{formatDate(message.createdAt)}</time>
       </div>
-      <p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-900">{message.text}</p>
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm text-ink">{message.text}</p>
     </article>
   );
 }
@@ -254,21 +254,21 @@ export default function GuestSupportShell() {
 
   if (forbidden) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-gray-50 px-4 text-center">
-        <h1 className="text-lg font-semibold text-gray-900">Нет доступа к обращениям</h1>
-        <p className="mt-2 text-sm text-gray-500">Не удалось подтвердить доступ к вашим обращениям.</p>
+      <main className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 text-center">
+        <h1 className="text-lg font-semibold text-ink">Нет доступа к обращениям</h1>
+        <p className="mt-2 text-sm text-muted">Не удалось подтвердить доступ к вашим обращениям.</p>
       </main>
     );
   }
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-gray-50">
+    <div className="min-h-screen overflow-x-hidden bg-canvas">
       <header
-        className="sticky top-0 z-10 bg-white px-4 pb-3 shadow-sm"
+        className="sticky top-0 z-10 bg-surface px-4 pb-3 shadow-sm"
         style={{ paddingTop: 'calc(0.75rem + env(safe-area-inset-top, 0px))' }}
         data-testid="guest-support-header"
       >
-        <h1 className="text-base font-semibold text-gray-900">Мои обращения</h1>
+        <h1 className="text-base font-semibold text-ink">Мои обращения</h1>
       </header>
 
       <main
@@ -277,12 +277,12 @@ export default function GuestSupportShell() {
         data-testid="guest-support-content"
       >
         {selectedTicketId === null ? (
-          <section className="rounded-lg bg-white p-4 shadow-sm" aria-label="Список обращений">
+          <section className="rounded-lg bg-surface p-4 shadow-sm" aria-label="Список обращений">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold text-gray-900">Ваши обращения</h2>
+              <h2 className="text-sm font-semibold text-ink">Ваши обращения</h2>
               <button
                 type="button"
-                className="text-sm text-blue-600 disabled:opacity-50"
+                className="text-sm text-accent disabled:opacity-50"
                 disabled={ticketsStatus === 'loading'}
                 onClick={() => {
                   setListNotice(null);
@@ -294,19 +294,19 @@ export default function GuestSupportShell() {
             </div>
 
             {listNotice && (
-              <p className="mt-3 text-sm text-red-600" role="status">
+              <p className="mt-3 text-sm text-danger" role="status">
                 {listNotice}
               </p>
             )}
             {ticketsStatus === 'loading' && (
-              <p className="mt-4 text-sm text-gray-500">Загрузка обращений...</p>
+              <p className="mt-4 text-sm text-muted">Загрузка обращений...</p>
             )}
             {ticketsStatus === 'error' && (
               <div className="mt-4 space-y-2">
-                <p className="text-sm text-red-600">{ticketsError}</p>
+                <p className="text-sm text-danger">{ticketsError}</p>
                 <button
                   type="button"
-                  className="text-sm text-blue-600"
+                  className="text-sm text-accent"
                   onClick={() => setTicketsRefresh((value) => value + 1)}
                 >
                   Повторить
@@ -314,7 +314,7 @@ export default function GuestSupportShell() {
               </div>
             )}
             {ticketsStatus === 'ready' && tickets.length === 0 && (
-              <p className="mt-4 text-sm text-gray-500">Пока нет обращений.</p>
+              <p className="mt-4 text-sm text-muted">Пока нет обращений.</p>
             )}
             {ticketsStatus === 'ready' && tickets.length > 0 && (
               <div className="mt-4 space-y-3">
@@ -322,20 +322,20 @@ export default function GuestSupportShell() {
                   <button
                     key={ticket.id}
                     type="button"
-                    className="block w-full rounded-lg border border-gray-100 p-3 text-left"
+                    className="block w-full rounded-lg border border-divider p-3 text-left"
                     aria-label={`Открыть обращение ${ticket.id}`}
                     onClick={() => handleOpenTicket(ticket.id)}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="text-sm font-medium text-gray-900">{topicLabel(ticket.topic)}</p>
-                        <p className="mt-1 text-xs text-gray-500">Обновлено: {formatDate(ticket.updatedAt)}</p>
+                        <p className="text-sm font-medium text-ink">{topicLabel(ticket.topic)}</p>
+                        <p className="mt-1 text-xs text-muted">Обновлено: {formatDate(ticket.updatedAt)}</p>
                       </div>
-                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700">
+                      <span className="rounded-full bg-tint px-2 py-0.5 text-xs text-ink">
                         {statusLabel(ticket.status)}
                       </span>
                     </div>
-                    <p className="mt-2 line-clamp-3 whitespace-pre-wrap break-words text-sm text-gray-600">
+                    <p className="mt-2 line-clamp-3 whitespace-pre-wrap break-words text-sm text-muted">
                       {ticket.lastMessagePreview || 'Нет сообщений'}
                     </p>
                   </button>
@@ -344,11 +344,11 @@ export default function GuestSupportShell() {
             )}
           </section>
         ) : (
-          <section className="rounded-lg bg-white p-4 shadow-sm" aria-label="Обращение">
+          <section className="rounded-lg bg-surface p-4 shadow-sm" aria-label="Обращение">
             <div className="flex items-center justify-between gap-3">
               <button
                 type="button"
-                className="text-sm text-blue-600 disabled:opacity-50"
+                className="text-sm text-accent disabled:opacity-50"
                 disabled={isSubmitting}
                 onClick={clearSelectedTicket}
               >
@@ -356,7 +356,7 @@ export default function GuestSupportShell() {
               </button>
               <button
                 type="button"
-                className="text-sm text-blue-600 disabled:opacity-50"
+                className="text-sm text-accent disabled:opacity-50"
                 disabled={threadStatus === 'loading' || isSubmitting}
                 onClick={refreshSelectedTicketAndList}
               >
@@ -365,24 +365,24 @@ export default function GuestSupportShell() {
             </div>
 
             {mutationSuccess && (
-              <p className="mt-4 text-sm text-green-700" role="status">
+              <p className="mt-4 text-sm text-success" role="status">
                 {mutationSuccess}
               </p>
             )}
             {mutationError && (
-              <p className="mt-4 text-sm text-red-600" role="alert">
+              <p className="mt-4 text-sm text-danger" role="alert">
                 {mutationError}
               </p>
             )}
             {threadStatus === 'loading' && (
-              <p className="mt-4 text-sm text-gray-500">Загрузка обращения...</p>
+              <p className="mt-4 text-sm text-muted">Загрузка обращения...</p>
             )}
             {threadStatus === 'error' && (
               <div className="mt-4 space-y-2">
-                <p className="text-sm text-red-600">{threadError}</p>
+                <p className="text-sm text-danger">{threadError}</p>
                 <button
                   type="button"
-                  className="text-sm text-blue-600"
+                  className="text-sm text-accent"
                   onClick={() => setThreadRefresh((value) => value + 1)}
                 >
                   Повторить
@@ -391,22 +391,22 @@ export default function GuestSupportShell() {
             )}
             {threadStatus === 'ready' && thread && (
               <div className="mt-4">
-                <div className="border-b border-gray-100 pb-4">
+                <div className="border-b border-divider pb-4">
                   <div className="flex items-start justify-between gap-3">
-                    <h2 className="text-base font-semibold text-gray-900">
+                    <h2 className="text-base font-semibold text-ink">
                       {topicLabel(thread.ticket.topic)}
                     </h2>
                     <span
-                      className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700"
+                      className="rounded-full bg-tint px-2 py-0.5 text-xs text-ink"
                       data-testid="guest-support-ticket-status"
                     >
                       {statusLabel(thread.ticket.status)}
                     </span>
                   </div>
-                  <p className="mt-2 text-xs text-gray-500">
+                  <p className="mt-2 text-xs text-muted">
                     Создано: {formatDate(thread.ticket.createdAt)}
                   </p>
-                  <p className="mt-1 text-xs text-gray-500">
+                  <p className="mt-1 text-xs text-muted">
                     Обновлено: {formatDate(thread.ticket.updatedAt)}
                   </p>
                 </div>
@@ -419,17 +419,17 @@ export default function GuestSupportShell() {
 
                 {canContinue && (
                   <form
-                    className="mt-4 space-y-2 border-t border-gray-100 pt-4"
+                    className="mt-4 space-y-2 border-t border-divider pt-4"
                     onSubmit={(event) => {
                       event.preventDefault();
                       void handleSubmit();
                     }}
                   >
-                    <label className="block text-sm text-gray-600" htmlFor="guest-support-message">
+                    <label className="block text-sm text-muted" htmlFor="guest-support-message">
                       Новое сообщение
                       <textarea
                         id="guest-support-message"
-                        className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm text-gray-900"
+                        className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm text-ink"
                         rows={4}
                         maxLength={GUEST_SUPPORT_MESSAGE_MAX_LENGTH}
                         value={messageText}
@@ -442,12 +442,12 @@ export default function GuestSupportShell() {
                       />
                     </label>
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-gray-500">
+                      <span className="text-xs text-muted">
                         {messageText.length}/{GUEST_SUPPORT_MESSAGE_MAX_LENGTH}
                       </span>
                       <button
                         type="submit"
-                        className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                        className="rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
                         disabled={!isMessageValid || isSubmitting}
                       >
                         {isSubmitting ? 'Отправка...' : 'Отправить'}

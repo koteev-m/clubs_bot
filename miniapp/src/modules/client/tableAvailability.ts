@@ -2,32 +2,32 @@ export const tableStatuses = {
   FREE: {
     label: 'Свободен',
     symbol: '✓',
-    color: 'border-emerald-700 bg-emerald-100 text-emerald-900',
+    color: 'border-success bg-success-soft text-success',
   },
   HOLD: {
     label: 'Оформляют бронь (HOLD)',
     symbol: 'H',
-    color: 'border-amber-700 bg-amber-100 text-amber-900',
+    color: 'border-warning bg-warning-soft text-warning',
   },
   BOOKED: {
     label: 'Забронирован',
     symbol: 'Б',
-    color: 'border-blue-700 bg-blue-100 text-blue-900',
+    color: 'border-info bg-info-soft text-info',
   },
   OCCUPIED: {
     label: 'Занят',
     symbol: '●',
-    color: 'border-red-700 bg-red-100 text-red-900',
+    color: 'border-occupied bg-occupied-soft text-occupied',
   },
   UNAVAILABLE: {
     label: 'Недоступен',
     symbol: '×',
-    color: 'border-gray-600 bg-gray-200 text-gray-900',
+    color: 'border-field bg-subdued text-ink',
   },
   UNKNOWN: {
     label: 'Доступность не подтверждена',
     symbol: '?',
-    color: 'border-slate-500 bg-white text-slate-800',
+    color: 'border-field bg-surface text-muted',
   },
 };
 

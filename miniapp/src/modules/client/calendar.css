@@ -17,7 +17,7 @@
 }
 
 .cc-rule {
-  border: 1px solid rgba(148, 163, 184, 0.3);
+  border: 1px solid var(--nc-line);
   border-radius: 0.75rem;
   padding: 0.65rem;
 }
@@ -59,7 +59,7 @@
   display: grid;
   padding: 0.65rem 0;
   gap: 0.15rem;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.3);
+  border-bottom: 1px solid var(--nc-line);
 }
 
 .cc-tabs {
@@ -72,7 +72,7 @@
 .cc-tabs button {
   min-height: 3.5rem;
   min-width: 0;
-  border: 1px solid var(--client-border, rgba(148, 163, 184, 0.4));
+  border: 1px solid var(--client-border, var(--nc-line));
   border-radius: 0.75rem;
   padding: 0.6rem 0.3rem;
   color: inherit;
@@ -84,8 +84,8 @@
 }
 
 .cc-tabs button[aria-selected='true'] {
-  color: var(--ob-primary-text, #fff);
-  background: var(--po-accent, #2563eb);
+  color: var(--ob-primary-text);
+  background: var(--po-accent);
   border-color: transparent;
 }
 
@@ -114,7 +114,7 @@
 }
 
 .cc-result li {
-  border-bottom: 1px solid rgba(148, 163, 184, 0.3);
+  border-bottom: 1px solid var(--nc-line);
   padding-bottom: 0.65rem;
 }
 
@@ -129,9 +129,9 @@
   width: 100%;
   margin-top: 0.5rem;
   color: inherit;
-  background: var(--ob-soft, #1e2a23);
+  background: var(--ob-soft);
   border-radius: 0.5rem;
-  border: 1px solid rgba(148, 163, 184, 0.4);
+  border: 1px solid var(--nc-line);
 }
 
 .cc-rule .po-notice {

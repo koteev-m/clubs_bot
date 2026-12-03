@@ -58,15 +58,15 @@ export default function EntryWaitlistScreen({ clubId, eventId }: EntryWaitlistSc
           <div key={item.id} className="border rounded p-3 space-y-1">
             <div className="flex items-center justify-between">
               <div className="font-medium">#{item.id}</div>
-              <div className="text-xs text-gray-500">{item.status}</div>
+              <div className="text-xs text-muted">{item.status}</div>
             </div>
-            <div className="text-xs text-gray-500">Гостей: {item.partySize}</div>
+            <div className="text-xs text-muted">Гостей: {item.partySize}</div>
             <button type="button" className="mt-2 px-3 py-1 border rounded" onClick={() => handleInvite(item)}>
               Пригласить
             </button>
           </div>
         ))}
-        {!items.length && <div className="text-sm text-gray-500">Очередь пуста.</div>}
+        {!items.length && <div className="text-sm text-muted">Очередь пуста.</div>}
       </div>
     </div>
   );

@@ -21,7 +21,7 @@ function Countdown({ arriveBy, now }: CountdownProps) {
   const seconds = Math.floor((diff % 60000) / 1000)
     .toString()
     .padStart(2, '0');
-  return <span className="text-sm text-gray-500">До прибытия: {minutes}м {seconds}с</span>;
+  return <span className="text-sm text-muted">До прибытия: {minutes}м {seconds}с</span>;
 }
 
 export default function MyNights() {
@@ -159,26 +159,26 @@ export default function MyNights() {
     const qrShown = qrVisible[item.booking.id];
     const qrPayload = qrPayloads[item.booking.id];
     return (
-      <div key={item.booking.id} className="border rounded p-3 space-y-2 bg-white">
+      <div key={item.booking.id} className="border rounded p-3 space-y-2 bg-surface">
         <div className="flex items-center justify-between">
           <div>
             <div className="font-semibold">Клуб #{item.booking.clubId}</div>
-            <div className="text-sm text-gray-600">Ивент #{item.booking.eventId}</div>
+            <div className="text-sm text-muted">Ивент #{item.booking.eventId}</div>
           </div>
-          {item.canPlusOne && <span className="px-2 py-1 text-xs bg-green-100 text-green-700 rounded">+1 доступен</span>}
+          {item.canPlusOne && <span className="px-2 py-1 text-xs bg-success-soft text-success rounded">+1 доступен</span>}
         </div>
         <div className="text-sm">Окно прибытия: {arriveText}</div>
         {!item.isPast && <Countdown arriveBy={item.arriveBy} now={now} />}
         <div className="flex gap-2">
           <button
-            className="px-3 py-2 text-sm rounded bg-blue-600 text-white"
+            className="px-3 py-2 text-sm rounded bg-accent text-on-accent"
             type="button"
             onClick={() => void toggleQr(item.booking.id)}
           >
             {qrShown ? 'Скрыть QR' : 'Показать QR'}
           </button>
           <button
-            className="px-3 py-2 text-sm rounded bg-gray-200"
+            className="px-3 py-2 text-sm rounded bg-subdued"
             type="button"
             onClick={() => void saveIcs(item.booking.id)}
           >
@@ -195,24 +195,24 @@ export default function MyNights() {
   }
 
   return (
-    <div className="p-4 space-y-3 bg-gray-50 min-h-screen">
+    <div className="p-4 space-y-3 bg-canvas min-h-screen">
       <div className="flex gap-2">
         <button
-          className={`px-3 py-2 rounded ${status === 'upcoming' ? 'bg-blue-600 text-white' : 'bg-white border'}`}
+          className={`px-3 py-2 rounded ${status === 'upcoming' ? 'bg-accent text-on-accent' : 'bg-surface border'}`}
           type="button"
           onClick={() => handleStatusChange('upcoming')}
         >
           Предстоящие
         </button>
         <button
-          className={`px-3 py-2 rounded ${status === 'past' ? 'bg-blue-600 text-white' : 'bg-white border'}`}
+          className={`px-3 py-2 rounded ${status === 'past' ? 'bg-accent text-on-accent' : 'bg-surface border'}`}
           type="button"
           onClick={() => handleStatusChange('past')}
         >
           Прошедшие
         </button>
         <button
-          className="ml-auto text-sm underline disabled:text-gray-400"
+          className="ml-auto text-sm underline disabled:text-muted"
           type="button"
           onClick={() => void load()}
           disabled={loading}
@@ -220,21 +220,21 @@ export default function MyNights() {
           Обновить
         </button>
       </div>
-      {error && <div className="text-red-600 text-sm">{error}</div>}
+      {error && <div className="text-danger text-sm">{error}</div>}
       <section className="space-y-2">
         <div className="text-base font-semibold">Мои купоны</div>
         {!selectedClub && (
-          <div className="rounded-lg border border-dashed border-gray-200 bg-white p-4 text-sm text-gray-500">
+          <div className="rounded-lg border border-dashed border-divider bg-surface p-4 text-sm text-muted">
             Выберите клуб, чтобы увидеть купоны и историю посещений.
           </div>
         )}
-        {selectedClub && gamificationStatus === 'loading' && <div className="text-sm text-gray-500">Загрузка...</div>}
+        {selectedClub && gamificationStatus === 'loading' && <div className="text-sm text-muted">Загрузка...</div>}
         {selectedClub && gamificationStatus === 'error' && (
-          <div className="rounded-lg border border-red-100 bg-red-50 p-4 text-sm text-red-700 space-y-3">
+          <div className="rounded-lg border border-danger-line bg-danger-soft p-4 text-sm text-danger space-y-3">
             <div>{gamificationError}</div>
             {gamificationCanRetry && (
               <button
-                className="rounded bg-red-600 px-3 py-2 text-sm text-white"
+                className="rounded bg-danger px-3 py-2 text-sm text-canvas"
                 type="button"
                 onClick={() => void reloadGamification()}
               >
@@ -258,12 +258,12 @@ export default function MyNights() {
           </div>
         ) : null}
         {selectedClub && gamificationStatus === 'loading' && (
-          <div className="text-sm text-gray-500">Загрузка истории...</div>
+          <div className="text-sm text-muted">Загрузка истории...</div>
         )}
       </section>
       {loading && <div>Загрузка...</div>}
       {!loading && !error && bookings.length === 0 && (
-        <div className="text-sm text-gray-500">Бронирования не найдены</div>
+        <div className="text-sm text-muted">Бронирования не найдены</div>
       )}
       <div className="space-y-3">{bookings.map(renderBooking)}</div>
     </div>
@@ -272,9 +272,9 @@ export default function MyNights() {
 
 function StatCard({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-4">
-      <div className="text-xs text-gray-500">{label}</div>
-      <div className="text-lg font-semibold text-gray-900">{value}</div>
+    <div className="rounded-lg border border-divider bg-surface p-4">
+      <div className="text-xs text-muted">{label}</div>
+      <div className="text-lg font-semibold text-ink">{value}</div>
     </div>
   );
 }

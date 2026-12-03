@@ -44,35 +44,35 @@ export default function OverviewScreen({ onForbidden }: OverviewScreenProps) {
 
   return (
     <div className="px-4 py-6">
-      <h2 className="text-lg font-semibold text-gray-900">Обзор</h2>
+      <h2 className="text-lg font-semibold text-ink">Обзор</h2>
       {loading ? (
-        <div className="mt-4 text-sm text-gray-500">Загрузка...</div>
+        <div className="mt-4 text-sm text-muted">Загрузка...</div>
       ) : (
         <>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <div className="rounded-lg bg-white p-4 shadow-sm">
-              <div className="text-xs text-gray-500">Добавлено гостей</div>
-              <div className="text-xl font-semibold text-gray-900">{stats?.totalAdded ?? 0}</div>
+            <div className="rounded-lg bg-surface p-4 shadow-sm">
+              <div className="text-xs text-muted">Добавлено гостей</div>
+              <div className="text-xl font-semibold text-ink">{stats?.totalAdded ?? 0}</div>
             </div>
-            <div className="rounded-lg bg-white p-4 shadow-sm">
-              <div className="text-xs text-gray-500">Дошли</div>
-              <div className="text-xl font-semibold text-gray-900">{stats?.totalArrived ?? 0}</div>
+            <div className="rounded-lg bg-surface p-4 shadow-sm">
+              <div className="text-xs text-muted">Дошли</div>
+              <div className="text-xl font-semibold text-ink">{stats?.totalArrived ?? 0}</div>
             </div>
-            <div className="rounded-lg bg-white p-4 shadow-sm">
-              <div className="text-xs text-gray-500">Конверсия</div>
-              <div className="text-xl font-semibold text-gray-900">{conversionLabel}</div>
+            <div className="rounded-lg bg-surface p-4 shadow-sm">
+              <div className="text-xs text-muted">Конверсия</div>
+              <div className="text-xl font-semibold text-ink">{conversionLabel}</div>
             </div>
           </div>
-          <div className="mt-6 rounded-lg bg-white p-4 shadow-sm">
-            <div className="text-sm font-semibold text-gray-900">Клубы</div>
+          <div className="mt-6 rounded-lg bg-surface p-4 shadow-sm">
+            <div className="text-sm font-semibold text-ink">Клубы</div>
             {clubs.length === 0 ? (
-              <div className="mt-2 text-sm text-gray-500">Клубы не назначены.</div>
+              <div className="mt-2 text-sm text-muted">Клубы не назначены.</div>
             ) : (
-              <ul className="mt-2 space-y-2 text-sm text-gray-700">
+              <ul className="mt-2 space-y-2 text-sm text-ink">
                 {clubs.map((club) => (
                   <li key={club.id} className="flex items-center justify-between">
                     <span>{club.name}</span>
-                    <span className="text-xs text-gray-400">{club.city}</span>
+                    <span className="text-xs text-muted">{club.city}</span>
                   </li>
                 ))}
               </ul>

@@ -1,5 +1,5 @@
 .gc-music-head { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: .9rem; align-items: center; }
-.gc-music-cover { width: 72px; height: 72px; object-fit: cover; border-radius: 11px; display: grid; place-items: center; background: var(--gc-tint, #e5e6ef); }
+.gc-music-cover { width: 72px; height: 72px; object-fit: cover; border-radius: 11px; display: grid; place-items: center; background: var(--nc-tint); }
 .gc-music-head h3, .gc-music-head p { overflow-wrap: anywhere; margin: 0; }
 .gc-music-head h3 { font-size: 1.15rem; }
 .gc-music-release audio { width: 100%; display: block; margin-top: .65rem; }

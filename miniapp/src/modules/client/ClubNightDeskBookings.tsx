@@ -1,3 +1,4 @@
+import MoneyInput from '../../shared/MoneyInput';
 import { minorToRubles, rublesToMinor } from '../../shared/depositMoney';
 import { depositMoney, depositTotal } from '../../shared/bookingDeposit';
 import { useState } from 'react';
@@ -587,7 +588,7 @@ export function BookingForm({
           </label>
           <label className="ob-field">
             Депозит по брони, ₽
-            <input inputMode="decimal" value={draft.deposit} required
+            <MoneyInput inputMode="decimal" value={draft.deposit} required
               onChange={(event) => update({ deposit: event.target.value })} />
             <small>{action === 'create_booking' && depositRule?.includedGuests != null
               ? `База ${depositMoney(depositRule.baseMinor)} до ${depositRule.includedGuests} гостей, +${depositMoney(depositRule.extraMinor)} за следующего. `

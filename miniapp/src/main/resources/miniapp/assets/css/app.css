@@ -1,17 +1,11 @@
-:root {
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  color: #111;
-  background: #f6f6f6;
-}
-
 body {
   margin: 0;
   padding: 0;
 }
 
 header {
-  background: #111;
-  color: #fff;
+  background: var(--nc-card);
+  color: var(--nc-text);
   padding: 16px;
 }
 
@@ -25,8 +19,8 @@ main {
 }
 
 .card {
-  background: #fff;
-  border-radius: 12px;
+  background: var(--nc-card);
+  border-radius: var(--nc-card-radius);
   padding: 16px;
   box-shadow: 0 6px 30px rgba(0, 0, 0, 0.06);
   margin-bottom: 16px;
@@ -43,36 +37,38 @@ label {
   display: block;
   font-size: 14px;
   margin-bottom: 4px;
-  color: #333;
+  color: var(--nc-muted);
 }
 
 input,
 select,
 button {
   font: inherit;
+  color: var(--nc-text);
+  background: var(--nc-card);
   padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #dcdcdc;
+  border-radius: var(--nc-control-radius);
+  border: 1px solid var(--nc-field-line);
   box-sizing: border-box;
 }
 
 input:focus,
 select:focus,
 button:focus {
-  outline: 2px solid #111;
-  border-color: #111;
+  outline: var(--nc-focus-width) solid var(--nc-accent);
+  border-color: var(--nc-accent);
 }
 
 button.primary {
-  background: #111;
-  color: #fff;
-  border-color: #111;
+  background: var(--nc-accent);
+  color: var(--nc-on-accent);
+  border-color: var(--nc-accent);
   cursor: pointer;
 }
 
 button.secondary {
   background: transparent;
-  color: #111;
+  color: var(--nc-text);
   cursor: pointer;
 }
 
@@ -100,15 +96,15 @@ button:disabled {
 .tag {
   display: inline-block;
   padding: 2px 8px;
-  background: #f0f0f0;
+  background: var(--nc-tint);
   border-radius: 999px;
   font-size: 12px;
   margin-right: 6px;
 }
 
 .list-item {
-  border: 1px solid #ededed;
-  border-radius: 12px;
+  border: 1px solid var(--nc-line);
+  border-radius: var(--nc-card-radius);
   padding: 12px;
   transition: box-shadow 0.2s ease, transform 0.2s ease;
   cursor: pointer;
@@ -120,7 +116,7 @@ button:disabled {
 }
 
 .muted {
-  color: #666;
+  color: var(--nc-muted);
 }
 
 .badge {
@@ -130,25 +126,25 @@ button:disabled {
   padding: 2px 8px;
   border-radius: 10px;
   font-size: 12px;
-  background: #f3f3f3;
+  background: var(--nc-tint);
 }
 
 .status-free {
-  background: #e6f4ea;
-  border: 1px solid #2f855a;
-  color: #1f4b2c;
+  background: color-mix(in srgb, var(--nc-success) 13%, var(--nc-card));
+  border: 1px solid var(--nc-success);
+  color: var(--nc-success);
 }
 
 .status-hold {
-  background: #fff4e5;
-  border: 1px solid #b7791f;
-  color: #7a4a0c;
+  background: color-mix(in srgb, var(--nc-info) 13%, var(--nc-card));
+  border: 1px solid var(--nc-info);
+  color: var(--nc-info);
 }
 
 .status-booked {
-  background: #fde2e1;
-  border: 1px solid #c53030;
-  color: #7f1d1d;
+  background: color-mix(in srgb, var(--nc-occupied) 13%, var(--nc-card));
+  border: 1px solid var(--nc-occupied);
+  color: var(--nc-occupied);
 }
 
 .legend {
@@ -162,34 +158,36 @@ button:disabled {
   align-items: center;
   gap: 6px;
   padding: 4px 6px;
-  border-radius: 8px;
-  background: #f3f3f3;
+  border-radius: var(--nc-control-radius);
+  background: var(--nc-tint);
 }
 
 .legend-swatch {
   width: 14px;
   height: 14px;
   border-radius: 4px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--nc-line);
 }
 
 .notice {
   padding: 10px 12px;
   border-radius: 10px;
-  background: #f7f7f7;
-  border: 1px solid #e5e5e5;
+  background: var(--nc-card);
+  border: 1px solid var(--nc-line);
 }
 
 svg.layout {
   width: 100%;
   height: auto;
-  border-radius: 12px;
-  border: 1px solid #ececec;
-  background: #fff;
+  border-radius: var(--nc-card-radius);
+  border: 1px solid var(--nc-line);
+  background: var(--nc-card);
 }
 
+svg.layout text { fill: var(--nc-text); }
+
 .table-node {
-  stroke: #111;
+  stroke: var(--nc-text);
   stroke-width: 0.05;
 }
 
@@ -231,6 +229,6 @@ svg.layout {
 
 hr {
   border: none;
-  border-top: 1px solid #ececec;
+  border-top: 1px solid var(--nc-line);
   margin: 16px 0;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTelegram } from './TelegramProvider';
 
-/** Applies Telegram theme params to Tailwind via CSS variables. */
+/** Selects the shared palette while following Telegram theme changes. */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const webApp = useTelegram();
   const [scheme, setScheme] = useState(webApp.colorScheme);
@@ -10,8 +10,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const listener = () => {
       setScheme(webApp.colorScheme);
     };
+    listener();
     webApp.onEvent('themeChanged', listener);
-    return () => webApp.offEvent('themeChanged', listener as typeof listener);
+    return () => webApp.offEvent('themeChanged', listener);
   }, [webApp]);
 
   return <div data-theme={scheme}>{children}</div>;

@@ -38,14 +38,14 @@ const extractStoryMeta = (details: StoryDetailsResponse | null): AnalyticsMeta |
 
 export function AnalyticsMetaNotice({ meta }: { meta: AnalyticsMeta }) {
   return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+    <div className="rounded-lg border border-warning bg-warning-soft p-3 text-xs text-warning space-y-2">
       <div className="flex items-center justify-between">
         <span className="font-medium">Качество данных</span>
-        {meta.hasIncompleteData && <span className="rounded bg-amber-200 px-2 py-0.5">Данные неполные</span>}
+        {meta.hasIncompleteData && <span className="rounded bg-warning-soft px-2 py-0.5">Данные неполные</span>}
       </div>
       {meta.caveats.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] uppercase text-amber-700">Оговорки</div>
+          <div className="text-[11px] uppercase text-warning">Оговорки</div>
           <ul className="list-disc space-y-1 pl-4">
             {meta.caveats.map((item) => (
               <li key={item}>{item}</li>
@@ -257,23 +257,23 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
 
   return (
     <div className="space-y-6 px-4 py-6">
-      <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div className="space-y-4 rounded-lg border border-divider bg-surface p-4 shadow-sm">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900">Аналитика</h2>
-            <p className="text-xs text-gray-500">Только агрегированные данные без PII</p>
+            <h2 className="text-lg font-semibold text-ink">Аналитика</h2>
+            <p className="text-xs text-muted">Только агрегированные данные без PII</p>
           </div>
           <div className="flex gap-2 text-xs font-medium">
             <button
               type="button"
-              className={`rounded px-3 py-1 ${tab === 'overview' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              className={`rounded px-3 py-1 ${tab === 'overview' ? 'bg-accent text-on-accent' : 'bg-tint text-muted'}`}
               onClick={() => setTab('overview')}
             >
               Обзор
             </button>
             <button
               type="button"
-              className={`rounded px-3 py-1 ${tab === 'stories' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              className={`rounded px-3 py-1 ${tab === 'stories' ? 'bg-accent text-on-accent' : 'bg-tint text-muted'}`}
               onClick={() => setTab('stories')}
             >
               Истории
@@ -281,10 +281,10 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
           </div>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Клуб
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={clubId ?? ''}
               onChange={(event) => handleClubChange(event.target.value)}
               disabled={clubsStatus === 'loading'}
@@ -297,10 +297,10 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
               ))}
             </select>
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Ночь
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={selectedNight}
               onChange={(event) => setSelectedNight(event.target.value)}
               disabled={!clubId || nightsStatus === 'loading'}
@@ -314,23 +314,23 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
             </select>
           </label>
         </div>
-        {clubsStatus === 'loading' && <div className="text-xs text-gray-500">Загрузка клубов...</div>}
+        {clubsStatus === 'loading' && <div className="text-xs text-muted">Загрузка клубов...</div>}
         {clubsStatus === 'error' && (
-          <div className="space-y-2 text-xs text-red-600">
+          <div className="space-y-2 text-xs text-danger">
             <div>{clubsError || 'Не удалось загрузить клубы'}</div>
             {clubsCanRetry && (
-              <button type="button" className="rounded border border-red-200 px-3 py-1" onClick={loadClubs}>
+              <button type="button" className="rounded border border-danger-line px-3 py-1" onClick={loadClubs}>
                 Повторить
               </button>
             )}
           </div>
         )}
-        {nightsStatus === 'loading' && <div className="text-xs text-gray-500">Загрузка ночей...</div>}
+        {nightsStatus === 'loading' && <div className="text-xs text-muted">Загрузка ночей...</div>}
         {nightsStatus === 'error' && (
-          <div className="space-y-2 text-xs text-red-600">
+          <div className="space-y-2 text-xs text-danger">
             <div>{nightsError || 'Не удалось загрузить ночи'}</div>
             {nightsCanRetry && (
-              <button type="button" className="rounded border border-red-200 px-3 py-1" onClick={loadNights}>
+              <button type="button" className="rounded border border-danger-line px-3 py-1" onClick={loadNights}>
                 Повторить
               </button>
             )}
@@ -340,29 +340,29 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
 
       {tab === 'overview' && (
         <div className="space-y-6">
-          {!clubId && <div className="text-sm text-gray-500">Выберите клуб, чтобы увидеть аналитику.</div>}
-          {clubId && !selectedNight && <div className="text-sm text-gray-500">Выберите ночь для обзора.</div>}
-          {status === 'loading' && <div className="text-sm text-gray-500">Загрузка аналитики...</div>}
+          {!clubId && <div className="text-sm text-muted">Выберите клуб, чтобы увидеть аналитику.</div>}
+          {clubId && !selectedNight && <div className="text-sm text-muted">Выберите ночь для обзора.</div>}
+          {status === 'loading' && <div className="text-sm text-muted">Загрузка аналитики...</div>}
           {status === 'error' && (
-            <div className="space-y-2 text-sm text-red-600">
+            <div className="space-y-2 text-sm text-danger">
               <div>{errorMessage || 'Не удалось загрузить аналитику'}</div>
               {canRetry && (
-                <button type="button" className="rounded border border-red-200 px-3 py-1 text-red-600" onClick={reload}>
+                <button type="button" className="rounded border border-danger-line px-3 py-1 text-danger" onClick={reload}>
                   Повторить
                 </button>
               )}
             </div>
           )}
-          {status === 'forbidden' && <div className="text-sm text-gray-500">Нет доступа к аналитике.</div>}
+          {status === 'forbidden' && <div className="text-sm text-muted">Нет доступа к аналитике.</div>}
 
           {status === 'ready' && data && (
             <div className="space-y-6">
               {analyticsMeta && <AnalyticsMetaNotice meta={analyticsMeta} />}
               <div className="grid gap-4 lg:grid-cols-3">
-                <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-                  <div className="text-sm font-semibold text-gray-900">Посещаемость</div>
+                <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
+                  <div className="text-sm font-semibold text-ink">Посещаемость</div>
                   {attendanceChannel ? (
-                    <div className="space-y-2 text-sm text-gray-700">
+                    <div className="space-y-2 text-sm text-ink">
                       <div className="flex items-center justify-between">
                         <span>План</span>
                         <span className="font-semibold">{attendanceChannel.plannedGuests}</span>
@@ -376,17 +376,17 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
                         <span className="font-semibold">{attendanceChannel.arrivedGuests}</span>
                       </div>
                       {showArrivedCaveat && (
-                        <div className="text-xs text-amber-600">Пришедшие гости промо пока не учтены (arrived=0).</div>
+                        <div className="text-xs text-warning">Пришедшие гости промо пока не учтены (arrived=0).</div>
                       )}
                     </div>
                   ) : (
-                    <div className="text-sm text-gray-500">Нет данных по посещаемости.</div>
+                    <div className="text-sm text-muted">Нет данных по посещаемости.</div>
                   )}
                 </div>
 
-                <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-                  <div className="text-sm font-semibold text-gray-900">Визиты</div>
-                  <div className="space-y-2 text-sm text-gray-700">
+                <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
+                  <div className="text-sm font-semibold text-ink">Визиты</div>
+                  <div className="space-y-2 text-sm text-ink">
                     <div className="flex items-center justify-between">
                       <span>Уникальные посетители</span>
                       <span className="font-semibold">{data.visits.uniqueVisitors}</span>
@@ -402,16 +402,16 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-                  <div className="text-sm font-semibold text-gray-900">Депозиты</div>
-                  <div className="text-sm text-gray-700">
+                <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
+                  <div className="text-sm font-semibold text-ink">Депозиты</div>
+                  <div className="text-sm text-ink">
                     <div className="flex items-center justify-between">
                       <span>Сумма</span>
                       <span className="font-semibold">{formatMinor(data.deposits.totalMinor)}</span>
                     </div>
                   </div>
-                  <div className="space-y-2 text-xs text-gray-600">
-                    <div className="text-[11px] uppercase text-gray-400">Распределение</div>
+                  <div className="space-y-2 text-xs text-muted">
+                    <div className="text-[11px] uppercase text-muted">Распределение</div>
                     {Object.keys(data.deposits.allocationSummary).length === 0 && <div>Нет данных.</div>}
                     {Object.entries(data.deposits.allocationSummary).map(([key, value]) => (
                       <div key={key} className="flex items-center justify-between">
@@ -424,10 +424,10 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
               </div>
 
               <div className="grid gap-4 lg:grid-cols-2">
-                <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-                  <div className="text-sm font-semibold text-gray-900">Смена</div>
+                <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
+                  <div className="text-sm font-semibold text-ink">Смена</div>
                   {data.shift ? (
-                    <div className="space-y-2 text-sm text-gray-700">
+                    <div className="space-y-2 text-sm text-ink">
                       <div className="flex items-center justify-between">
                         <span>Статус</span>
                         <span className="font-semibold">{data.shift.status}</span>
@@ -436,18 +436,18 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
                         <span>Выручка</span>
                         <span className="font-semibold">{formatMinor(data.shift.revenueTotalMinor)}</span>
                       </div>
-                      <div className="text-xs text-gray-500">
+                      <div className="text-xs text-muted">
                         Гости: {data.shift.peopleWomen} / {data.shift.peopleMen} / отказ {data.shift.peopleRejected}
                       </div>
                     </div>
                   ) : (
-                    <div className="text-sm text-gray-500">Нет данных по смене.</div>
+                    <div className="text-sm text-muted">Нет данных по смене.</div>
                   )}
                 </div>
 
-                <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-                  <div className="text-sm font-semibold text-gray-900">Сегменты</div>
-                  <div className="grid gap-2 text-sm text-gray-700">
+                <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
+                  <div className="text-sm font-semibold text-ink">Сегменты</div>
+                  <div className="grid gap-2 text-sm text-ink">
                     <div className="flex items-center justify-between">
                       <span>NEW</span>
                       <span className="font-semibold">{segments.new}</span>
@@ -471,13 +471,13 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
       {tab === 'stories' && (
         <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
           <div className="space-y-4">
-            <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
+            <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
               <div className="flex items-center justify-between">
-                <div className="text-sm font-semibold text-gray-900">Истории по ночам</div>
-                <div className="flex items-center gap-2 text-xs text-gray-500">
+                <div className="text-sm font-semibold text-ink">Истории по ночам</div>
+                <div className="flex items-center gap-2 text-xs text-muted">
                   <button
                     type="button"
-                    className="rounded border border-gray-200 px-2 py-1"
+                    className="rounded border border-divider px-2 py-1"
                     disabled={storiesOffset === 0}
                     onClick={() => setStoriesOffset((prev) => Math.max(prev - storiesLimit, 0))}
                   >
@@ -485,7 +485,7 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
                   </button>
                   <button
                     type="button"
-                    className="rounded border border-gray-200 px-2 py-1"
+                    className="rounded border border-divider px-2 py-1"
                     disabled={list.items.length < storiesLimit}
                     onClick={() => setStoriesOffset((prev) => prev + storiesLimit)}
                   >
@@ -493,21 +493,21 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
                   </button>
                 </div>
               </div>
-              {!clubId && <div className="text-sm text-gray-500">Выберите клуб, чтобы увидеть истории.</div>}
-              {clubId && list.status === 'loading' && <div className="text-sm text-gray-500">Загрузка историй...</div>}
+              {!clubId && <div className="text-sm text-muted">Выберите клуб, чтобы увидеть истории.</div>}
+              {clubId && list.status === 'loading' && <div className="text-sm text-muted">Загрузка историй...</div>}
               {list.status === 'error' && (
-                <div className="space-y-2 text-sm text-red-600">
+                <div className="space-y-2 text-sm text-danger">
                   <div>{list.errorMessage || 'Не удалось загрузить истории'}</div>
                   {list.canRetry && (
-                    <button type="button" className="rounded border border-red-200 px-3 py-1" onClick={reloadList}>
+                    <button type="button" className="rounded border border-danger-line px-3 py-1" onClick={reloadList}>
                       Повторить
                     </button>
                   )}
                 </div>
               )}
-              {list.status === 'forbidden' && <div className="text-sm text-gray-500">Нет доступа к историям.</div>}
+              {list.status === 'forbidden' && <div className="text-sm text-muted">Нет доступа к историям.</div>}
               {list.status === 'ready' && list.items.length === 0 && (
-                <div className="text-sm text-gray-500">Историй пока нет.</div>
+                <div className="text-sm text-muted">Историй пока нет.</div>
               )}
               {list.status === 'ready' && list.items.length > 0 && (
                 <div className="space-y-2">
@@ -518,18 +518,18 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
                       onClick={() => setSelectedNight(story.nightStartUtc)}
                       className={`w-full rounded border px-3 py-2 text-left text-sm transition ${
                         selectedNight === story.nightStartUtc
-                          ? 'border-blue-500 bg-blue-50'
-                          : 'border-gray-200 bg-white hover:border-blue-200'
+                          ? 'border-accent bg-tint'
+                          : 'border-divider bg-surface hover:border-divider'
                       }`}
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-medium">{formatDateTime(story.nightStartUtc)}</span>
-                        <span className="text-xs text-gray-500">{story.status}</span>
+                        <span className="text-xs text-muted">{story.status}</span>
                       </div>
-                      <div className="mt-1 flex items-center justify-between text-xs text-gray-500">
+                      <div className="mt-1 flex items-center justify-between text-xs text-muted">
                         <span>Сформирована: {formatDateTime(story.generatedAt)}</span>
                         {list.incompleteMap[story.nightStartUtc] && (
-                          <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-700">Неполные данные</span>
+                          <span className="rounded bg-warning-soft px-2 py-0.5 text-warning">Неполные данные</span>
                         )}
                       </div>
                     </button>
@@ -540,25 +540,25 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
           </div>
 
           <div className="space-y-4">
-            <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm space-y-3">
-              <div className="text-sm font-semibold text-gray-900">Детали истории</div>
-              {!selectedNight && <div className="text-sm text-gray-500">Выберите ночь для просмотра.</div>}
-              {selectedNight && details.status === 'loading' && <div className="text-sm text-gray-500">Загрузка деталей...</div>}
+            <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
+              <div className="text-sm font-semibold text-ink">Детали истории</div>
+              {!selectedNight && <div className="text-sm text-muted">Выберите ночь для просмотра.</div>}
+              {selectedNight && details.status === 'loading' && <div className="text-sm text-muted">Загрузка деталей...</div>}
               {details.status === 'error' && (
-                <div className="space-y-2 text-sm text-red-600">
+                <div className="space-y-2 text-sm text-danger">
                   <div>{details.errorMessage || 'Не удалось загрузить детали'}</div>
                   {details.canRetry && (
-                    <button type="button" className="rounded border border-red-200 px-3 py-1" onClick={reloadDetails}>
+                    <button type="button" className="rounded border border-danger-line px-3 py-1" onClick={reloadDetails}>
                       Повторить
                     </button>
                   )}
                 </div>
               )}
-              {details.status === 'forbidden' && <div className="text-sm text-gray-500">Нет доступа к деталям.</div>}
+              {details.status === 'forbidden' && <div className="text-sm text-muted">Нет доступа к деталям.</div>}
               {details.status === 'ready' && details.data && (
                 <div className="space-y-3">
                   {detailsMeta && <AnalyticsMetaNotice meta={detailsMeta} />}
-                  <div className="rounded border border-gray-100 bg-gray-50 p-3 text-[11px] text-gray-700">
+                  <div className="rounded border border-divider bg-canvas p-3 text-[11px] text-ink">
                     <div className="flex items-center justify-between">
                       <span>Night</span>
                       <span className="font-medium">{formatDateTime(details.data.nightStartUtc)}</span>
@@ -572,7 +572,7 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
                       <span className="font-medium">{details.data.status}</span>
                     </div>
                   </div>
-                  <pre className="max-h-[360px] overflow-auto rounded border border-gray-100 bg-gray-50 p-3 text-[11px] text-gray-700">
+                  <pre className="max-h-[360px] overflow-auto rounded border border-divider bg-canvas p-3 text-[11px] text-ink">
                     {payloadDigest}
                   </pre>
                 </div>

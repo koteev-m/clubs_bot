@@ -519,16 +519,11 @@
   line-height: 1.15;
 }
 
-.night-grid-tile[data-status='free'] { --tile-color: #a3e8b7; }
-.night-grid-tile[data-status='holding'] { --tile-color: #a8caff; }
-.night-grid-tile[data-status='reserved'] { --tile-color: #f7d486; }
-.night-grid-tile[data-status='seated'] { --tile-color: #ffa7af; }
-.night-grid-tile[data-status='stopped'] { --tile-color: #d2bdf9; }
-[data-theme='light'] .night-grid-tile[data-status='free'] { --tile-color: #226139; }
-[data-theme='light'] .night-grid-tile[data-status='holding'] { --tile-color: #24578b; }
-[data-theme='light'] .night-grid-tile[data-status='reserved'] { --tile-color: #795208; }
-[data-theme='light'] .night-grid-tile[data-status='seated'] { --tile-color: #92243a; }
-[data-theme='light'] .night-grid-tile[data-status='stopped'] { --tile-color: #5f3d8b; }
+.night-grid-tile[data-status='free'] { --tile-color: var(--nc-success); }
+.night-grid-tile[data-status='holding'] { --tile-color: var(--nc-info); }
+.night-grid-tile[data-status='reserved'] { --tile-color: var(--nc-warning); }
+.night-grid-tile[data-status='seated'] { --tile-color: var(--nc-occupied); }
+.night-grid-tile[data-status='stopped'] { --tile-color: var(--nc-stopped); }
 
 .night-work-table-card > .po-back {
   width: fit-content;

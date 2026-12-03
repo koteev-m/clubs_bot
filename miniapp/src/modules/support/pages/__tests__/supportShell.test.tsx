@@ -130,12 +130,12 @@ function threadWithPersistedReply(
 }
 
 const deliveryBadgeCases: Array<[SupportDeliveryStatus | null, string, string]> = [
-  ['delivered', 'Доставлено', 'text-green-700'],
-  ['failed', 'Не доставлено', 'text-red-700'],
-  ['unconfirmed', 'Результат доставки не подтверждён', 'text-amber-800'],
-  ['pending', 'Доставка выполняется', 'text-blue-700'],
-  ['sending', 'Доставка выполняется', 'text-blue-700'],
-  [null, 'Статус доставки не зафиксирован', 'text-gray-700'],
+  ['delivered', 'Доставлено', 'text-success'],
+  ['failed', 'Не доставлено', 'text-danger'],
+  ['unconfirmed', 'Результат доставки не подтверждён', 'text-warning'],
+  ['pending', 'Доставка выполняется', 'text-info'],
+  ['sending', 'Доставка выполняется', 'text-info'],
+  [null, 'Статус доставки не зафиксирован', 'text-ink'],
 ];
 
 const takeResponse = {
@@ -533,7 +533,7 @@ describe('SupportShell', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Сохранить ответ' }));
 
       const outcome = await screen.findByText(expectedMessage);
-      expect(outcome.className).toContain('text-red-600');
+      expect(outcome.className).toContain('text-danger');
       await waitFor(() => {
         expect(getSupportTicket).toHaveBeenCalledTimes(2);
         expect(listSupportTickets).toHaveBeenCalledTimes(2);

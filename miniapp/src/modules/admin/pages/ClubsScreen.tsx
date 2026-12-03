@@ -164,43 +164,43 @@ export default function ClubsScreen({ onSelectClub, onForbidden }: ClubsScreenPr
 
   return (
     <div className="space-y-6 px-4 pb-8">
-      <section className="rounded-lg bg-white p-4 shadow-sm">
+      <section className="rounded-lg bg-surface p-4 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">{formTitle}</h2>
+          <h2 className="text-base font-semibold text-ink">{formTitle}</h2>
           {formMode === 'edit' && (
-            <button type="button" className="text-sm text-blue-600" onClick={handleReset} disabled={busy}>
+            <button type="button" className="text-sm text-accent" onClick={handleReset} disabled={busy}>
               Сбросить
             </button>
           )}
         </div>
         <div className="mt-4 space-y-3">
           <div>
-            <label htmlFor="club-name" className="text-sm text-gray-600">
+            <label htmlFor="club-name" className="text-sm text-muted">
               Название
             </label>
             <input
               id="club-name"
-              className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm"
+              className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm"
               value={form.name}
               onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
               disabled={busy}
             />
-            {fieldErrors.name && <p className="mt-1 text-xs text-red-500">{fieldErrors.name}</p>}
+            {fieldErrors.name && <p className="mt-1 text-xs text-danger">{fieldErrors.name}</p>}
           </div>
           <div>
-            <label htmlFor="club-city" className="text-sm text-gray-600">
+            <label htmlFor="club-city" className="text-sm text-muted">
               Город
             </label>
             <input
               id="club-city"
-              className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm"
+              className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm"
               value={form.city}
               onChange={(event) => setForm((prev) => ({ ...prev, city: event.target.value }))}
               disabled={busy}
             />
-            {fieldErrors.city && <p className="mt-1 text-xs text-red-500">{fieldErrors.city}</p>}
+            {fieldErrors.city && <p className="mt-1 text-xs text-danger">{fieldErrors.city}</p>}
           </div>
-          <label className="flex items-center gap-2 text-sm text-gray-600">
+          <label className="flex items-center gap-2 text-sm text-muted">
             <input
               type="checkbox"
               checked={form.isActive}
@@ -209,10 +209,10 @@ export default function ClubsScreen({ onSelectClub, onForbidden }: ClubsScreenPr
             />
             Активен
           </label>
-          {fieldErrors.payload && <p className="text-xs text-red-500">{fieldErrors.payload}</p>}
+          {fieldErrors.payload && <p className="text-xs text-danger">{fieldErrors.payload}</p>}
           <button
             type="button"
-            className="mt-2 w-full rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            className="mt-2 w-full rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
             onClick={handleSubmit}
             disabled={busy}
           >
@@ -221,35 +221,35 @@ export default function ClubsScreen({ onSelectClub, onForbidden }: ClubsScreenPr
         </div>
       </section>
 
-      <section className="rounded-lg bg-white p-4 shadow-sm">
+      <section className="rounded-lg bg-surface p-4 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-gray-900">Клубы</h2>
-          <button type="button" className="text-sm text-blue-600" onClick={reload} disabled={busy}>
+          <h2 className="text-base font-semibold text-ink">Клубы</h2>
+          <button type="button" className="text-sm text-accent" onClick={reload} disabled={busy}>
             Обновить
           </button>
         </div>
-        {status === 'loading' && <p className="mt-4 text-sm text-gray-500">Загрузка...</p>}
+        {status === 'loading' && <p className="mt-4 text-sm text-muted">Загрузка...</p>}
         {status === 'error' && (
-          <div className="mt-4 space-y-2 text-sm text-gray-600">
+          <div className="mt-4 space-y-2 text-sm text-muted">
             <p>{errorMessage ?? 'Не удалось загрузить клубы'}</p>
-            <button type="button" className="text-blue-600" onClick={reload} disabled={busy}>
+            <button type="button" className="text-accent" onClick={reload} disabled={busy}>
               Повторить
             </button>
           </div>
         )}
-        {status === 'ready' && clubs.length === 0 && <p className="mt-4 text-sm text-gray-500">Клубов нет</p>}
+        {status === 'ready' && clubs.length === 0 && <p className="mt-4 text-sm text-muted">Клубов нет</p>}
         {status === 'ready' && clubs.length > 0 && (
           <div className="mt-4 space-y-3">
             {clubs.map((club) => (
-              <div key={club.id} className="rounded border border-gray-100 p-3">
+              <div key={club.id} className="rounded border border-divider p-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-sm font-medium text-gray-900">{club.name}</p>
-                    <p className="text-xs text-gray-500">{club.city}</p>
+                    <p className="text-sm font-medium text-ink">{club.name}</p>
+                    <p className="text-xs text-muted">{club.city}</p>
                   </div>
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs ${
-                      club.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'
+                      club.isActive ? 'bg-success-soft text-success' : 'bg-tint text-muted'
                     }`}
                   >
                     {club.isActive ? 'Активен' : 'Неактивен'}
@@ -258,7 +258,7 @@ export default function ClubsScreen({ onSelectClub, onForbidden }: ClubsScreenPr
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className="rounded border border-gray-200 px-3 py-1 text-xs text-gray-700"
+                    className="rounded border border-divider px-3 py-1 text-xs text-ink"
                     onClick={() => onSelectClub(club.id)}
                     disabled={busy}
                   >
@@ -266,7 +266,7 @@ export default function ClubsScreen({ onSelectClub, onForbidden }: ClubsScreenPr
                   </button>
                   <button
                     type="button"
-                    className="rounded border border-gray-200 px-3 py-1 text-xs text-gray-700"
+                    className="rounded border border-divider px-3 py-1 text-xs text-ink"
                     onClick={() => handleEdit(club)}
                     disabled={busy}
                   >
@@ -274,7 +274,7 @@ export default function ClubsScreen({ onSelectClub, onForbidden }: ClubsScreenPr
                   </button>
                   <button
                     type="button"
-                    className="rounded border border-red-200 px-3 py-1 text-xs text-red-600"
+                    className="rounded border border-danger-line px-3 py-1 text-xs text-danger"
                     onClick={() => handleDelete(club.id)}
                     disabled={busy}
                   >

@@ -30,15 +30,15 @@ export const MusicList: React.FC<{
           <div className="flex items-center gap-2">
             <div>{it.title}</div>
             {it.isTrackOfNight && (
-              <span className="rounded bg-blue-50 px-2 py-0.5 text-xs text-blue-600">Трек ночи</span>
+              <span className="rounded bg-tint px-2 py-0.5 text-xs text-accent">Трек ночи</span>
             )}
           </div>
           {it.artist && <div className="text-sm">{it.artist}</div>}
-          {it.description && <div className="text-sm text-gray-600">{it.description}</div>}
+          {it.description && <div className="text-sm text-muted">{it.description}</div>}
           {it.tags && it.tags.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1 text-xs text-gray-500">
+            <div className="mt-1 flex flex-wrap gap-1 text-xs text-muted">
               {it.tags.map((tag) => (
-                <span key={tag} className="rounded bg-gray-100 px-2 py-0.5">
+                <span key={tag} className="rounded bg-tint px-2 py-0.5">
                   {tag}
                 </span>
               ))}
@@ -46,11 +46,11 @@ export const MusicList: React.FC<{
           )}
           <div className="mt-2 flex items-center gap-3">
             {it.audioUrl && <GuestMusicPlayer src={it.audioUrl} title={it.title} />}
-            <span className="text-xs text-gray-500">❤ {it.likesCount}</span>
+            <span className="text-xs text-muted">❤ {it.likesCount}</span>
             {onToggleLike && (
               <button
                 type="button"
-                className={`text-xs ${it.likedByMe ? 'text-red-600' : 'text-gray-500'}`}
+                className={`text-xs ${it.likedByMe ? 'text-danger' : 'text-muted'}`}
                 onClick={() => onToggleLike(it.id, it.likedByMe)}
               >
                 {it.likedByMe ? 'Убрать лайк' : 'Лайкнуть'}
@@ -59,14 +59,14 @@ export const MusicList: React.FC<{
             {onDownloadStems && it.hasStems && (
               <button
                 type="button"
-                className="text-xs text-blue-600"
+                className="text-xs text-accent"
                 onClick={() => onDownloadStems(it.id)}
               >
                 Скачать stems
               </button>
             )}
           </div>
-          {stemsErrorByItem?.[it.id] && <div className="text-xs text-red-600 mt-1">{stemsErrorByItem[it.id]}</div>}
+          {stemsErrorByItem?.[it.id] && <div className="text-xs text-danger mt-1">{stemsErrorByItem[it.id]}</div>}
         </div>
       ))}
     </div>

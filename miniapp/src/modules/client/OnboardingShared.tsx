@@ -22,6 +22,7 @@ export function Shell({
   children,
   navigation,
   compact = false,
+  minimal = false,
 }: {
   title: string;
   subtitle?: string;
@@ -33,6 +34,7 @@ export function Shell({
   children: React.ReactNode;
   navigation?: React.ReactNode;
   compact?: boolean;
+  minimal?: boolean;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const webApp = useTelegram();
@@ -83,11 +85,11 @@ export function Shell({
   }, [hasBack, webApp]);
   return (
     <div
-      className={`platform-owner${owner ? '' : ' client-cabinet'}${compact ? ' client-workspace' : ''}`}
+      className={`platform-owner${owner ? '' : ' client-cabinet'}${compact ? ' client-workspace' : ''}${minimal ? ' club-ux-shell' : ''}`}
       lang="ru"
     >
       <div className="po-container">
-        <header className="po-header">
+        {!minimal && <header className="po-header">
           <div className="po-brand">
             <span className="po-brand-symbol" aria-hidden="true">
               n<span>c</span>
@@ -97,9 +99,9 @@ export function Shell({
           <span className="po-preview">
             {owner ? 'Владелец платформы' : 'Кабинет клиента'}
           </span>
-        </header>
+        </header>}
         <main className="po-main">
-          {back && (
+          {back && !minimal && (
             <button
               className="po-back"
               type="button"
@@ -109,7 +111,7 @@ export function Shell({
               <ArrowLeft size={18} aria-hidden="true" /> {backLabel}
             </button>
           )}
-          <div className="po-page-title" aria-hidden={compact || undefined}>
+          <div className="po-page-title" aria-hidden={compact || minimal || undefined}>
             <p className="po-eyebrow">
               {owner ? 'Управление платформой' : 'Мои клубы'}
             </p>

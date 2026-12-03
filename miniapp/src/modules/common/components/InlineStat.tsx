@@ -7,7 +7,7 @@ interface Props {
 export default function InlineStat({ label, value }: Props) {
   return (
     <div className="flex space-x-1 text-sm">
-      <span className="text-gray-500">{label}:</span>
+      <span className="text-muted">{label}:</span>
       <span>{value}</span>
     </div>
   );

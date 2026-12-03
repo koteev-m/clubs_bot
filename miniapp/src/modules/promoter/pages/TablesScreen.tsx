@@ -240,13 +240,13 @@ export default function TablesScreen({
 
   return (
     <div className="px-4 py-6">
-      <h2 className="text-lg font-semibold text-gray-900">Столы</h2>
-      <div className="mt-4 rounded-lg bg-white p-4 shadow-sm">
+      <h2 className="text-lg font-semibold text-ink">Столы</h2>
+      <div className="mt-4 rounded-lg bg-surface p-4 shadow-sm">
         <div className="grid gap-3">
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Клуб
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={clubId ?? ''}
               onChange={(event) => onSelectClub(parseOptionalId(event.target.value))}
             >
@@ -258,19 +258,19 @@ export default function TablesScreen({
               ))}
             </select>
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Дата
             <input
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               type="date"
               value={date}
               onChange={(event) => setDate(event.target.value)}
             />
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Событие
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={eventId ?? ''}
               onChange={(event) => onSelectEvent(parseOptionalId(event.target.value))}
             >
@@ -282,10 +282,10 @@ export default function TablesScreen({
               ))}
             </select>
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Гостевой список
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={guestListId ?? ''}
               onChange={(event) => onSelectGuestList(parseOptionalId(event.target.value))}
             >
@@ -297,10 +297,10 @@ export default function TablesScreen({
               ))}
             </select>
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Гость
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={selectedEntryId ?? ''}
               onChange={(event) => setSelectedEntryId(parseOptionalId(event.target.value))}
             >
@@ -312,10 +312,10 @@ export default function TablesScreen({
               ))}
             </select>
           </label>
-          <label className="text-xs text-gray-500">
+          <label className="text-xs text-muted">
             Зал
             <select
-              className="mt-1 w-full rounded-md border border-gray-200 p-2 text-sm"
+              className="mt-1 w-full rounded-md border border-divider p-2 text-sm"
               value={selectedHallId ?? ''}
               onChange={(event) => setSelectedHallId(parseOptionalId(event.target.value))}
             >
@@ -331,8 +331,8 @@ export default function TablesScreen({
       </div>
 
       {planUrl && activeTables.length > 0 ? (
-        <div className="mt-6 rounded-lg bg-white p-4 shadow-sm">
-          <div className="text-sm font-semibold text-gray-900">План зала</div>
+        <div className="mt-6 rounded-lg bg-surface p-4 shadow-sm">
+          <div className="text-sm font-semibold text-ink">План зала</div>
           <div className="mt-3">
             <HallPlanStage
               planUrl={planUrl}
@@ -348,15 +348,15 @@ export default function TablesScreen({
       ) : null}
 
       {activeTables.length > 0 ? (
-        <div className="mt-6 rounded-lg bg-white p-4 shadow-sm">
-          <div className="text-sm font-semibold text-gray-900">Выбрать стол</div>
+        <div className="mt-6 rounded-lg bg-surface p-4 shadow-sm">
+          <div className="text-sm font-semibold text-ink">Выбрать стол</div>
           <div className="mt-2 flex flex-wrap gap-2">
             {activeTables.map((table) => (
               <button
                 key={table.id}
                 type="button"
                 className={`rounded-md border px-3 py-2 text-xs ${
-                  selectedTableId === table.id ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-gray-200'
+                  selectedTableId === table.id ? 'border-accent bg-tint text-accent' : 'border-divider'
                 }`}
                 onClick={() => setSelectedTableId(table.id)}
               >
@@ -370,7 +370,7 @@ export default function TablesScreen({
       <div className="mt-6">
         <button
           type="button"
-          className="w-full rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white"
+          className="w-full rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent"
           onClick={handleAssign}
         >
           Забронировать стол

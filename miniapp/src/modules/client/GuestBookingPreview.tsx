@@ -472,10 +472,10 @@ function PreviewHall({
                   <time dateTime={night.closesAt}>{localLabel(night.closesAt)}</time>.
                 </p>
               )}
-              <label className="flex flex-col gap-1 text-sm text-gray-800">
+              <label className="flex flex-col gap-1 text-sm text-ink">
                 <span>Количество гостей</span>
                 <input
-                  className="min-h-[44px] rounded border border-gray-400 bg-white px-3 text-gray-900"
+                  className="min-h-[44px] rounded border border-field bg-surface px-3 text-ink"
                   type="number"
                   inputMode="numeric"
                   min={1}
@@ -493,7 +493,7 @@ function PreviewHall({
                 />
               </label>
               <button
-                className="min-h-[44px] rounded border border-gray-400 bg-gray-200 px-3 py-2 text-sm text-gray-700"
+                className="min-h-[44px] rounded border border-field bg-subdued px-3 py-2 text-sm text-ink"
                 type="button"
                 disabled
               >

@@ -3,7 +3,7 @@ import HallPlanStage, { type TableBadge } from './HallPlanStage';
 import { EditorTable, LayoutId } from './layoutEditor.types';
 
 const viewerButton =
-  'min-h-[44px] rounded border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 disabled:opacity-50';
+  'min-h-[44px] rounded border border-field bg-surface px-3 py-2 text-sm text-ink disabled:opacity-50';
 
 /** Read-only presentation of the canonical saved layout; it has no mutation API. */
 export default function HallPlanViewer<Id extends LayoutId = number>({
@@ -37,10 +37,10 @@ export default function HallPlanViewer<Id extends LayoutId = number>({
   return (
     <section
       aria-label="Предпросмотр для гостя"
-      className="space-y-4 text-gray-900"
+      className="space-y-4 text-ink"
     >
       <h3 className="text-base font-semibold">Предпросмотр для гостя</h3>
-      <p className="text-sm text-gray-600">
+      <p className="text-sm text-muted">
         {introduction ??
           'Нажмите на метку или выберите стол из списка. Показаны сохранённые данные. ' +
             'Предпросмотр не публикует заведение и не создаёт бронирование. ' +
@@ -77,12 +77,12 @@ export default function HallPlanViewer<Id extends LayoutId = number>({
               Вписать схему
             </button>
           </div>
-          <p className="text-sm text-gray-500">
+          <p className="text-sm text-muted">
             Увеличенную схему можно прокручивать пальцем. Список столов доступен
             под схемой.
           </p>
           <div
-            className="w-full overflow-auto rounded-lg border border-gray-200"
+            className="w-full overflow-auto rounded-lg border border-divider"
             style={{ maxHeight: '65dvh', WebkitOverflowScrolling: 'touch' }}
             tabIndex={0}
             role="region"
@@ -114,7 +114,7 @@ export default function HallPlanViewer<Id extends LayoutId = number>({
         </>
       )}
       {tables.length === 0 ? (
-        <p className="text-sm text-gray-500">Сохранённых столов пока нет.</p>
+        <p className="text-sm text-muted">Сохранённых столов пока нет.</p>
       ) : (
         <div className="flex flex-wrap gap-2" aria-label="Столы на схеме">
           {tables.map((table) => {
@@ -142,7 +142,7 @@ export default function HallPlanViewer<Id extends LayoutId = number>({
       <div ref={card} id={cardId} aria-live="polite" aria-atomic="true">
         {selected ? (
           <section
-            className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4"
+            className="space-y-3 rounded-lg border border-divider bg-canvas p-4"
             aria-label="Карточка стола"
           >
             <h3 className="text-base font-semibold">
@@ -173,7 +173,7 @@ export default function HallPlanViewer<Id extends LayoutId = number>({
             </button>
           </section>
         ) : (
-          <p className="text-sm text-gray-500">
+          <p className="text-sm text-muted">
             Выберите стол, чтобы посмотреть его параметры.
           </p>
         )}

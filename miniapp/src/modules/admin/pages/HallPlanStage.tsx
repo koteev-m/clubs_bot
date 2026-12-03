@@ -253,7 +253,7 @@ export default function HallPlanStage<Id extends LayoutId = number>({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full rounded-lg bg-gray-100 ${readOnly ? 'overflow-visible' : 'overflow-hidden'}`}
+      className={`relative w-full rounded-lg bg-tint ${readOnly ? 'overflow-visible' : 'overflow-hidden'}`}
       style={{ aspectRatio: '16 / 9' }}
       onClick={handleStageClick}
       data-testid="hall-plan-stage"
@@ -280,10 +280,10 @@ export default function HallPlanStage<Id extends LayoutId = number>({
             aria-pressed={isSelected}
             className={`absolute flex h-7 w-7 items-center justify-center rounded-full border text-[10px] font-semibold shadow-sm transition ${
               badge
-                ? `${badge.color} flex-col leading-none ${isSelected ? 'ring-2 ring-blue-600' : ''}`
+                ? `${badge.color} flex-col leading-none ${isSelected ? 'ring-2 ring-accent' : ''}`
                 : isSelected
-                  ? 'border-blue-500 bg-blue-600 text-white'
-                  : 'border-white bg-white text-gray-700'
+                  ? 'border-accent bg-accent text-on-accent'
+                  : 'border-surface bg-surface text-ink'
             } ${readOnly ? 'cursor-pointer' : 'cursor-grab'} select-none`}
             style={{
               left: position.left - markerSize / 2,

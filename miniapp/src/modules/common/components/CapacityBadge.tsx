@@ -4,5 +4,5 @@ interface Props {
 
 /** Shows capacity number. */
 export default function CapacityBadge({ value }: Props) {
-  return <span className="px-2 py-1 bg-gray-200 rounded">{value}</span>;
+  return <span className="px-2 py-1 bg-subdued rounded">{value}</span>;
 }

@@ -1,3 +1,4 @@
+import MoneyInput from '../../../shared/MoneyInput';
 import { useId, useState } from 'react';
 import './clubTableCreation.css';
 
@@ -94,11 +95,11 @@ export default function ClubTableCreationForm({
     capacityValue <= 50 &&
     rubles !== undefined;
   const inputClass =
-    'block min-h-[44px] w-full rounded border border-gray-300 bg-white px-3 text-gray-900';
+    'block min-h-[44px] w-full rounded border border-field bg-surface px-3 text-ink';
   return (
     <form
       aria-label="Создание столов"
-      className="club-table-creation space-y-3 rounded-lg border border-gray-200 p-3 text-sm"
+      className="club-table-creation space-y-3 rounded-lg border border-divider p-3 text-sm"
       onSubmit={(event) => {
         event.preventDefault();
         if (!valid || busy || rubles === undefined) return;
@@ -195,7 +196,7 @@ export default function ClubTableCreationForm({
       <p>Допустимая вместимость — от 1 до 50 мест.</p>
       <label className="block">
         {depositLabel}
-        <input
+        <MoneyInput
           className={inputClass}
           inputMode="decimal"
           aria-label={depositLabel}
@@ -242,7 +243,7 @@ export default function ClubTableCreationForm({
       </div>
       <div className="flex flex-wrap gap-2">
         <button
-          className="min-h-[44px] rounded bg-blue-600 px-3 text-white disabled:opacity-50"
+          className="min-h-[44px] rounded bg-accent px-3 text-on-accent disabled:opacity-50"
           type="submit"
           disabled={!valid || busy}
         >

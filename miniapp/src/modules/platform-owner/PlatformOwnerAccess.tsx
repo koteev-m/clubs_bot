@@ -95,7 +95,7 @@ export default function PlatformOwnerAccess({ onGuest }: { onGuest?: () => void 
     <main
       aria-busy="true"
       aria-label="Проверка доступа к платформе"
-      className="min-h-screen bg-gray-50 p-6"
+      className="min-h-screen bg-canvas p-6"
     >
       Проверяем доступ…
     </main>
@@ -130,7 +130,7 @@ export default function PlatformOwnerAccess({ onGuest }: { onGuest?: () => void 
       {screens}
       <main
         lang="ru"
-        className="min-h-screen bg-gray-50 p-6 flex items-center justify-center"
+        className="min-h-screen bg-canvas p-6 flex items-center justify-center"
       >
         <div className="max-w-sm space-y-3">
           <h1 className="text-xl font-semibold">
@@ -149,7 +149,7 @@ export default function PlatformOwnerAccess({ onGuest }: { onGuest?: () => void 
           </p>
           <button
             type="button"
-            className="min-h-11 text-blue-700"
+            className="min-h-11 text-accent"
             onClick={() => setAttempt((value) => value + 1)}
           >
             Повторить проверку

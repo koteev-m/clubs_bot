@@ -69,21 +69,21 @@ function deliveryStatusPresentation(
 ): DeliveryStatusPresentation {
   switch (status) {
     case 'delivered':
-      return { label: 'Доставлено', className: 'bg-green-50 text-green-700' };
+      return { label: 'Доставлено', className: 'bg-success-soft text-success' };
     case 'failed':
-      return { label: 'Не доставлено', className: 'bg-red-50 text-red-700' };
+      return { label: 'Не доставлено', className: 'bg-danger-soft text-danger' };
     case 'unconfirmed':
       return {
         label: 'Результат доставки не подтверждён',
-        className: 'bg-amber-50 text-amber-800',
+        className: 'bg-warning-soft text-warning',
       };
     case 'pending':
     case 'sending':
-      return { label: 'Доставка выполняется', className: 'bg-blue-50 text-blue-700' };
+      return { label: 'Доставка выполняется', className: 'bg-info-soft text-info' };
     default:
       return {
         label: 'Статус доставки не зафиксирован',
-        className: 'bg-gray-100 text-gray-700',
+        className: 'bg-tint text-ink',
       };
   }
 }
@@ -548,12 +548,12 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
 
   if (forbidden) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-gray-50 px-4 text-center">
-        <h1 className="text-lg font-semibold text-gray-900">Нет доступа к поддержке</h1>
-        <p className="mt-2 text-sm text-gray-500">Проверьте назначенные права доступа.</p>
+      <main className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 text-center">
+        <h1 className="text-lg font-semibold text-ink">Нет доступа к поддержке</h1>
+        <p className="mt-2 text-sm text-muted">Проверьте назначенные права доступа.</p>
         <button
           type="button"
-          className="mt-4 rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white"
+          className="mt-4 rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent"
           onClick={onExit}
         >
           {credential ? 'К рабочей ночи' : 'Вернуться'}
@@ -563,37 +563,37 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-8">
-      <header className="sticky top-0 z-10 bg-white px-4 py-3 shadow-sm">
+    <div className="min-h-screen bg-canvas pb-8">
+      <header className="sticky top-0 z-10 bg-surface px-4 py-3 shadow-sm">
         <div className="flex items-center justify-between">
-          <h1 className="text-base font-semibold text-gray-900">Поддержка</h1>
-          <button type="button" className="text-sm text-blue-600" onClick={onExit}>
+          <h1 className="text-base font-semibold text-ink">Поддержка</h1>
+          <button type="button" className="text-sm text-accent" onClick={onExit}>
             {credential ? 'К рабочей ночи' : 'Выйти'}
           </button>
         </div>
       </header>
 
       <main className="space-y-4 px-4 py-4">
-        <section className="rounded-lg bg-white p-4 shadow-sm">
+        <section className="rounded-lg bg-surface p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-gray-900">Доступный клуб</h2>
+            <h2 className="text-sm font-semibold text-ink">Доступный клуб</h2>
             {clubsStatus === 'error' && (
-              <button type="button" className="text-sm text-blue-600" onClick={() => setClubsRefresh((value) => value + 1)}>
+              <button type="button" className="text-sm text-accent" onClick={() => setClubsRefresh((value) => value + 1)}>
                 Повторить
               </button>
             )}
           </div>
-          {clubsStatus === 'loading' && <p className="mt-3 text-sm text-gray-500">Загрузка клубов...</p>}
-          {clubsStatus === 'error' && <p className="mt-3 text-sm text-red-600">{clubsError}</p>}
+          {clubsStatus === 'loading' && <p className="mt-3 text-sm text-muted">Загрузка клубов...</p>}
+          {clubsStatus === 'error' && <p className="mt-3 text-sm text-danger">{clubsError}</p>}
           {clubsStatus === 'ready' && clubs.length === 0 && (
-            <p className="mt-3 text-sm text-gray-500">Нет клубов с доступом к поддержке.</p>
+            <p className="mt-3 text-sm text-muted">Нет клубов с доступом к поддержке.</p>
           )}
           {clubsStatus === 'ready' && clubs.length > 0 && (
-            <label className="mt-3 block text-sm text-gray-600" htmlFor="support-club">
+            <label className="mt-3 block text-sm text-muted" htmlFor="support-club">
               Клуб
               <select
                 id="support-club"
-                className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm text-gray-900"
+                className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm text-ink"
                 value={selectedClubId ?? ''}
                 onChange={(event) => handleSelectClub(event.target.value ? Number(event.target.value) : null)}
               >
@@ -609,12 +609,12 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
         </section>
 
         {selectedClubId !== null && selectedTicketId === null && (
-          <section className="rounded-lg bg-white p-4 shadow-sm">
+          <section className="rounded-lg bg-surface p-4 shadow-sm">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold text-gray-900">Обращения</h2>
+              <h2 className="text-sm font-semibold text-ink">Обращения</h2>
               <button
                 type="button"
-                className="text-sm text-blue-600 disabled:opacity-50"
+                className="text-sm text-accent disabled:opacity-50"
                 disabled={ticketsStatus === 'loading'}
                 onClick={() => setTicketsRefresh((value) => value + 1)}
               >
@@ -622,15 +622,15 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
               </button>
             </div>
             {ticketNotice && (
-              <p className="mt-3 text-sm text-red-600" role="status">
+              <p className="mt-3 text-sm text-danger" role="status">
                 {ticketNotice}
               </p>
             )}
-            <label className="mt-3 block text-sm text-gray-600" htmlFor="support-status">
+            <label className="mt-3 block text-sm text-muted" htmlFor="support-status">
               Статус
               <select
                 id="support-status"
-                className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm text-gray-900"
+                className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm text-ink"
                 value={statusFilter}
                 onChange={(event) => handleStatusFilter(event.target.value as SupportTicketStatus | '')}
               >
@@ -643,10 +643,10 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
               </select>
             </label>
 
-            {ticketsStatus === 'loading' && <p className="mt-4 text-sm text-gray-500">Загрузка обращений...</p>}
-            {ticketsStatus === 'error' && <p className="mt-4 text-sm text-red-600">{ticketsError}</p>}
+            {ticketsStatus === 'loading' && <p className="mt-4 text-sm text-muted">Загрузка обращений...</p>}
+            {ticketsStatus === 'error' && <p className="mt-4 text-sm text-danger">{ticketsError}</p>}
             {ticketsStatus === 'ready' && tickets.length === 0 && (
-              <p className="mt-4 text-sm text-gray-500">Обращений нет.</p>
+              <p className="mt-4 text-sm text-muted">Обращений нет.</p>
             )}
             {ticketsStatus === 'ready' && tickets.length > 0 && (
               <div className="mt-4 space-y-3">
@@ -654,22 +654,22 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
                   <button
                     key={ticket.id}
                     type="button"
-                    className="block w-full rounded border border-gray-100 p-3 text-left"
+                    className="block w-full rounded border border-divider p-3 text-left"
                     aria-label={`Открыть обращение #${ticket.id}`}
                     onClick={() => handleOpenTicket(ticket.id)}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="text-sm font-medium text-gray-900">
+                        <p className="text-sm font-medium text-ink">
                           #{ticket.id} · {topicLabels[ticket.topic] ?? ticket.topic}
                         </p>
-                        <p className="mt-1 text-xs text-gray-500">{formatDate(ticket.updatedAt)}</p>
+                        <p className="mt-1 text-xs text-muted">{formatDate(ticket.updatedAt)}</p>
                       </div>
-                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700">
+                      <span className="rounded-full bg-tint px-2 py-0.5 text-xs text-ink">
                         {statusLabels[ticket.status] ?? ticket.status}
                       </span>
                     </div>
-                    <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-sm text-gray-600">
+                    <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-sm text-muted">
                       {ticket.lastMessagePreview || 'Нет сообщений'}
                     </p>
                   </button>
@@ -680,10 +680,10 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
         )}
 
         {selectedTicketId !== null && (
-          <section className="rounded-lg bg-white p-4 shadow-sm">
+          <section className="rounded-lg bg-surface p-4 shadow-sm">
             <button
               type="button"
-              className="text-sm text-blue-600 disabled:opacity-50"
+              className="text-sm text-accent disabled:opacity-50"
               disabled={mutationAction !== null}
               onClick={clearThread}
             >
@@ -691,23 +691,23 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
             </button>
 
             {mutationSuccess && (
-              <p className="mt-4 text-sm text-green-700" role="status">
+              <p className="mt-4 text-sm text-success" role="status">
                 {mutationSuccess}
               </p>
             )}
             {mutationError && (
-              <p className="mt-4 text-sm text-red-600" role="alert">
+              <p className="mt-4 text-sm text-danger" role="alert">
                 {mutationError}
               </p>
             )}
 
-            {threadStatus === 'loading' && <p className="mt-4 text-sm text-gray-500">Загрузка обращения...</p>}
+            {threadStatus === 'loading' && <p className="mt-4 text-sm text-muted">Загрузка обращения...</p>}
             {threadStatus === 'error' && (
               <div className="mt-4 space-y-2">
-                <p className="text-sm text-red-600">{threadError}</p>
+                <p className="text-sm text-danger">{threadError}</p>
                 <button
                   type="button"
-                  className="text-sm text-blue-600"
+                  className="text-sm text-accent"
                   onClick={() => setThreadRefresh((value) => value + 1)}
                 >
                   Повторить
@@ -716,25 +716,25 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
             )}
             {threadStatus === 'ready' && thread && (
               <div className="mt-4">
-                <div className="border-b border-gray-100 pb-4">
+                <div className="border-b border-divider pb-4">
                   <div className="flex items-start justify-between gap-3">
-                    <h2 className="text-base font-semibold text-gray-900">
+                    <h2 className="text-base font-semibold text-ink">
                       #{thread.ticket.id} · {topicLabels[thread.ticket.topic] ?? thread.ticket.topic}
                     </h2>
-                    <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700">
+                    <span className="rounded-full bg-tint px-2 py-0.5 text-xs text-ink">
                       {statusLabels[thread.ticket.status] ?? thread.ticket.status}
                     </span>
                   </div>
-                  <p className="mt-2 text-xs text-gray-500">Создано: {formatDate(thread.ticket.createdAt)}</p>
-                  <p className="mt-1 text-xs text-gray-500">Обновлено: {formatDate(thread.ticket.updatedAt)}</p>
+                  <p className="mt-2 text-xs text-muted">Создано: {formatDate(thread.ticket.createdAt)}</p>
+                  <p className="mt-1 text-xs text-muted">Обновлено: {formatDate(thread.ticket.updatedAt)}</p>
                 </div>
 
                 {(canTakeInWork || canReply || canResolve || canClose) && (
-                  <div className="mt-4 space-y-4 border-b border-gray-100 pb-4">
+                  <div className="mt-4 space-y-4 border-b border-divider pb-4">
                     {canTakeInWork && (
                       <button
                         type="button"
-                        className="w-full rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                        className="w-full rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
                         disabled={mutationAction !== null}
                         onClick={() => void handleTakeInWork()}
                       >
@@ -749,11 +749,11 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
                           void handleReply();
                         }}
                       >
-                        <label className="block text-sm text-gray-600" htmlFor="support-reply">
+                        <label className="block text-sm text-muted" htmlFor="support-reply">
                           Ответ
                           <textarea
                             id="support-reply"
-                            className="mt-1 w-full rounded border border-gray-200 px-3 py-2 text-sm text-gray-900"
+                            className="mt-1 w-full rounded border border-divider px-3 py-2 text-sm text-ink"
                             rows={4}
                             maxLength={SUPPORT_REPLY_MAX_LENGTH}
                             value={replyText}
@@ -766,12 +766,12 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
                           />
                         </label>
                         <div className="flex items-center justify-between gap-3">
-                          <span className="text-xs text-gray-500">
+                          <span className="text-xs text-muted">
                             {replyText.length}/{SUPPORT_REPLY_MAX_LENGTH}
                           </span>
                           <button
                             type="submit"
-                            className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                            className="rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
                             disabled={!isReplyValid || mutationAction !== null}
                           >
                             {mutationAction === 'reply' ? 'Сохранение...' : 'Сохранить ответ'}
@@ -782,7 +782,7 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
                     {canResolve && !resolveConfirmationOpen && (
                       <button
                         type="button"
-                        className="w-full rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                        className="w-full rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
                         disabled={mutationAction !== null}
                         onClick={handleShowResolveConfirmation}
                       >
@@ -791,15 +791,15 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
                     )}
                     {canResolve && resolveConfirmationOpen && (
                       <div
-                        className="space-y-3 rounded border border-gray-200 p-3"
+                        className="space-y-3 rounded border border-divider p-3"
                         role="group"
                         aria-label="Подтверждение решения обращения"
                       >
-                        <p className="text-sm text-gray-700">Подтвердите, что обращение решено.</p>
+                        <p className="text-sm text-ink">Подтвердите, что обращение решено.</p>
                         <div className="flex items-center justify-end gap-3">
                           <button
                             type="button"
-                            className="rounded px-4 py-2 text-sm font-medium text-gray-700 disabled:opacity-50"
+                            className="rounded px-4 py-2 text-sm font-medium text-ink disabled:opacity-50"
                             disabled={mutationAction !== null}
                             onClick={() => setResolveConfirmationTicketId(null)}
                           >
@@ -807,7 +807,7 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
                           </button>
                           <button
                             type="button"
-                            className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                            className="rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
                             disabled={mutationAction !== null}
                             onClick={() => void handleResolve()}
                           >
@@ -819,7 +819,7 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
                     {canClose && (
                       <button
                         type="button"
-                        className="w-full rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                        className="w-full rounded bg-accent px-4 py-2 text-sm font-medium text-on-accent disabled:opacity-50"
                         disabled={mutationAction !== null}
                         onClick={() => void handleClose()}
                       >
@@ -830,17 +830,17 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
                 )}
 
                 <div className="mt-4 space-y-3" aria-label="Переписка">
-                  {thread.messages.length === 0 && <p className="text-sm text-gray-500">Сообщений нет.</p>}
+                  {thread.messages.length === 0 && <p className="text-sm text-muted">Сообщений нет.</p>}
                   {thread.messages.map((message) => (
-                    <article key={message.id} className="rounded border border-gray-100 p-3" data-testid="support-message">
-                      <div className="flex items-center justify-between gap-3 text-xs text-gray-500">
+                    <article key={message.id} className="rounded border border-divider p-3" data-testid="support-message">
+                      <div className="flex items-center justify-between gap-3 text-xs text-muted">
                         <span>{senderLabels[message.senderType] ?? message.senderType}</span>
                         <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
                       </div>
-                      <p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-900">{message.text}</p>
+                      <p className="mt-2 whitespace-pre-wrap break-words text-sm text-ink">{message.text}</p>
                       <StaffReplyDeliveryBadge message={message} />
                       {message.attachments && (
-                        <div className="mt-2 break-words text-xs text-gray-600">
+                        <div className="mt-2 break-words text-xs text-muted">
                           <span className="font-medium">Вложения: </span>
                           <span>{message.attachments}</span>
                         </div>

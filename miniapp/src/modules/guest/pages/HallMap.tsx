@@ -24,7 +24,7 @@ export default function HallMap() {
       <svg className="absolute inset-0">
         {tables.map((t) => {
           const poly = geo.getPolygon(t.id);
-          const color = t.status === 'FREE' ? 'green' : t.status === 'HELD' ? 'yellow' : 'red';
+          const color = t.status === 'FREE' ? 'var(--nc-success)' : t.status === 'HELD' ? 'var(--nc-warning)' : 'var(--nc-danger)';
           const points = poly.map((p) => p.join(',')).join(' ');
           return (
             <polygon
@@ -32,7 +32,7 @@ export default function HallMap() {
               points={points}
               fill={color}
               fillOpacity={0.4}
-              stroke="black"
+              stroke="var(--nc-text)"
               onClick={() => setTable(t.id, t.capacity)}
             />
           );

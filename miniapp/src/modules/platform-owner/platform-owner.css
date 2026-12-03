@@ -1,18 +1,26 @@
 .platform-owner {
-  --po-bg: #10191b;
-  --po-card: #192426;
-  --po-line: #2e3b3d;
-  --po-muted: #a9b8b9;
-  --po-accent: #d5f58b;
+  --po-bg: var(--nc-bg);
+  --po-card: var(--nc-card);
+  --po-line: var(--nc-line);
+  --po-muted: var(--nc-muted);
+  --po-accent: var(--nc-accent);
+  --ob-text: var(--nc-text);
+  --ob-label: var(--nc-text);
+  --ob-line: var(--nc-field-line);
+  --ob-danger: var(--nc-danger);
+  --ob-danger-line: var(--nc-danger-line);
+  --ob-soft: var(--nc-tint);
+  --ob-disabled: var(--nc-disabled);
+  --ob-primary-text: var(--nc-on-accent);
+  --ob-primary-hover: var(--nc-accent-hover);
   height: 100vh;
   height: var(--po-viewport-height, var(--tg-viewport-height, 100dvh));
   overflow: hidden;
   background: var(--po-bg);
-  color: #f4f5ef;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--nc-text);
+  font-family: var(--nc-font);
   font-size: 14px;
   line-height: 1.5;
-  color-scheme: dark;
 }
 .platform-owner * {
   box-sizing: border-box;
@@ -25,7 +33,7 @@
   cursor: default;
 }
 .platform-owner button:focus-visible {
-  outline: 2px solid var(--po-accent);
+  outline: var(--nc-focus-width) solid var(--po-accent);
   outline-offset: 4px;
 }
 .platform-owner h1:focus {
@@ -69,7 +77,7 @@
   color: var(--po-accent);
 }
 .po-brand-symbol span {
-  color: #f4f5ef;
+  color: var(--nc-text);
 }
 .po-preview {
   color: var(--po-muted);
@@ -135,9 +143,9 @@
   width: 44px;
   height: 44px;
   flex-shrink: 0;
-  border-radius: 14px;
-  background: #243235;
-  color: #c4d0ce;
+  border-radius: var(--nc-control-radius);
+  background: var(--nc-tint);
+  color: var(--nc-text);
 }
 .po-context .po-muted {
   display: block;
@@ -153,7 +161,7 @@
   color: var(--po-accent);
   padding: 4px 10px;
   border-radius: 20px;
-  background: #2b3828;
+  background: var(--nc-tint);
 }
 .po-section-heading {
   display: flex;
@@ -185,7 +193,7 @@
 .po-card {
   background: var(--po-card);
   border: 1px solid var(--po-line);
-  border-radius: 17px;
+  border-radius: var(--nc-card-radius);
 }
 .po-stats > div {
   padding: 16px;
@@ -195,7 +203,7 @@
   margin-bottom: 16px;
 }
 .po-stats dt {
-  color: #cad3d1;
+  color: var(--nc-muted);
   font-size: 12px;
   min-height: 36px;
   max-width: 145px;
@@ -204,7 +212,7 @@
   font-size: 28px;
   line-height: 1;
   margin-top: 13px;
-  color: #91a1a0;
+  color: var(--nc-muted);
 }
 .po-primary {
   display: flex;
@@ -214,9 +222,9 @@
   min-height: 56px;
   background: var(--po-accent);
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--nc-control-radius);
   padding: 14px 18px;
-  color: #162019;
+  color: var(--nc-on-accent);
   margin: 18px 0 29px;
   text-align: left;
   font-weight: 600 !important;
@@ -225,7 +233,7 @@
   flex: 1;
 }
 .po-primary:hover {
-  background: #e1ffa5;
+  background: var(--nc-accent-hover);
 }
 .po-clubs .po-section-heading {
   margin-bottom: 13px;
@@ -280,7 +288,7 @@
   padding: 0 2px;
   border: 0;
   background: transparent;
-  color: #8e9d9d;
+  color: var(--nc-muted);
   font-size: 11px;
 }
 .po-nav button[aria-current] {
@@ -293,7 +301,7 @@
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  color: #d4ded9;
+  color: var(--nc-text);
   background: transparent;
   border: 0;
   min-height: 44px;
@@ -303,7 +311,7 @@
   padding: 22px;
 }
 .po-icon-accent {
-  background: #2b3828;
+  background: var(--nc-tint);
   color: var(--po-accent);
   margin-bottom: 16px;
 }
@@ -365,9 +373,9 @@
 .po-notice {
   display: flex;
   gap: 12px;
-  border: 1px dashed #586553;
-  background: #1e2a23;
-  border-radius: 14px;
+  border: 1px dashed var(--nc-field-line);
+  background: var(--nc-tint);
+  border-radius: var(--nc-control-radius);
   padding: 17px;
   margin-bottom: calc(
     12px +
