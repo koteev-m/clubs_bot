@@ -6,6 +6,7 @@ import { useCommand, useRemote } from './onboarding.hooks';
 import { dateLabel, nightTitle, validCalendarView, type CalendarView } from './calendar';
 import ClubShowcaseAsset, { ShowcaseUploadField } from './ClubShowcaseAssets';
 import ClubShowcasePreview, { showcaseNightInterval } from './ClubShowcasePreview';
+import ClubShowcaseExample from './ClubShowcaseExample';
 import {
   canonicalDraft, checkShowcaseSnapshot, maxShowcasePhotos, newShowcaseRef,
   showcaseErrorMessage, validShowcaseUpload,
@@ -58,6 +59,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   const [uploadError, setUploadError] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [example, showExample] = useState(false);
   const [notice, setNotice] = useState('');
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
   const command = useCommand<ShowcaseSnapshot | ShowcaseUpload>(credential);
@@ -216,6 +218,9 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
             {locallyDirty && <p className="po-muted">Есть несохранённые изменения.</p>}
             {current.night && <p className="po-muted">{showcaseNightInterval(current.night)}</p>}
             <p className="po-muted">JPEG или PNG. Крупные файлы подготавливаются на устройстве. На сервер отправляется до 1,75 МиБ и 16 Мп.</p>
+            {night
+              ? <p className="po-muted">Афиша анонсирует конкретную ночь. Гость может открыть её целиком из карточки события.</p>
+              : <button type="button" className="ob-button cse-example-trigger" onClick={() => showExample(true)}>Посмотреть пример</button>}
             {stale && <div className="po-notice" role="alert">
               <p>Черновик изменён в другом сеансе.</p>
               <button className="ob-button" type="button" disabled={disabled} onClick={resetToCurrent}>Открыть актуальную версию</button>
@@ -233,10 +238,17 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                 </Field>
                 <ClubShowcaseAsset label="Афиша" imageClass="gs-preview" crop {...references('poster')} />
               </> : <>
-                <ClubShowcaseAsset label="Логотип" imageClass="gs-logo" {...references('logo')} />
-                <ClubShowcaseAsset label="Обложка" imageClass="gs-cover" crop {...references('cover')} />
+                <div className="cse-gallery">
+                  <ClubShowcaseAsset label="Логотип" imageClass="gs-logo" {...references('logo')} />
+                  <p className="po-muted">Знак рядом с названием клуба. Проверьте читаемость в обеих темах.</p>
+                </div>
+                <div className="cse-gallery">
+                  <ClubShowcaseAsset label="Обложка" imageClass="gs-cover" crop {...references('cover')} />
+                  <p className="po-muted">Главное фото клуба. Выберите кадр с выразительной деталью и проверьте обрезку.</p>
+                </div>
                 <section className="cse-gallery" aria-label="Фотографии клуба">
                   <h3>Фотографии клуба <span className="po-muted">{draft.photos.length}/{maxShowcasePhotos}</span></h3>
+                  <p className="po-muted">Постоянная подборка фотографий интерьера и атмосферы. Снимки отдельной вечеринки относятся к фотоотчёту.</p>
                   {draft.photos.map((photo, index) => <ClubShowcaseAsset key={photo.assetId + '-' + index}
                     label={'Фото ' + (index + 1)} imageClass="gs-photo" crop reference={photo} asset={assets[photo.assetId]}
                     access={access} update={(reference) => update((state) => ({
@@ -275,6 +287,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
           </section>
           {preview && <ClubShowcasePreview access={access} snapshot={current} draft={draft} assets={assets} businessDate={businessDate}
             close={() => setPreview(false)} />}
+          {example && <ClubShowcaseExample close={() => showExample(false)} />}
           {openNight && <ShowcaseNightPicker credential={credential} clubId={clubId} choose={(id, date) => {
             if (!disabled && leave()) openNight(id, date);
           }} disabled={disabled} />}

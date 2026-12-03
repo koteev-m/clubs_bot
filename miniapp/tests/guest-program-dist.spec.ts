@@ -76,7 +76,7 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 414, theme: 'ligh
     });
     const nav = page.getByRole('navigation', { name: 'Разделы гостевого кабинета' });
     const capture = (name: string) => screenshot(page, name + '-' + variant.width + '-' + variant.theme);
-    await page.goto('/app?mode=guest-cabinet#' + launch);
+    await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
     await page.getByRole('button', { name: 'Принять приглашение' }).click();
     await expect(page.getByText('Принято', { exact: true })).toBeVisible();
     await expect(page.getByText(/Вход через главный зал/)).toBeVisible();
@@ -299,7 +299,7 @@ test('guest programme recovers from an error and shows empty states', async ({ p
     if (path === published + '/clubs/1/visits') return route.fulfill({ json: { visits: [] } });
     return route.fulfill({ status: 404 });
   });
-  await page.goto('/app?mode=guest-cabinet#' + new URLSearchParams({
+  await page.goto('/app?mode=guest-cabinet&club=1#' + new URLSearchParams({
     tgWebAppData: 'synthetic-empty', tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
   }));
   await page.getByRole('button', { name: 'Музыка' }).click();

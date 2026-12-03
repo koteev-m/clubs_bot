@@ -19,6 +19,7 @@ import {
 } from './clubRequestScope';
 import ClubManagement from './ClubManagement';
 import ClubShowcaseEditor from './ClubShowcaseEditor';
+import ClubPhotoReports from './ClubPhotoReports';
 import TableDepositSettings from './TableDepositSettings';
 import './club-management.css';
 import './cabinet.css';
@@ -403,6 +404,7 @@ function Cabinet({
   const [guestProgramOpen, setGuestProgramOpen] = useState(false);
   const [financeShiftOpen, setFinanceShiftOpen] = useState(false);
   const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const [photoReportsOpen, setPhotoReportsOpen] = useState(false);
   const client = useRef<string>();
   const remote = useRemote<ClubProfile>(
     credential,
@@ -512,6 +514,8 @@ function Cabinet({
     );
   }
   if (mode === 'settings' || mode === 'management' || mode === 'table-conditions') {
+    if (photoReportsOpen && canEditShowcase) return <ClubPhotoReports key={id}
+      credential={credential} clubId={id} back={() => setPhotoReportsOpen(false)} reportDirty={trackDirty} reportPending={trackPending} />;
     if (showcaseOpen && canEditShowcase) return <ClubShowcaseEditor
       credential={credential} clubId={id}
       canEditNights={profile?.permissions.includes('client.club.calendar.write')}
@@ -527,6 +531,7 @@ function Cabinet({
           : <button type="button" className="ob-button" onClick={close}>Условия столов недоступны · Назад</button>
         : <ClubManagement profile={profile} open={safeOpen} back={close} busy={pending}
             showcase={canEditShowcase ? () => { if (canLeave()) setShowcaseOpen(true); } : undefined}
+            photoReports={canEditShowcase ? () => { if (canLeave()) setPhotoReportsOpen(true); } : undefined}
             guestProgram={programPermissions.length ? () => setGuestProgramOpen(true) : undefined} />)}
     </Shell>;
   }

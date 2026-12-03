@@ -17,7 +17,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -27,7 +30,9 @@ import org.junit.jupiter.api.Test
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.sql.Connection
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import javax.imageio.ImageIO
 import javax.sql.DataSource
@@ -39,6 +44,310 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
+    @Test
+    fun `dated photo report publishes an isolated snapshot and stays independent of operations`() =
+        database { source ->
+            val f = prepare(source)
+            val staff = "$C/clubs/${f.club}/photo-reports"
+            val guest = "/api/guest-cabinet/clubs/${f.club}/photo-reports"
+            val before =
+                listOf("club_operational_nights", "shift_reports", "bookings").map {
+                    source.scalar("SELECT count(*) FROM $it")
+                }
+            val reportKey = UUID.randomUUID().toString()
+            val photoKey = UUID.randomUUID().toString()
+            val nextPhotoKey = UUID.randomUUID().toString()
+            withGuestApp(source, f, showcase = true, guestTime = Instant.now().plusSeconds(30)) {
+                requestAs(staff, CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
+                requestAs(
+                    "$C/clubs/${f.other}/photo-reports",
+                    SECOND_MANAGER,
+                ).assertClientError(HttpStatusCode.NotFound, "not_found")
+                val blank = ok("$staff/create", SECOND_MANAGER, obj(), key = reportKey)
+                assertEquals(blank, ok("$staff/create", SECOND_MANAGER, obj(), key = reportKey))
+                val album = "$staff/$reportKey"
+                val guestAlbum = "$guest/$reportKey"
+                requestAs(guestAlbum, CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
+                val first = upload("$album/upload", png(), key = photoKey).okBody()
+                assertEquals(first, upload("$album/upload", png(), key = photoKey).okBody())
+                upload("$album/upload", png(Color.BLUE), key = photoKey)
+                    .assertClientError(HttpStatusCode.Conflict, "idempotency_conflict")
+                upload("$album/upload", png(Color.BLUE), key = nextPhotoKey).okBody()
+                assertEquals(photoKey, first.string("id"))
+                val image = "$guestAlbum/assets/$photoKey/full"
+                requestAs(image, CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
+                val date = "2025-01-02"
+
+                fun draft(vararg photos: String) =
+                    JsonObject(
+                        obj("title" to "После полуночи", "eventDate" to date, "cover" to photos.first()) +
+                            ("photos" to JsonArray(photos.map(::JsonPrimitive))),
+                    )
+
+                fun save(
+                    version: String,
+                    config: JsonObject,
+                ) = JsonObject(obj("version" to version) + ("draft" to config))
+
+                fun publication(
+                    version: String,
+                    visible: Boolean,
+                ) = JsonObject(obj("version" to version) + ("visible" to JsonPrimitive(visible)))
+                val saved = ok("$album/draft", SECOND_MANAGER, save("1", draft(photoKey, nextPhotoKey)))
+                assertEquals("2", saved.string("version"))
+                val publishKey = UUID.randomUUID().toString()
+                val published = ok("$album/publication", SECOND_MANAGER, publication("2", true), key = publishKey)
+                assertEquals(
+                    published,
+                    ok("$album/publication", SECOND_MANAGER, publication("2", true), key = publishKey),
+                )
+                assertEquals(
+                    date,
+                    ok(
+                        "$guest?recent=1",
+                        CABINET_GUEST,
+                    ).getValue("items").jsonArray.single().jsonObject.string("eventDate"),
+                )
+                assertEquals(2, ok(guestAlbum, CABINET_GUEST).getValue("photos").jsonArray.size)
+                val publicImage = requestAs(image, CABINET_GUEST)
+                assertEquals(HttpStatusCode.OK, publicImage.status)
+                assertEquals("no-store", publicImage.headers[HttpHeaders.CacheControl])
+                assertEquals("image/jpeg", publicImage.headers[HttpHeaders.ContentType])
+                assertFalse(publicImage.bodyAsBytes().decodeToString().contains(ORIGINAL_PAYLOAD))
+                requestAs(image.replace("/clubs/${f.club}/", "/clubs/${f.other}/"), CABINET_GUEST)
+                    .assertClientError(HttpStatusCode.NotFound, "not_found")
+                val edited = ok("$album/draft", SECOND_MANAGER, save("3", draft(nextPhotoKey)))
+                assertEquals("4", edited.string("version"))
+                assertEquals(HttpStatusCode.OK, requestAs(image, CABINET_GUEST).status)
+                ok("$album/publication", SECOND_MANAGER, publication("4", true), key = UUID.randomUUID().toString())
+                requestAs(image, CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
+                ok("$album/publication", SECOND_MANAGER, publication("5", false), key = UUID.randomUUID().toString())
+                requestAs(guestAlbum, CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
+                assertTrue(ok(guest, CABINET_GUEST).getValue("items").jsonArray.isEmpty())
+                assertEquals(
+                    before,
+                    listOf("club_operational_nights", "shift_reports", "bookings").map {
+                        source.scalar("SELECT count(*) FROM $it")
+                    },
+                )
+            }
+        }
+
+    @Test
+    fun `a full publication receipt ledger still permits hiding an album`() =
+        database { source ->
+            val fixture = prepare(source)
+            val staff = photoReportPath(fixture.club)
+            withGuestApp(source, fixture, showcase = true, guestTime = Instant.now().plusSeconds(30)) {
+                val (album, id) = createAlbum(staff, SECOND_MANAGER)
+                val photo = upload("$album/upload", png()).okBody().string("id")
+                ok("$album/draft", SECOND_MANAGER, reportDraft("1", photo))
+                ok("$album/publication", SECOND_MANAGER, reportPublication("2", true))
+                val guestPath = "/api/guest-cabinet/clubs/${fixture.club}/photo-reports/$id"
+                assertEquals(HttpStatusCode.OK, requestAs("$guestPath/assets/$photo/full", CABINET_GUEST).status)
+
+                val oldestKey = UUID.randomUUID().toString()
+                seedPhotoReportReceipts(source, fixture.club.toLong(), id, oldestKey)
+                val hideKey = UUID.randomUUID().toString()
+                val hide = reportPublication("3", false)
+                val hidden = ok("$album/publication", SECOND_MANAGER, hide, key = hideKey)
+                assertEquals("4", hidden.string("version"))
+                assertEquals(hidden, ok("$album/publication", SECOND_MANAGER, hide, key = hideKey))
+                requestAs("$guestPath/assets/$photo/full", CABINET_GUEST)
+                    .assertClientError(HttpStatusCode.NotFound, "not_found")
+                assertEquals(
+                    "512",
+                    source.scalar(
+                        "SELECT COUNT(*) FROM guest_photo_report_commands " +
+                            "WHERE club_id=${fixture.club} AND report_id='$id'",
+                    ),
+                )
+                assertEquals(
+                    "0",
+                    source.scalar("SELECT COUNT(*) FROM guest_photo_report_commands WHERE command_key='$oldestKey'"),
+                )
+            }
+        }
+
+    protected fun checkConcurrentPhotoReportQuota() =
+        database { source ->
+            val first = prepare(source)
+            val second = prepare(source, customer = SECOND_REPORT_OWNER, eventId = 8901)
+            withApp(source) {
+                claim(
+                    invite("$C/clubs/${second.club}/managers", SECOND_REPORT_OWNER, "CLUB_MANAGER"),
+                    SECOND_REPORT_EDITOR,
+                )
+                claim(invite("$C/clubs/${first.other}/managers", RECIPIENT, "CLUB_MANAGER"), SECOND_MANAGER)
+            }
+            val testName = "photo-report-quota-${UUID.randomUUID()}"
+            val repeatableReadPool = repeatableReadSource(source, testName)
+            withGuestApp(repeatableReadPool, first, showcase = true, guestTime = Instant.now().plusSeconds(30)) {
+                val (firstAlbum, _) = createAlbum(photoReportPath(first.club), SECOND_MANAGER)
+                val (secondAlbum, _) = createAlbum(photoReportPath(second.club), SECOND_REPORT_EDITOR)
+                val (inactiveAlbum, _) = createAlbum(photoReportPath(first.other), SECOND_MANAGER)
+                val image = png()
+                val retained = upload("$inactiveAlbum/upload", image).okBody().string("id")
+                val retainedDraft = upload("$inactiveAlbum/upload", image).okBody().string("id")
+                val orphan = upload("$inactiveAlbum/upload", image).okBody().string("id")
+                ok("$inactiveAlbum/draft", SECOND_MANAGER, reportDraft("1", retained))
+                ok("$inactiveAlbum/publication", SECOND_MANAGER, reportPublication("2", true))
+                ok("$inactiveAlbum/draft", SECOND_MANAGER, reportDraft("3", retainedDraft))
+                val imageBytes =
+                    source.scalar("SELECT size_bytes FROM guest_photo_report_assets WHERE photo_id='$orphan'").toLong()
+                val globalQuota = (System.getenv("PHOTO_REPORT_TOTAL_MIB")?.toLong() ?: 4096L) * 1024L * 1024L
+                seedGlobalPhotoReportUsage(source, retained, retainedDraft, orphan, globalQuota - 2 * imageBytes)
+
+                val results =
+                    coroutineScope {
+                        source.connection.use { blocker ->
+                            blocker.autoCommit = false
+                            blocker.createStatement().use { statement ->
+                                statement.execute("SELECT id FROM guest_photo_report_quota_lock WHERE id=1 FOR UPDATE")
+                            }
+                            val firstUpload = async { upload("$firstAlbum/upload", image) }
+                            val secondUpload =
+                                async { upload("$secondAlbum/upload", image, user = SECOND_REPORT_EDITOR) }
+                            try {
+                                awaitQuotaWriters(source, testName)
+                            } finally {
+                                blocker.rollback()
+                            }
+                            listOf(firstUpload.await(), secondUpload.await())
+                        }
+                    }
+                assertEquals(setOf(HttpStatusCode.OK, HttpStatusCode.Conflict), results.map { it.status }.toSet())
+                results
+                    .single { it.status == HttpStatusCode.Conflict }
+                    .assertClientError(HttpStatusCode.Conflict, "photo_report_quota_exceeded")
+                assertEquals(
+                    globalQuota.toString(),
+                    source.scalar("SELECT SUM(size_bytes) FROM guest_photo_report_assets"),
+                )
+                assertEquals("3", source.scalar("SELECT COUNT(*) FROM guest_photo_report_assets"))
+                assertEquals("0", source.photoReportAssetCount(orphan))
+                assertEquals("1", source.photoReportAssetCount(retained))
+                assertEquals("1", source.photoReportAssetCount(retainedDraft))
+            }
+        }
+
+    private fun photoReportPath(club: String): String = "$C/clubs/$club/photo-reports"
+
+    private fun DataSource.photoReportAssetCount(id: String): String =
+        scalar("SELECT COUNT(*) FROM guest_photo_report_assets WHERE photo_id='$id'")
+
+    private suspend fun ApplicationTestBuilder.createAlbum(
+        path: String,
+        actor: Long,
+    ): Pair<String, String> {
+        val id = UUID.randomUUID().toString()
+        ok("$path/create", actor, obj(), key = id)
+        return "$path/$id" to id
+    }
+
+    private fun reportDraft(
+        version: String,
+        photo: String,
+    ): JsonObject {
+        val draft =
+            JsonObject(
+                obj("title" to "Synthetic album", "eventDate" to "2025-01-02", "cover" to photo) +
+                    ("photos" to JsonArray(listOf(JsonPrimitive(photo)))),
+            )
+        return JsonObject(obj("version" to version) + ("draft" to draft))
+    }
+
+    private fun reportPublication(
+        version: String,
+        visible: Boolean,
+    ): JsonObject = JsonObject(obj("version" to version) + ("visible" to JsonPrimitive(visible)))
+
+    private fun seedPhotoReportReceipts(
+        source: DataSource,
+        club: Long,
+        report: String,
+        oldestKey: String,
+    ) {
+        val oldest = OffsetDateTime.now().minusMinutes(2)
+        source.connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "INSERT INTO guest_photo_report_commands (club_id,report_id,command_key,intent,created_at) " +
+                        "VALUES (?,?,?,?,?)",
+                ).use { statement ->
+                    repeat(511) { index ->
+                        statement.setLong(1, club)
+                        statement.setString(2, report)
+                        statement.setString(3, if (index == 0) oldestKey else UUID.randomUUID().toString())
+                        statement.setString(4, "1:true")
+                        statement.setObject(5, oldest.plusSeconds(if (index == 0) 0L else 1L))
+                        statement.addBatch()
+                    }
+                    statement.executeBatch()
+                }
+        }
+    }
+
+    private fun repeatableReadSource(
+        source: DataSource,
+        testName: String,
+    ): DataSource =
+        object : DataSource by source {
+            override fun getConnection(): Connection =
+                source.connection.apply {
+                    transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
+                    setClientInfo("ApplicationName", testName)
+                }
+        }
+
+    private fun seedGlobalPhotoReportUsage(
+        source: DataSource,
+        retained: String,
+        retainedDraft: String,
+        orphan: String,
+        retainedBytes: Long,
+    ) {
+        // Model quota accounting near the global limit without allocating GiB in the test database.
+        source.connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "UPDATE guest_photo_report_assets SET created_at = CURRENT_TIMESTAMP - INTERVAL '2 days' " +
+                        "WHERE photo_id IN (?,?,?)",
+                ).use { statement ->
+                    statement.setString(1, retained)
+                    statement.setString(2, retainedDraft)
+                    statement.setString(3, orphan)
+                    assertEquals(3, statement.executeUpdate())
+                }
+            connection
+                .prepareStatement(
+                    "UPDATE guest_photo_report_assets SET size_bytes=? WHERE photo_id=?",
+                ).use { statement ->
+                    statement.setLong(1, retainedBytes)
+                    statement.setString(2, retained)
+                    assertEquals(1, statement.executeUpdate())
+                }
+        }
+    }
+
+    private suspend fun awaitQuotaWriters(
+        source: DataSource,
+        testName: String,
+    ) {
+        withTimeout(10_000) {
+            while (true) {
+                val waiting =
+                    source.scalar(
+                        "SELECT COUNT(*) FROM pg_stat_activity " +
+                            "WHERE application_name='$testName' AND wait_event_type='Lock' " +
+                            "AND query LIKE 'SELECT id FROM guest_photo_report_quota_lock%'",
+                    )
+                if (waiting == "2") break
+                delay(10)
+            }
+        }
+    }
+
     @Test
     fun `media stays private until publication and each read checks current guest visibility`() =
         database { source ->
@@ -316,11 +625,16 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
 
     private companion object {
         const val ORIGINAL_PAYLOAD = "untrusted appended source metadata"
+        const val SECOND_REPORT_OWNER = 998207L
+        const val SECOND_REPORT_EDITOR = 998208L
     }
 }
 
 @Tag("it")
 class ShowcaseRoutesPostgresIT : ShowcaseRoutesTest() {
+    @Test
+    fun `concurrent clubs honor global usage and reclaim only expired orphans`() = checkConcurrentPhotoReportQuota()
+
     override fun databaseAt(
         target: String?,
         block: (DataSource) -> Unit,

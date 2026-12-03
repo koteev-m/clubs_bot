@@ -6,7 +6,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.imageio.IIOImage
 import javax.imageio.ImageIO
+import javax.imageio.ImageWriteParam
 import javax.imageio.stream.FileImageInputStream
 import javax.imageio.stream.MemoryCacheImageOutputStream
 
@@ -16,6 +18,12 @@ private const val MAX_SOURCE_PIXELS = 16_000_000L
 private const val MAX_SOURCE_DIMENSION = 16_384
 private const val MAX_FULL_DIMENSION = 1600
 private const val MAX_PREVIEW_DIMENSION = 800
+private const val REPORT_PREVIEW_DIMENSION = 480
+private const val REPORT_FULL_BYTES = 384 * 1024
+private const val REPORT_PREVIEW_BYTES = 96 * 1024
+private const val REPORT_MIN_QUALITY = 0.64f
+private val reportQualities = listOf(0.86f, 0.75f, REPORT_MIN_QUALITY)
+private const val REPORT_REDUCED_SCALE = 0.75
 
 internal data class ShowcaseRendition(
     val width: Int,
@@ -32,6 +40,7 @@ internal data class SanitizedShowcaseImage(
 internal fun sanitizeShowcaseImage(
     source: Path,
     contentType: String,
+    photoReport: Boolean = false,
 ): SanitizedShowcaseImage {
     val format =
         when (contentType) {
@@ -45,6 +54,13 @@ internal fun sanitizeShowcaseImage(
     try {
         val input = FileImageInputStream(source.toFile()).use { decodeShowcaseImage(it, format) }
         try {
+            if (photoReport) {
+                return SanitizedShowcaseImage(
+                    "image/jpeg",
+                    encodeReportRendition(input, MAX_FULL_DIMENSION, REPORT_FULL_BYTES),
+                    encodeReportRendition(input, REPORT_PREVIEW_DIMENSION, REPORT_PREVIEW_BYTES),
+                )
+            }
             val full = encodeShowcaseImage(input, format, MAX_FULL_DIMENSION)
             val preview = encodeShowcaseImage(input, format, MAX_PREVIEW_DIMENSION)
             if (full.bytes.size + preview.bytes.size > SHOWCASE_RENDITIONS_BYTES) fail("payload_too_large")
@@ -57,6 +73,20 @@ internal fun sanitizeShowcaseImage(
     } catch (_: IllegalArgumentException) {
         fail("invalid_showcase_image")
     }
+}
+
+private fun encodeReportRendition(
+    input: BufferedImage,
+    edge: Int,
+    limit: Int,
+): ShowcaseRendition {
+    for (quality in reportQualities) {
+        val encoded = encodeShowcaseImage(input, "jpeg", edge, quality)
+        if (encoded.bytes.size <= limit) return encoded
+    }
+    val smaller = encodeShowcaseImage(input, "jpeg", (edge * REPORT_REDUCED_SCALE).toInt(), REPORT_MIN_QUALITY)
+    if (smaller.bytes.size > limit) fail("payload_too_large")
+    return smaller
 }
 
 private fun decodeShowcaseImage(
@@ -87,6 +117,7 @@ private fun encodeShowcaseImage(
     input: BufferedImage,
     format: String,
     edge: Int,
+    quality: Float? = null,
 ): ShowcaseRendition {
     val denominator = maxOf(edge, input.width, input.height)
     val width = maxOf(1, input.width * edge / denominator)
@@ -108,11 +139,33 @@ private fun encodeShowcaseImage(
         }
         val output = ByteArrayOutputStream()
         MemoryCacheImageOutputStream(output).use { stream ->
-            // Encoding a fresh pixel surface intentionally drops all source metadata and appended bytes.
-            if (!ImageIO.write(image, format, stream)) fail("invalid_showcase_image")
+            writeRendition(image, format, stream, quality)
         }
         return ShowcaseRendition(width, height, output.toByteArray())
     } finally {
         image.flush()
+    }
+}
+
+private fun writeRendition(
+    image: BufferedImage,
+    format: String,
+    stream: MemoryCacheImageOutputStream,
+    quality: Float?,
+) {
+    // Writing a fresh pixel surface discards source metadata and appended bytes.
+    if (quality == null) {
+        if (!ImageIO.write(image, format, stream)) fail("invalid_showcase_image")
+        return
+    }
+    val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
+    try {
+        writer.output = stream
+        val settings = writer.defaultWriteParam
+        settings.compressionMode = ImageWriteParam.MODE_EXPLICIT
+        settings.compressionQuality = quality
+        writer.write(null, IIOImage(image, null, null), settings)
+    } finally {
+        writer.dispose()
     }
 }

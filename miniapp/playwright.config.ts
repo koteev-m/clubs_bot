@@ -17,6 +17,7 @@ export default defineConfig({
     'owner-map-preview.spec.ts',
     'owner-setup.spec.ts',
     'guest-cabinet-dist.spec.ts',
+    'guest-catalogue.spec.ts',
     'guest-showcase-media.spec.ts',
     'financial-shift.spec.ts',
   ],

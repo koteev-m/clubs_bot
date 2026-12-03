@@ -72,13 +72,13 @@ export function ReleaseCard({ item, base, credential, selected, listen, children
   </article>;
 }
 
-type MusicCatalogueContext = MusicContext & { request?: ReturnType<typeof guestApi> };
+type MusicCatalogueContext = MusicContext & { request?: ReturnType<typeof guestApi>; enabled?: boolean };
 
 export function GuestMusic(props: MusicCatalogueContext) {
   return <GuestMusicCatalogue key={props.clubId + '/' + props.credential} {...props} />;
 }
 
-function GuestMusicCatalogue({ clubId, credential, request }: MusicCatalogueContext) {
+function GuestMusicCatalogue({ clubId, credential, request, enabled = true }: MusicCatalogueContext) {
   const load = useMemo(() => request ?? guestApi(credential), [request, credential]);
   const [items, setItems] = useState<Release[]>([]);
   const [before, setBefore] = useState<string | null>(null);
@@ -89,6 +89,7 @@ function GuestMusicCatalogue({ clubId, credential, request }: MusicCatalogueCont
   const [attempt, retry] = useState(0);
   const base = musicPath(clubId);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setError(''); setBusy(true);
     void load<ReleasePage>(base + (before ? '?before=' + before : ''), { signal: controller.signal }).then(page => {
@@ -98,9 +99,9 @@ function GuestMusicCatalogue({ clubId, credential, request }: MusicCatalogueCont
     }).catch(reason => { if (!controller.signal.aborted) setError(guestError(reason)); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [base, before, load, attempt]);
+  }, [base, before, enabled, load, attempt]);
   return <section className="gc-music" aria-label="Музыка клуба">
-    {items.map(item => <ReleaseCard key={item.id} item={item} base={base} credential={credential}
+    {enabled && items.map(item => <ReleaseCard key={item.id} item={item} base={base} credential={credential}
       selected={selected === item.id} listen={() => select(item.id)} />)}
     {busy && <p role="status">Загружаем музыку…</p>}
     {!busy && !error && !items.length && <p className="gc-card">У клуба пока нет опубликованных треков и DJ-сетов.</p>}

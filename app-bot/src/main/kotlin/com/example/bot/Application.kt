@@ -130,6 +130,7 @@ import com.example.bot.routes.musicBattleRoutes
 import com.example.bot.routes.musicLikesRoutes
 import com.example.bot.routes.musicRoutes
 import com.example.bot.routes.ownerHealthRoutes
+import com.example.bot.routes.photoReportRoutes
 import com.example.bot.routes.pingRoute
 import com.example.bot.routes.platformOwnerRoutes
 import com.example.bot.routes.promoterAdminRoutes
@@ -441,6 +442,7 @@ fun Application.module() {
         botTokenProvider = { config.bot.token },
     )
     showcaseRoutes(ShowcaseRepository(checkNotNull(DataSourceHolder.dataSource), appClock))
+    photoReportRoutes(guestCabinet.photoReports)
     pingRoute()
     guestListRoutes(
         repository = guestListRepository,

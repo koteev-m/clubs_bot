@@ -8,7 +8,7 @@ import { dates, shortDate, time } from './guest-format';
 import { guestError, supportRoot, type guestApi } from './guest-api';
 
 export function GuestQuestions({
-  request, club, ticket, zone, open, back, canCreate, context,
+  request, club, ticket, zone, open, back, canCreate, context, enabled = true,
 }: {
   request: ReturnType<typeof guestApi>;
   club: string;
@@ -16,6 +16,7 @@ export function GuestQuestions({
   canCreate: boolean;
   ticket?: string;
   context?: string;
+  enabled?: boolean;
   open: (id: string) => void;
   back: () => void;
 }) {
@@ -31,6 +32,7 @@ export function GuestQuestions({
   const root = `${supportRoot}/${club}/tickets`;
   const prefix = !ticket && context ? context + '\n\n' : '';
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const signal = controller.signal;
     const fail = (error: unknown) => { if (!signal.aborted) setError(guestError(error)); };
@@ -42,7 +44,7 @@ export function GuestQuestions({
         .then((value) => { if (!signal.aborted) setTickets(value); }, fail);
     }
     return () => controller.abort();
-  }, [request, root, ticket, revision]);
+  }, [enabled, request, root, ticket, revision]);
 
   async function send() {
     if (busy.current || !text.trim()) return;

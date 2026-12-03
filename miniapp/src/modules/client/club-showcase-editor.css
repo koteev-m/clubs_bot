@@ -12,6 +12,9 @@
 .cse-section h2, .cse-section h3, .cse-section p { margin: 0; }
 .cse-section-head, .cse-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cse-section-head { justify-content: space-between; }
+.cse-example-trigger { justify-self: start; }
+.cse-example { width: 100%; }
+.cse-example figure { margin: 0; }
 .cse-actions button { display: inline-flex; gap: 6px; align-items: center; }
 .cse-section fieldset { min-width: 0; padding: 0; margin: 0; border: 0; display: grid; gap: 14px; }
 .cse-section fieldset:disabled { opacity: .72; }

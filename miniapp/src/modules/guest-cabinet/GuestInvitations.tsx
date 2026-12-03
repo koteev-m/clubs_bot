@@ -55,10 +55,11 @@ export function InvitationDetails({ invite }: { invite: GuestInvitationCard }) {
   </>;
 }
 
-export function GuestInvitations({ clubId, credential, token }: {
+export function GuestInvitations({ clubId, credential, token, enabled = true }: {
   clubId: string;
   credential: string;
   token?: string;
+  enabled?: boolean;
 }) {
   const request = useMemo(() => guestApi(credential), [credential]);
   const path = guestInvitationRoot + '/clubs/' + clubId;
@@ -70,6 +71,7 @@ export function GuestInvitations({ clubId, credential, token }: {
   const [busy, setBusy] = useState(false);
   const [shownQr, setShownQr] = useState('');
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setError('');
     void request<{ invitations: GuestInvitationCard[] }>(path, { signal: controller.signal }).then(
@@ -77,8 +79,9 @@ export function GuestInvitations({ clubId, credential, token }: {
       (reason) => { if (!controller.signal.aborted) setError(invitationError(reason)); },
     );
     return () => controller.abort();
-  }, [request, path, refresh]);
+  }, [enabled, request, path, refresh]);
   useEffect(() => {
+    if (!enabled) return;
     setPreview(undefined);
     setLinkError('');
     if (!token) return;
@@ -90,7 +93,7 @@ export function GuestInvitations({ clubId, credential, token }: {
       (reason) => { if (!controller.signal.aborted) setLinkError(invitationError(reason, true)); },
     );
     return () => controller.abort();
-  }, [request, path, token, refresh]);
+  }, [enabled, request, path, token, refresh]);
 
   async function accept() {
     if (!token || busy) return;

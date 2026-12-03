@@ -163,6 +163,12 @@ analytics/quotas или готовая миграция. Следующие opti
 
 **Уточнение от 2026-10-27 (принято владельцем):** DEC-040/042 уточняют «Клубы»: целевой guest entry открывает конкретный клуб либо разрешённую витрину одной сети/клиента. С 30.11.2026 общий бот также открывает витрину опубликованных клубов разных клиентов ([§29.26](PRODUCT_SPEC.md#platform-public-guest-catalogue)). Нынешний guest fallback не отключается; wiring/RBAC/smoke gates сохраняются. Название клиентского кабинета «Мои клубы» принято отдельно от pending public brand в DEC-001.
 
+**Уточнение от 2026-12-04.** По запросу владельца обычный гостевой вход общего
+бота и `gc_catalog` открывают каталог независимо от количества клубов.
+Прямая ссылка клуба и ссылка сети сохраняют свою цель. Переход в общий
+каталог внутри Mini App доступен по серверной аудитории.
+[§29.26](PRODUCT_SPEC.md#platform-public-guest-catalogue)
+
 - **Context:** served `/app` — catalogue; React source — другой guest shell; source задаёт восемь sections.
 - **Source tension:** Clubs/Calendar/Tables/My bookings/Pass/My nights/Music/Questions + iBota.
 - **Code tension:** static page имеет filters/list/events; React имеет пять tabs и не является canonical.

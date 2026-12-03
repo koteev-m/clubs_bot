@@ -16,6 +16,25 @@
 .gc-shell h3 { font-size: 1rem; font-weight: 650; }
 .gc-shell p { margin-block: .5rem; }
 .gc-header { display: grid; justify-items: start; gap: .3rem; margin-block: 8px 16px; }
+.gc-directory { padding-bottom: 24px; }
+.gc-directory-header { display: flex; justify-content: flex-end; align-items: center; gap: 8px; width: 100%; }
+.gc-directory-header .gc-back { margin-inline-end: auto; }
+.gc-directory-header select { width: auto; max-width: 55%; font-size: .85rem; }
+.gc-directory-list { display: grid; gap: 8px; }
+.gc-directory-row { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 0; background: var(--nc-card); }
+.gc-directory-row span { display: grid; gap: 2px; }
+.gc-directory-row strong { color: var(--nc-text); }
+.gc-directory-row svg, .gc-directory-link svg { width: 18px; height: 18px; color: var(--nc-accent); flex: none; }
+.gc-directory-link { gap: 6px; margin-top: 10px; text-align: left; }
+.gc-club-menu { position: relative; justify-self: end; }
+.gc-header:has(> .gc-club-menu) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.gc-header > .gc-club-info { grid-column: 1 / -1; }
+.gc-club-menu summary { display: grid; place-items: center; list-style: none; cursor: pointer; width: 44px; height: 44px; border-radius: var(--nc-control-radius); }
+.gc-club-menu summary::-webkit-details-marker { display: none; }
+.gc-club-menu summary:focus-visible { outline: var(--nc-focus-width) solid var(--nc-accent); outline-offset: var(--nc-focus-offset); }
+.gc-club-menu summary svg { width: 21px; height: 21px; }
+.gc-club-menu > div { position: absolute; inset-inline-end: 0; top: 100%; z-index: 3; background: var(--nc-card); border: 1px solid var(--nc-line); border-radius: var(--nc-control-radius); width: min(16rem, calc(100vw - 32px)); padding: 4px; }
+.gc-club-menu button { width: 100%; text-align: start; margin: 0; text-decoration: none; }
 .gc-shell .gc-address { margin: 0; display: flex; align-items: center; gap: .35rem; color: var(--nc-muted); }
 .gc-address svg { width: 16px; height: 16px; flex: none; }
 .gc-card { background: var(--nc-card); border: 1px solid var(--nc-line); border-radius: var(--nc-card-radius); padding: clamp(14px, 4.5vw, 22px); margin-block: 10px; }

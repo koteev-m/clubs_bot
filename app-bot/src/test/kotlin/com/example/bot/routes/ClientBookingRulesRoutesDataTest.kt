@@ -178,6 +178,7 @@ open class ClientBookingRulesRoutesDataTest : ClientOnboardingRoutesTestBase(leg
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "98"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "99"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "100"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "101"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             withApp(source, CLOCK) {
                 val path = "$C/clubs/8801/booking-rules"

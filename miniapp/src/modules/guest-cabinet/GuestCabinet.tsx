@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, FlaskConical, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, FlaskConical, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound, Building2, MoreHorizontal, Compass } from 'lucide-react';
 import { depositTotal } from '../../shared/bookingDeposit';
 import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import { useTelegram } from '../../app/providers/TelegramProvider';
 import { useInitData } from '../auth/hooks/useInitData';
+import { telegramPresentationSubject } from '../auth/telegramPresentationSubject';
 import { Checkout, DepositCondition, commandError, loadDraft, saveDraft, WaitingNotice, type CheckoutDetails, type Draft } from './GuestCheckout';
 import { dates, distinctDate, money, nightHours, time } from './guest-format';
 import { ClubAddress, ClubNights, GuestCalendar } from './GuestCalendar';
@@ -16,6 +17,7 @@ import { GuestQuestions } from './GuestQuestions';
 import { GuestMusic } from './GuestMusic';
 import { GuestInvitations, guestInvitationRoot, type GuestInvitationCard } from './GuestInvitations';
 import { GuestLoyalty, GuestVisits } from './GuestVisits';
+import PhotoReports from './PhotoReports';
 import { errorCode, errorStatus, guestApi, guestError, guestRoot, type Booking, type Floor, type GuestDirectory, type Hold, type Home } from './guest-api';
 import './guest-cabinet.css';
 
@@ -27,7 +29,7 @@ const launchPattern = new RegExp(`^gc_(${id})(?:_(n|b|q)_([0-9a-f-]+))?$`);
 const networkLaunchPattern = new RegExp(`^gn_(${id})$`);
 const clubIdPattern = new RegExp(`^${id}$`);
 const invitationLaunchPattern = new RegExp(`^gc_(${id})_i_([0-9a-f]{32})$`);
-const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|music|visits|loyalty|invitations|q|[enq]/${id}|(?:b|confirmed)/${uuid})$`);
+const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|music|visits|loyalty|invitations|q|r|[enq]/${id}|(?:b|confirmed|r)/${uuid})$`);
 
 function guestLaunch(start?: string): { club?: string; route?: string; token?: string; network?: string } {
   const network = start?.match(networkLaunchPattern);
@@ -39,110 +41,190 @@ function guestLaunch(start?: string): { club?: string; route?: string; token?: s
   return { club: match[1], route: match[2] ? `${match[2]}/${match[3]}` : 'home' };
 }
 
+type Destination = { club?: string; network?: string; automatic?: boolean; scroll: number };
+const directoryThemeKey = 'clubs.guest.directory';
+
 export default function GuestCabinet({ start, onOwner }: { start?: string; onOwner: () => void }) {
-  const { initData, refreshEpoch = 0 } = useInitData();
-  if (!initData) return <main className="gc-shell"><p role="status">Откройте гостевой кабинет из Telegram.</p></main>;
-  return <GuestAccess key={initData} credential={initData} epoch={refreshEpoch} start={start} onOwner={onOwner} />;
+  const { initData, refreshEpoch = 0, restoring } = useInitData();
+  const credential = useRef('');
+  if (initData || (!document.hidden && !restoring)) credential.current = initData;
+  if (!credential.current) return <main className="gc-shell"><p role="status">Откройте гостевой кабинет из Telegram.</p></main>;
+  return <GuestAccess key={telegramPresentationSubject(credential.current)}
+    credential={credential.current} enabled={Boolean(initData)} epoch={refreshEpoch} start={start} onOwner={onOwner} />;
 }
 
-function GuestAccess({ credential, epoch, start, onOwner }: { credential: string; epoch: number; start?: string; onOwner: () => void }) {
+function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
+  credential: string; enabled: boolean; epoch: number; start?: string; onOwner: () => void;
+}) {
   const launch = guestLaunch(start);
-  const [selection, setSelection] = useState(() => {
+  const webApp = useTelegram();
+  const [trail, setTrail] = useState<Destination[]>(() => {
     const query = new URLSearchParams(location.search);
+    const direct = query.get('club');
+    if (launch.club) return [{ club: launch.club, scroll: 0 }];
+    if (launch.network) return [{ network: launch.network, automatic: true, scroll: 0 }];
+    if (start === 'gc_catalog') return [{ scroll: 0 }];
+    if (direct && clubIdPattern.test(direct)) return [{ club: direct, scroll: 0 }];
     const saved = query.get('guestClub');
-    if (query.get('guestDirectory') === '1') return { overridden: true, generation: 0 };
-    if (saved && clubIdPattern.test(saved)) return { club: saved, overridden: true, generation: 0 };
-    return { club: launch.club ?? query.get('club') ?? undefined, overridden: false, generation: 0 };
+    if (saved && clubIdPattern.test(saved)) return [{ scroll: 0 }, { club: saved, scroll: 0 }];
+    return [{ scroll: 0 }];
   });
+  const destination = trail.at(-1)!;
+  const { network } = destination;
+  const [original, setOriginal] = useState(true);
+  const [theme, setTheme] = useState<Theme>(() => savedTheme(directoryThemeKey));
   const request = useMemo(() => guestApi(credential), [credential]);
-  const [directory, setDirectory] = useState<{ data: GuestDirectory; epoch: number }>();
+  const [directory, setDirectory] = useState<{ data: GuestDirectory; epoch: number; network?: string }>();
   const [directoryError, setDirectoryError] = useState('');
-  const [snapshot, setSnapshot] = useState<{ home: Home; epoch: number; club: string; generation: number }>();
+  const [snapshot, setSnapshot] = useState<{ home: Home; epoch: number; club: string; destination: Destination }>();
   const [error, setError] = useState('');
   const [ownerEpoch, setOwnerEpoch] = useState<number>();
   const owner = ownerEpoch === epoch;
   const [attempt, retry] = useState(0);
-  const clubs = directory?.epoch === epoch ? directory.data.clubs : undefined;
-  const singleClub = clubs?.length === 1 ? clubs[0].id : undefined;
-  const chosenClub = !launch.network || clubs?.some(({ id }) => id === selection.club) ? selection.club : undefined;
-  const club = chosenClub ?? singleClub;
-  const generation = selection.generation;
-  const current = useRef({ club, epoch, generation });
-  current.current = { club, epoch, generation };
-  const acceptsResult = useCallback(() => current.current.epoch === epoch && current.current.club === club &&
-    current.current.generation === generation, [club, epoch, generation]);
-  const url = club ? `${guestRoot}?club=${encodeURIComponent(club)}` : undefined;
+  const clubs = directory?.network === network ? directory?.data.clubs : undefined;
+  const autoEnter = destination.automatic || (original && !start && directory?.data.canBrowseCatalogue === false);
+  const selectedClub = !network || clubs?.some(({ id }) => id === destination.club) ? destination.club : undefined;
+  const club = selectedClub ?? (autoEnter && clubs?.length === 1 ? clubs[0].id : undefined);
+  const current = useRef({ club, epoch, destination, enabled });
+  const homeRead = useRef(0);
+  current.current = { club, epoch, destination, enabled };
+  const acceptsResult = useCallback(() => current.current.enabled && current.current.epoch === epoch &&
+    current.current.club === club && current.current.destination === destination, [club, epoch, destination]);
+  const url = club ? guestRoot + '?club=' + encodeURIComponent(club) : undefined;
   const refresh = useCallback(async () => {
     if (!club || !url || !acceptsResult()) return;
+    const read = ++homeRead.current;
     const home = await request<Home>(url);
-    if (acceptsResult()) setSnapshot({ home, epoch, club, generation });
-  }, [request, url, club, epoch, generation, acceptsResult]);
+    if (read === homeRead.current && acceptsResult()) {
+      setSnapshot({ home, epoch, club, destination });
+      return home;
+    }
+  }, [request, url, club, epoch, destination, acceptsResult]);
 
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setDirectoryError('');
-    const endpoint = `${guestRoot}/entry` + (launch.network ? `?network=${launch.network}` : '');
+    const endpoint = guestRoot + '/entry' + (network ? '?network=' + network : '');
     void request<GuestDirectory>(endpoint, { signal: controller.signal }).then(
-      (data) => { if (!controller.signal.aborted) setDirectory({ data, epoch }); },
+      (data) => { if (!controller.signal.aborted) setDirectory({ data, epoch, network }); },
       (reason) => { if (!controller.signal.aborted) { setDirectory(undefined); setDirectoryError(guestError(reason)); } },
     );
+    return () => controller.abort();
+  }, [attempt, enabled, epoch, network, request]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
     void request<{ platformOwner: boolean }>('/api/platform/access', { signal: controller.signal }).then(
       (access) => { if (!controller.signal.aborted) setOwnerEpoch(access.platformOwner ? epoch : undefined); },
       () => { if (!controller.signal.aborted) setOwnerEpoch(undefined); },
     );
     return () => controller.abort();
-  }, [attempt, epoch, launch.network, request]);
+  }, [enabled, epoch, request]);
 
   useEffect(() => {
-    if (!club || !url) return;
+    if (!enabled || !club || !url) return;
     const controller = new AbortController();
+    const read = ++homeRead.current;
+    const currentRead = () => !controller.signal.aborted && read === homeRead.current && acceptsResult();
     setError('');
     void request<Home>(url, { signal: controller.signal }).then(
-      (home) => { if (!controller.signal.aborted && acceptsResult()) setSnapshot({ home, epoch, club, generation }); },
-      (reason) => { if (!controller.signal.aborted && acceptsResult()) { setSnapshot(undefined); setError(guestError(reason)); } },
+      (home) => { if (currentRead()) setSnapshot({ home, epoch, club, destination }); },
+      (reason) => { if (currentRead()) { setSnapshot(undefined); setError(guestError(reason)); } },
     );
     return () => controller.abort();
-  }, [attempt, club, epoch, generation, request, url, acceptsResult]);
+  }, [attempt, club, destination, enabled, epoch, request, url, acceptsResult]);
 
-  function chooseClub(next?: string) {
+  const changeTrail = useCallback((next?: Destination) => {
     const address = new URL(location.href);
     address.searchParams.delete('ticket');
     address.searchParams.delete('guestClub');
     address.searchParams.delete('guestDirectory');
-    address.searchParams.set(next ? 'guestClub' : 'guestDirectory', next ?? '1');
-    // Preserve the Telegram fragment when it still holds launch data.
     if (routePattern.test(address.hash.slice(1))) address.hash = '';
     history.replaceState(null, '', address);
+    current.current.enabled = false;
     setError('');
-    const nextGeneration = current.current.generation + 1;
-    current.current = { club: next, epoch, generation: nextGeneration };
     setSnapshot(undefined);
-    setSelection({ club: next, overridden: true, generation: nextGeneration });
-    window.scrollTo(0, 0);
-  }
+    setOriginal(false);
+    const scroll = window.scrollY;
+    setTrail((previous) => next ? [...previous.slice(0, -1), { ...previous.at(-1)!, scroll }, next] : previous.slice(0, -1));
+  }, []);
+  const back = trail.length > 1 ? () => changeTrail() : undefined;
+  const openCatalogue = directory?.epoch === epoch && directory.data.canBrowseCatalogue
+    ? () => changeTrail({ scroll: 0 }) : undefined;
+  const openNetwork = network && club ? () => changeTrail({ network, scroll: 0 }) : undefined;
+  const matchingSnapshot = snapshot?.club === club && snapshot?.destination === destination ? snapshot : undefined;
+  const networkConfirmed = !network || directory?.epoch === epoch && directory.network === network;
+  const ready = enabled && networkConfirmed && (club ? Boolean(matchingSnapshot && matchingSnapshot.epoch === epoch) :
+    directory?.epoch === epoch && directory.network === network);
+  const restoreScroll = useRef<Destination>();
+  useLayoutEffect(() => {
+    if (!ready || restoreScroll.current === destination) return;
+    restoreScroll.current = destination;
+    window.scrollTo(0, destination.scroll);
+  }, [destination, ready]);
 
-  const changeClub = clubs?.some(({ id }) => id !== club) ? () => chooseClub() : undefined;
-  if (club && snapshot?.epoch === epoch && snapshot.club === club && snapshot.generation === generation) return <GuestSession
-    key={club} credential={credential} request={request} home={snapshot.home}
-    initialRoute={selection.overridden ? undefined : launch.route}
-    invitationToken={selection.overridden ? undefined : launch.token} refresh={refresh}
-    owner={owner ? onOwner : undefined} changeClub={changeClub}
-  />;
+  useEffect(() => {
+    if ((!club || error) && trail.length > 1 && enabled) {
+      const button = webApp.BackButton;
+      const goBack = () => changeTrail();
+      button?.show();
+      button?.onClick(goBack);
+      return () => { button?.offClick(goBack); button?.hide(); };
+    }
+  }, [changeTrail, club, enabled, error, trail.length, webApp]);
+
+  const sessionReady = useRef(ready);
+  sessionReady.current = ready;
+  const sessionRequest = useCallback<ReturnType<typeof guestApi>>((path, options) => {
+    if (!sessionReady.current || document.hidden) return Promise.reject(new DOMException('Guest session unavailable', 'AbortError'));
+    return request(path, options);
+  }, [request]);
+  const setGuestTheme = (value: Theme) => {
+    setTheme(value);
+    try { localStorage.setItem(directoryThemeKey + '.theme', value); } catch { /* Session theme stays applied. */ }
+  };
+
   const failure = club ? error : directoryError;
-  return <main className="gc-shell" lang="ru">
-    <header className="gc-header"><h1>{club ? 'Гостевой кабинет' : launch.network ? 'Клубы сети' : 'Клубы'}</h1></header>
-    {failure ? <><p role="alert">{failure}</p><button className="gc-link" onClick={() => retry((value) => value + 1)}>Повторить</button></>
-      : !club && clubs ? (clubs.length ? <section aria-label="Опубликованные клубы">
-        {clubs.map((item) => <button key={item.id} className="gc-row" onClick={() => chooseClub(item.id)}>
-          <strong>{item.name}</strong>{item.address && <span>{item.address}</span>}
-        </button>)}
-      </section> : <p role="status">Пока нет доступных клубов.</p>) : <p role="status">Загружаем гостевой кабинет…</p>}
-    {club && failure && changeClub && <button className="gc-link" onClick={() => chooseClub()}>К клубам</button>}
-    {owner && <WorkingModeSwitch current="guest" change={onOwner} />}
-  </main>;
+  return <>
+    {matchingSnapshot && <div hidden={!ready}>
+      <GuestSession key={matchingSnapshot.home.clubId} credential={credential} request={sessionRequest} home={matchingSnapshot.home}
+        enabled={Boolean(ready)} initialRoute={original ? launch.route : undefined}
+        explicitRoute={original && Boolean(start)}
+        invitationToken={original ? launch.token : undefined} refresh={refresh}
+        owner={owner ? onOwner : undefined} changeClub={back}
+        openCatalogue={openCatalogue} openNetwork={openNetwork} onTheme={setGuestTheme}
+      />
+    </div>}
+    {(!club || !ready) && <main className="gc-shell gc-directory" lang="ru" data-theme={theme}>
+      <header className="gc-header">
+        <div className="gc-directory-header">
+          {back && <button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />Назад</button>}
+          <select aria-label="Тема оформления" value={theme} onChange={(event) => setGuestTheme(event.target.value as Theme)}>
+            <option value="auto">Как в Telegram</option><option value="light">Светлая</option><option value="dark">Тёмная</option>
+          </select>
+        </div>
+        <h1>{club ? 'Гостевой кабинет' : network ? 'Клубы сети' : 'Клубы'}</h1>
+        {!club && !network && <p className="gc-muted">Night Concierge</p>}
+      </header>
+      {enabled && failure ? <><p role="alert">{failure}</p><button className="gc-link" onClick={() => retry((value) => value + 1)}>Повторить</button></>
+        : !club && ready && clubs ? (clubs.length ? <section aria-label="Опубликованные клубы" className="gc-directory-list">
+          {clubs.map((item) => <button key={item.id} className="gc-row gc-directory-row"
+            onClick={() => changeTrail({ club: item.id, network, scroll: 0 })}>
+            <Building2 aria-hidden="true" /><span><strong>{item.name}</strong>{item.address && <small>{item.address}</small>}</span>
+            <ChevronRight aria-hidden="true" />
+          </button>)}
+        </section> : <p role="status">Пока нет доступных клубов.</p>) : <p role="status">Загружаем гостевой кабинет…</p>}
+      {enabled && (network || club && failure) && openCatalogue &&
+        <button className="gc-link gc-directory-link" onClick={openCatalogue}><Compass aria-hidden="true" />Другие клубы Night Concierge</button>}
+      {enabled && owner && <WorkingModeSwitch current="guest" change={onOwner} />}
+    </main>}
+  </>;
 }
 
-function initialRoute(value?: string) {
+function initialRoute(value?: string, explicit = false) {
+  if (explicit) return value && routePattern.test(value) ? value : 'home';
   const hash = location.hash.slice(1).split('?')[0];
   if (routePattern.test(hash)) return hash;
   const ticket = new URLSearchParams(location.search).get('ticket');
@@ -151,25 +233,30 @@ function initialRoute(value?: string) {
 }
 
 export function GuestSession({
-  credential, request, home, initialRoute: first, invitationToken, refresh, owner, changeClub, showcase,
+  credential, request, home, initialRoute: first, invitationToken, refresh, owner, changeClub, showcase, openCatalogue, openNetwork, onTheme, explicitRoute, enabled = true,
 }: {
   credential: string;
   request: ReturnType<typeof guestApi>;
   home: Home;
   initialRoute?: string;
   invitationToken?: string;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<Home | void>;
   owner?: () => void;
   changeClub?: () => void;
+  openCatalogue?: () => void;
+  openNetwork?: () => void;
+  onTheme?: (theme: Theme) => void;
+  explicitRoute?: boolean;
+  enabled?: boolean;
   showcase?: ShowcaseMedia;
 }) {
   const webApp = useTelegram();
   const storageKey = `clubs.guest.${home.clubId}.${home.guestId}`;
   const draftKey = storageKey + '.checkout';
   const [draft, setDraft] = useState(() => loadDraft(draftKey));
-  const [route, setRoute] = useState(() => initialRoute(first));
+  const [route, setRoute] = useState(() => initialRoute(first, explicitRoute));
   const [pendingInvitationToken, setPendingInvitationToken] = useState(invitationToken);
-  const [theme, setTheme] = useState<Theme>(() => savedTheme(storageKey));
+  const [theme, setTheme] = useState<Theme>(() => savedTheme(storageKey) === 'auto' ? savedTheme(directoryThemeKey) : savedTheme(storageKey));
   const [floor, setFloor] = useState<Floor>();
   const tables = useRef<HTMLDivElement>(null);
   const [revision, reloadFloor] = useState(0);
@@ -181,8 +268,12 @@ export function GuestSession({
   const [cancel, setCancel] = useState(false);
   const [contact, setContact] = useState<{ from: string; context: string }>();
   const [checkoutDetails, setCheckoutDetails] = useState<{ key: string; value: CheckoutDetails }>();
+  const reportTrail = useRef<{ route: string; scroll: number }[]>([]);
+  const closePhoto = useRef<() => void>();
   const lock = useRef(false);
   const active = useRef(false);
+  const refreshLatest = useRef(refresh);
+  refreshLatest.current = refresh;
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
@@ -213,7 +304,13 @@ export function GuestSession({
   }, []);
 
   const back = useCallback(() => {
-    if (page === 'b' || page === 'confirmed') go('bookings');
+    if (page === 'r' && closePhoto.current) closePhoto.current();
+    else if (page === 'r') {
+      const previous = reportTrail.current.pop();
+      go(previous?.route ?? 'home');
+      if (previous) requestAnimationFrame(() => window.scrollTo(0, previous.scroll));
+    }
+    else if (page === 'b' || page === 'confirmed') go('bookings');
     else if (page === 'n' || page === 'e') go('calendar');
     else if (page === 'loyalty' || page === 'visits') go('profile');
     else if (page === 'q' && selected) go('q');
@@ -221,6 +318,12 @@ export function GuestSession({
     else if (page === 'home' && changeClub) changeClub();
     else go('home');
   }, [changeClub, contact, go, page, selected]);
+  const openReport = (next: string) => {
+    reportTrail.current = page === 'r' ? [...reportTrail.current, { route, scroll: window.scrollY }] :
+      [{ route, scroll: window.scrollY }];
+    go(next);
+  };
+  const registerPhoto = useCallback((close?: () => void) => { closePhoto.current = close; }, []);
 
   function contactClub(context: string) {
     setContact({ from: route, context });
@@ -240,11 +343,12 @@ export function GuestSession({
   }, [first]);
 
   useEffect(() => {
-    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations'].includes(page)) return;
+    if (!enabled) return;
+    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'r'].includes(page)) return;
     webApp.BackButton?.show();
     webApp.BackButton?.onClick(back);
     return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
-  }, [webApp, page, back, changeClub]);
+  }, [webApp, page, back, changeClub, enabled]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -265,6 +369,7 @@ export function GuestSession({
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     if (page !== 'home') {
       setInvitationUntil(0);
       return;
@@ -284,7 +389,7 @@ export function GuestSession({
       () => { if (!controller.signal.aborted) setInvitationUntil(0); },
     );
     return () => controller.abort();
-  }, [home.clubId, page, request]);
+  }, [enabled, home.clubId, page, request]);
 
   useEffect(() => {
     const now = Date.now();
@@ -301,7 +406,7 @@ export function GuestSession({
   }, [home.bookings, refresh]);
 
   useEffect(() => {
-    if ((page !== 'n' && page !== 'e') || isCheckout) return;
+    if (!enabled || (page !== 'n' && page !== 'e') || isCheckout) return;
     const controller = new AbortController();
     setFloor((current) => current?.night.id === selected ? current : undefined);
     void request<Floor>(`${root}/nights/${selected}`, { signal: controller.signal }).then(
@@ -309,9 +414,9 @@ export function GuestSession({
       (reason) => { if (!controller.signal.aborted) setError(guestError(reason)); },
     );
     return () => controller.abort();
-  }, [isCheckout, page, request, revision, root, selected]);
+  }, [enabled, isCheckout, page, request, revision, root, selected]);
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<unknown>) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -342,8 +447,12 @@ export function GuestSession({
 
   async function finishBooking(result: Booking) {
     if (!active.current) return;
-    await refresh();
+    const updated = await refreshLatest.current().catch(() => undefined);
     if (!active.current) return;
+    if (!updated?.bookings.some(({ id }) => id === result.id)) {
+      setError('Бронь подтверждена, но список ещё не обновился. Проверьте результат оформления.');
+      return;
+    }
     save(null);
     go((result.status === 'BOOKED' ? 'confirmed/' : 'b/') + result.id);
   }
@@ -429,7 +538,7 @@ export function GuestSession({
     ? showcase.nights[floorReady.night.id]
     : publishedNight(floorReady.night, { clubId: home.clubId, credential });
   const poster = nightShowcase?.poster;
-  const homeTab = ['home', 'calendar', 'e', 'n', 'q', 'invitations'].includes(page);
+  const homeTab = ['home', 'calendar', 'e', 'n', 'q', 'invitations', 'r'].includes(page);
   const openNight = (nightId: string) => go('n/' + nightId);
   const openDetails = (nightId: string) => {
     const hasTitle = home.nights.find(({ id }) => id === nightId)?.title?.trim();
@@ -439,7 +548,7 @@ export function GuestSession({
   const eventDetails = page === 'e' || Boolean(showcase && page === 'n');
   const pageTitles: Record<string, string> = {
     profile: 'Профиль', bookings: 'Мои брони', calendar: 'Календарь', music: 'Музыка',
-    invitations: 'Приглашения', visits: 'Мои ночи', loyalty: 'Лояльность и достижения',
+    invitations: 'Приглашения', visits: 'Мои ночи', loyalty: 'Лояльность и достижения', r: 'Фотоотчёты',
   };
   const title = pageTitles[page] ?? (
     page === 'q' ? (selected ? 'Обращение' : 'Вопросы клубу') :
@@ -456,7 +565,14 @@ export function GuestSession({
       {media && page === 'home' ? <ShowcaseClubHeading title={title} caption={showcase ? 'Ночной клуб' : undefined}
         logo={media.logo && <ShowcasePicture key={media.logo.src} image={{ ...media.logo, alt: '' }} className="gs-logo" />}
       /> : <h1>{title}</h1>}
-      {page === 'home' && changeClub && <button className="gc-link" onClick={changeClub}>К клубам</button>}
+      {page === 'home' && (openCatalogue || openNetwork || changeClub) && <details className="gc-club-menu">
+        <summary aria-label="Меню клуба"><MoreHorizontal aria-hidden="true" /></summary>
+        <div>
+          {changeClub && <button className="gc-link" onClick={changeClub}>К клубам</button>}
+          {openNetwork && <button className="gc-link" onClick={openNetwork}>Заведения сети</button>}
+          {openCatalogue && <button className="gc-link" onClick={openCatalogue}>Другие клубы Night Concierge</button>}
+        </div>
+      </details>}
       {page === 'home' && (home.address || description) && <div className="gc-club-info">
         {home.address && (showcase
           ? <p className="gc-address"><MapPin aria-hidden="true" />{home.address}</p>
@@ -478,6 +594,9 @@ export function GuestSession({
         invitations={invitationUntil > now ? () => go('invitations') : undefined} contact={() => go('q')} hasDraft={Boolean(activeDraft)} />
       {photos && photos.length > 0 && <ShowcasePhotos photos={photos} />}
     </>}
+    {!showcase && (page === 'home' || page === 'r') && <PhotoReports root={root} clubId={home.clubId}
+      credential={credential} page={page} reportId={page === 'r' ? selected : undefined}
+      request={request} enabled={enabled} open={openReport} back={back} registerViewer={registerPhoto} />}
     {page === 'calendar' && <GuestCalendar nights={home.nights} open={openDetails} back={back} artwork={media?.nights} />}
     {(page === 'n' || page === 'e') && <>
       {!isCheckout && <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />{showcase ? 'К ночам клуба' : 'К календарю'}</button></div>}
@@ -543,18 +662,18 @@ export function GuestSession({
           setCancel(false);
         })} /> : <section className="gc-card"><h1>Бронь недоступна</h1></section>}
     </>}
-    {page === 'music' && <GuestMusic clubId={home.clubId} credential={credential} request={request} />}
+    {page === 'music' && <GuestMusic clubId={home.clubId} credential={credential} request={request} enabled={enabled} />}
     {page === 'invitations' && <>
       <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />На главную</button></div>
-      <GuestInvitations clubId={home.clubId} credential={credential} token={pendingInvitationToken} />
+      <GuestInvitations clubId={home.clubId} credential={credential} token={pendingInvitationToken} enabled={enabled} />
     </>}
     {['visits', 'loyalty'].includes(page) && <>
       <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />К профилю</button></div>
-      {page === 'visits' ? <GuestVisits root={root} request={request} /> : home.loyaltyAvailable
-        ? <GuestLoyalty root={root} request={request} />
+      {page === 'visits' ? <GuestVisits root={root} request={request} enabled={enabled} /> : home.loyaltyAvailable
+        ? <GuestLoyalty root={root} request={request} enabled={enabled} />
         : <section className="gc-card"><p>Программа клуба пока недоступна.</p></section>}
     </>}
-    {page === 'q' && <GuestQuestions key={route} request={request} club={home.clubId} zone={home.timezone}
+    {page === 'q' && <GuestQuestions key={route} request={request} club={home.clubId} zone={home.timezone} enabled={enabled}
       context={contact?.context} ticket={selected} canCreate={home.supportReady}
       open={(ticket) => go('q/' + ticket)} back={back} />}
     {page === 'profile' && <section className="gc-card gc-profile">
@@ -566,6 +685,7 @@ export function GuestSession({
         <select value={theme} onChange={(event) => {
           const value = event.target.value as Theme;
           setTheme(value);
+          onTheme?.(value);
           try { localStorage.setItem(storageKey + '.theme', value); } catch { /* Current session still applies the theme. */ }
         }}><option value="auto">Как в Telegram</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
       </label>

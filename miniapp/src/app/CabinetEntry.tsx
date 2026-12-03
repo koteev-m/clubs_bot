@@ -104,10 +104,9 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
           try {
             const directory = await onboardingRequest<GuestDirectory>(initData, `${guestRoot}/entry`, { signal: controller.signal });
             if (controller.signal.aborted) return;
-            if (directory.clubs.length) {
-              onGuest();
-              return;
-            }
+            if (!Array.isArray(directory.clubs)) throw new Error("Invalid guest directory");
+            onGuest();
+            return;
           } catch (error) {
             if (controller.signal.aborted) return;
             if (!(error instanceof OnboardingError) || error.status !== 404) throw error;

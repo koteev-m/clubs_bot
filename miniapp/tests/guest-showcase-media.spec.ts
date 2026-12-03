@@ -139,7 +139,7 @@ for (const width of [320, 390]) {
       await page.addInitScript((value) => localStorage.setItem('clubs.guest.1.11.theme', value), theme);
       const api = await mockGuest(page, 'media');
       const snap = (state: string, fullPage?: boolean) => screenshots(page, `${state}-${width}-${theme}`, fullPage);
-      await page.goto('/app?mode=guest-cabinet#' + launch);
+      await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
       await expect(page.locator('.gc-shell')).toHaveAttribute('data-theme', theme);
       await expect(page.getByRole('heading', { name: 'Контур' })).toBeVisible();
       await expect(page.locator('img.gs-preview')).toHaveAttribute('src', /^blob:/);
@@ -230,7 +230,7 @@ for (const mode of ['empty', 'fail'] as const) {
     await page.setViewportSize({ width: 320, height: 700 });
     await page.addInitScript(() => localStorage.setItem('clubs.guest.1.11.theme', 'light'));
     const api = await mockGuest(page, mode);
-    await page.goto('/app?mode=guest-cabinet#' + launch);
+    await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
     await expect(page.getByRole('heading', { name: 'Контур' })).toBeVisible();
     await expect(page.locator('.gs-preview, .gs-cover, .gs-logo, .gs-thumb')).toHaveCount(0);
     await screenshots(page, '06-' + mode + '-320-light');
@@ -245,7 +245,7 @@ for (const mode of ['empty', 'fail'] as const) {
 
 test('a published night title opens details from home and calendar without creating a hold', async ({ page }) => {
   const api = await mockGuest(page, 'title-only');
-  await page.goto('/app?mode=guest-cabinet#' + launch);
+  await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
   await page.getByRole('button', { name: firstNight.title }).click();
   await expect(page.getByRole('heading', { name: firstNight.title })).toBeVisible();
   await expect(page.locator('.gs-poster, .gs-night-summary')).toHaveCount(0);

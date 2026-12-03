@@ -75,6 +75,7 @@ function useShowcaseSource({ src, access }: ShowcaseImage, enabled: boolean) {
   const clubId = access?.clubId;
   const scopeId = access?.scopeId;
   const credential = access?.credential;
+  const photoReport = access?.photoReport;
   const [loaded, setLoaded] = useState<{ path: string; credential: string; url?: string }>();
   useEffect(() => {
     if (!clubId || !scopeId || !credential || !enabled) return;
@@ -84,7 +85,7 @@ function useShowcaseSource({ src, access }: ShowcaseImage, enabled: boolean) {
       controller.abort();
       setLoaded({ path: src, credential });
     }, 15_000);
-    void loadShowcaseImage({ clubId, scopeId, credential }, src, controller.signal).then(
+    void loadShowcaseImage({ clubId, scopeId, credential, photoReport }, src, controller.signal).then(
       (blob) => {
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
@@ -98,7 +99,7 @@ function useShowcaseSource({ src, access }: ShowcaseImage, enabled: boolean) {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [clubId, credential, enabled, scopeId, src]);
+  }, [clubId, credential, enabled, photoReport, scopeId, src]);
   if (!access) return { url: src, pending: false };
   if (loaded?.path !== src || loaded?.credential !== credential) return { pending: true };
   return { url: loaded.url, pending: false };
@@ -194,19 +195,27 @@ function PhotoViewer({ image, selected, count, onChange, onClose }: {
   </dialog>;
 }
 
-export function ShowcaseGallery({ children, viewer }: { children: ReactNode; viewer?: ReactNode }) {
-  return <section className="gs-gallery" aria-label="Фотографии клуба">
-    <h2>Фотографии клуба</h2>
+export function ShowcaseGallery({ children, viewer, title = 'Фотографии клуба' }: { children: ReactNode; viewer?: ReactNode; title?: string }) {
+  return <section className="gs-gallery" aria-label={title}>
+    <h2>{title}</h2>
     <div>{children}</div>
     {viewer}
   </section>;
 }
 
-export function ShowcasePhotos({ photos }: { photos: ShowcasePhoto[] }) {
+export function ShowcasePhotos({ photos, title = 'Фотографии клуба', registerViewer }: {
+  photos: ShowcasePhoto[]; title?: string; registerViewer?: (close?: () => void) => void;
+}) {
   const [selected, setSelected] = useState<number>();
   const entries = photos.map((photo) => 'preview' in photo ? photo : { preview: photo, full: photo });
   const active = selected === undefined ? undefined : entries[selected];
-  return <ShowcaseGallery viewer={active && selected !== undefined && <PhotoViewer
+  const showing = Boolean(active);
+  useEffect(() => {
+    if (!showing || !registerViewer) return;
+    registerViewer(() => setSelected(undefined));
+    return () => registerViewer(undefined);
+  }, [showing, registerViewer]);
+  return <ShowcaseGallery title={title} viewer={active && selected !== undefined && <PhotoViewer
     image={active.full} selected={selected} count={entries.length} onChange={setSelected}
     onClose={() => setSelected(undefined)} />}>
     {entries.map(({ preview }, index) => <ShowcasePicture key={preview.src} image={preview}

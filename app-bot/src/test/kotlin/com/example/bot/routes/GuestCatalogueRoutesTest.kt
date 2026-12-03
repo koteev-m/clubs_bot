@@ -38,7 +38,9 @@ open class GuestCatalogueRoutesTest : GuestCabinetRoutesFixture() {
             val fixture = prepare(source)
             val publication = guestPublication("OPEN", fixture.other, fixture.club, null, null, "stage", "stage")
             withGuestApp(source, fixture, publication = publication) {
-                val club = ok(ENTRY, OWNER).clubIds().single()
+                val directory = ok(ENTRY, OWNER)
+                assertEquals("true", directory.string("canBrowseCatalogue"))
+                val club = directory.clubIds().single()
                 assertEquals(fixture.club, club)
                 assertEquals(club, ok("$HOME?club=$club", OWNER).string("clubId"))
                 assertEquals(club, ok("$HOME?club=$club", FOREIGN).string("clubId"))
@@ -118,7 +120,9 @@ open class GuestCatalogueRoutesTest : GuestCabinetRoutesFixture() {
             val brandedClubs = setOf(first.club.toLong(), second.club.toLong())
             val bound = publication.copy(audience = ClientAudience.Client(clientId.toLong(), brandedClubs))
             withGuestApp(source, first, publication = bound) {
-                assertEquals(setOf(first.club), ok(ENTRY, CABINET_GUEST).clubIds())
+                val directory = ok(ENTRY, CABINET_GUEST)
+                assertEquals("false", directory.string("canBrowseCatalogue"))
+                assertEquals(setOf(first.club), directory.clubIds())
                 assertEquals(HttpStatusCode.NotFound, requestAs("$HOME?club=${first.other}", CABINET_GUEST).status)
                 assertEquals(HttpStatusCode.NotFound, requestAs("$HOME?club=${second.club}", CABINET_GUEST).status)
                 assertEquals(
