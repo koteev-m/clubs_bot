@@ -243,6 +243,13 @@ analytics/quotas или готовая миграция. Следующие opti
 
 ## `DEC-012` — financial shift MVP
 
+- **Принято 2026-12-03, ограниченный первый выпуск:** финансовый менеджер
+  заполняет и сверяет отчёт одной операционной ночи своего клуба и явно
+  подтверждает закрытие. При ненулевом расхождении обязательна причина.
+  Недостоверные данные и неоднозначное соответствие показателей блокируют
+  закрытие. Закрытие сохраняет исходный итог и существующую процедуру
+  разрешённых поправок. [Контракт выпуска](PRODUCT_SPEC.md#client-financial-shift-close).
+
 - **Context:** current API уже поддерживает people/bracelets/revenue/reconciliation/freeze, но ownership/lifecycle расходятся.
 - **Source tension:** auto-open, finance-only close, freeze, configurable articles.
 - **Code tension:** lazy draft create; close разрешён admin/global roles; finance role отсутствует; no post-close correction.
@@ -251,7 +258,7 @@ analytics/quotas или готовая миграция. Следующие opti
 - **Consequences:** B быстрее, но закрепляет неправильную ответственность; C зависит от role/night decisions.
 - **Depends on:** `DEC-004`, `DEC-005`, `DEC-008`.
 - **Blocks:** none.
-- **Status:** `DECISION_REQUIRED`.
+- **Status:** `ACCEPTED_DECISION` в границах первого выпуска выше.
 
 ## `DEC-013` — первый выпуск лояльности
 

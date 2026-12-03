@@ -56,6 +56,7 @@ class JdbcClientOnboardingRepository(
                             OnboardingRead.CLUB_DEPOSIT_CONFIG_GET,
                             OnboardingRead.CLUB_OPERATING_REPORTS,
                             OnboardingRead.CLUB_FINANCIAL_REPORTS,
+                            OnboardingRead.CLUB_FINANCIAL_SHIFT,
                             OnboardingRead.CLUB_REPORT_ACCESS_GET,
                             OnboardingRead.CLOSED_CORRECTION_ACCESS_GET,
                             OnboardingRead.CLUB_TEAM_GET,
@@ -148,6 +149,8 @@ class JdbcClientOnboardingRepository(
                         ).financial()
                     OnboardingRead.CLOSED_CORRECTION_ACCESS_GET ->
                         ClubReportAccess(session, required(resourceId), corrections = true).list()
+                    OnboardingRead.CLUB_FINANCIAL_SHIFT ->
+                        ClubFinancialShift(session, required(resourceId)).read(body)
                     OnboardingRead.CLUB_REPORT_ACCESS_GET -> ClubReportAccess(session, required(resourceId)).list()
                     OnboardingRead.PLATFORM_CLIENT_GET -> clients.get(required(resourceId))
                     OnboardingRead.PLATFORM_APPLICATION_SEARCH -> applications.search(null, platform = true, body)
@@ -369,6 +372,11 @@ class JdbcClientOnboardingRepository(
             OnboardingMutation.CLUB_MODULE_SETTINGS_UPDATE ->
                 ClubModuleSettingsOperations(session).update(required(resourceId), body)
             OnboardingMutation.CLUB_FINANCE_UPDATE -> ClubFinanceOperations(session).update(required(resourceId), body)
+            OnboardingMutation.CLUB_FINANCIAL_SHIFT_UPDATE ->
+                ClubFinancialShift(
+                    session,
+                    required(resourceId),
+                ).mutate(body)
             OnboardingMutation.CLUB_ZONE_CREATE, OnboardingMutation.CLUB_ZONE_UPDATE,
             OnboardingMutation.CLUB_ZONE_REMOVE,
             OnboardingMutation.CLUB_HALL_CREATE, OnboardingMutation.CLUB_HALL_UPDATE,
@@ -456,6 +464,12 @@ class JdbcClientOnboardingRepository(
                     command["result_type"] == "prep_submit",
                 )
             "club_finance" -> ClubFinanceOperations(session).get(command.long("result_id"), write = true)
+            "club_financial_shift" ->
+                ClubFinancialShift.replay(
+                    session,
+                    command.long("result_id"),
+                    command.long("client_id"),
+                )
             "club_layout" -> ClubLayoutOperations(session).get(command.long("result_id"), write = true)
             else -> error("Invalid stored command result")
         }

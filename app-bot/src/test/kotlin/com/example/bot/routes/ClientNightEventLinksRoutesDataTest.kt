@@ -92,6 +92,7 @@ open class ClientNightEventLinksRoutesDataTest : ClientOnboardingRoutesTestBase(
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "96"))
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "97"))
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "98"))
+            assertEquals(1, migrateBookingRulesFixture(source, vendor, "99"))
             assertEquals(0, migrateBookingRulesFixture(source, vendor))
             assertEquals("0", source.linkCount())
             assertEquals(

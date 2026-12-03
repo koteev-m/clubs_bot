@@ -11,6 +11,7 @@ import ClubNightDesk from './ClubNightDesk';
 import type { WorkspaceLocation } from './ClubNightWorkspaceViews';
 import ClubSetup from './ClubSetup';
 import BusinessOverview from './BusinessOverview';
+import FinanceShiftWorkspace from './FinanceShiftWorkspace';
 import { RemoteState, Shell } from './OnboardingShared';
 import {
   ClubRequestScopeProvider,
@@ -399,6 +400,7 @@ function Cabinet({
   const [preparation, setPreparation] = useState<PreparationView>();
   const [profile, setProfile] = useState<ClubProfile>();
   const [guestProgramOpen, setGuestProgramOpen] = useState(false);
+  const [financeShiftOpen, setFinanceShiftOpen] = useState(false);
   const client = useRef<string>();
   const remote = useRemote<ClubProfile>(
     credential,
@@ -454,6 +456,22 @@ function Cabinet({
   const trackTableBack = useCallback((handler?: () => void) => { tableBack.current = handler; }, []);
   const managementEntry = clubManager || businessRole === 'BUSINESS_OWNER' || floorSettings;
   const programPermissions = profile?.guestProgramPermissions ?? [];
+  const managesFinanceShift = profile?.permissions.includes('client.club.finance.shift.manage');
+  if (profile && (mode === 'overview' || mode === 'choice') && managesFinanceShift &&
+      (businessRole === 'FINANCE_MANAGER' || financeShiftOpen || !permits('read'))) {
+    const leaveFinanceShift = () => {
+      if (!canLeave()) return;
+      if (financeShiftOpen) setFinanceShiftOpen(false);
+      else (leaveClub ?? back)();
+    };
+    const backLabel = financeShiftOpen ? 'Назад к клубу' : 'Другие кабинеты';
+    return <Shell compact title="Финансовая смена" backDisabled={pending}
+      back={leaveFinanceShift} backLabel={backLabel}>
+      <FinanceShiftWorkspace key={id} credential={credential} clubId={id} clubName={profile.name}
+        back={leaveFinanceShift} backLabel={backLabel} backDisabled={pending}
+        reportDirty={trackDirty} reportPending={trackPending} />
+    </Shell>;
+  }
   if (profile && guestProgramOpen && programPermissions.length > 0) {
     return <Shell title="Гостевая программа" subtitle={profile.name} back={() => setGuestProgramOpen(false)}>
       <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions} />
@@ -461,6 +479,7 @@ function Cabinet({
   }
   if (profile && (mode === 'overview' || mode === 'choice') && permits('read')) {
     const menu = [
+      ...(managesFinanceShift ? [{ label: 'Финансовая смена', run: () => { if (canLeave()) setFinanceShiftOpen(true); } }] : []),
       ...(!managementEntry && permits('team.manage') ? [{ label: 'Команда клуба', run: () => safeOpen('managers') }] : []),
       ...(!managementEntry && permits('analytics.read') ? [{ label: 'Операционные показатели', run: () => safeOpen('operational-reports') }] : []),
       ...(programPermissions.length > 0 ? [{ label: 'Гостевая программа', run: () => { if (canLeave()) setGuestProgramOpen(true); } }] : []),

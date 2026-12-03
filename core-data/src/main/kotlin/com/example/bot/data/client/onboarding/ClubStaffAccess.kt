@@ -81,10 +81,12 @@ internal fun OnboardingSession.profilePermissions(
             ASSIGN_CLUB_MANAGER,
             REVOKE_CLUB_MANAGER,
         )
-    return (visible + targetManagerProfilePermissions.sorted()).distinct().filter {
-        it in effective &&
-            (it != MANAGE_TEAM || (!businessClub(clientId, clubId) && ClubStaffAccess(this).owns(clubId)))
-    }
+    val granted =
+        (visible + targetManagerProfilePermissions.sorted()).distinct().filter {
+            it in effective &&
+                (it != MANAGE_TEAM || (!businessClub(clientId, clubId) && ClubStaffAccess(this).owns(clubId)))
+        }
+    return if (hasFinancialShiftAssignment(clientId, clubId)) granted + MANAGE_FINANCIAL_SHIFT else granted
 }
 
 /** Assignment metadata never authorizes a request; the exact current grants do. */

@@ -85,6 +85,11 @@ private fun Route.clientApplicationEndpoints(api: OnboardingHttp) {
     get("/clubs/{id}/business-overview") { api.read(call, OnboardingRead.CLUB_BUSINESS_OVERVIEW, "id") }
     get("/clubs/{id}/finance/template") { api.read(call, OnboardingRead.CLUB_FINANCE_GET, "id") }
     post("/clubs/{id}/finance/template") { api.mutate(call, OnboardingMutation.CLUB_FINANCE_UPDATE, "id") }
+    get("/clubs/{id}/finance/shifts") { api.read(call, OnboardingRead.CLUB_FINANCIAL_SHIFT, "id") }
+    get("/clubs/{id}/finance/shifts/{nightId}") {
+        api.read(call, OnboardingRead.CLUB_FINANCIAL_SHIFT, "id", pathIds = listOf("nightId"))
+    }
+    post("/clubs/{id}/finance/shifts") { api.mutate(call, OnboardingMutation.CLUB_FINANCIAL_SHIFT_UPDATE, "id") }
     get("/clubs/{id}/booking-rules") { api.read(call, OnboardingRead.CLUB_BOOKING_RULES_GET, "id") }
     patch("/clubs/{id}/booking-rules") { api.mutate(call, OnboardingMutation.CLUB_BOOKING_RULES_UPDATE, "id") }
     get("/clubs/{id}/calendar") { api.read(call, OnboardingRead.CLUB_CALENDAR_GET, "id") }
