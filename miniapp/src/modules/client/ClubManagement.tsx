@@ -1,13 +1,13 @@
-import { AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart3, ChevronRight, ClipboardList, Map, Settings, Store, Users, Wallet } from 'lucide-react';
+import { AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart3, ChevronRight, ClipboardList, Image, Map, Settings, Store, Users, Wallet } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { businessRoleNames, type ClubProfile } from './onboarding.types';
 import type { Section } from './ClubCabinet';
 
 type Row = { section: Section; title: string; hint?: string; icon: ReactNode };
 
-export default function ClubManagement({ profile, open, back, busy, guestProgram }: {
+export default function ClubManagement({ profile, open, back, busy, guestProgram, showcase }: {
   profile: ClubProfile; open: (section: Section) => void; back: () => void;
-  busy: boolean; guestProgram?: () => void;
+  busy: boolean; guestProgram?: () => void; showcase?: () => void;
 }) {
   const can = (code: string) => profile.permissions.includes('client.club.' + code);
   const role = profile.businessRole;
@@ -61,11 +61,18 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
       </details>
     </header>
     <h2>Управление клубом</h2>
-    {main.length > 0 && <nav aria-label="Управление клубом" className="club-ux-main">{main.map(row)}</nav>}
+    {(main.length > 0 || showcase) && <nav aria-label="Управление клубом" className="club-ux-main">
+      {main.map(row)}
+      {showcase && <button type="button" disabled={busy} className="club-ux-row" onClick={showcase}>
+        <span className="club-ux-icon" aria-hidden="true"><Image /></span>
+        <span><strong>Оформление клуба</strong><small>Логотип, обложка и фотографии</small></span>
+        <ChevronRight className="club-ux-chevron" aria-hidden="true" />
+      </button>}
+    </nav>}
     {settings.length > 0 && <nav aria-label="Настройки заведения" className="club-ux-settings">
       <h3>Настройки заведения</h3>
       {settings.map(row)}
     </nav>}
-    {!main.length && !settings.length && <p>Разделы настройки пока не делегированы.</p>}
+    {!main.length && !settings.length && !showcase && <p>Разделы настройки пока не делегированы.</p>}
   </section>;
 }

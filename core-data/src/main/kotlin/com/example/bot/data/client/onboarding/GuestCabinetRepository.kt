@@ -27,6 +27,8 @@ class GuestCabinetRepository(
     private val allowedTelegramIds: Set<Long>? = null,
     private val publication: GuestPublication = GuestPublication(setOfNotNull(publishedClubId), allowedTelegramIds),
 ) {
+    val showcase = GuestShowcaseAccess(dataSource, publication, clock, dispatcher)
+
     fun requireGuestAccess(actor: OnboardingActor) {
         if (!publication.accepts(actor)) fail("not_found")
     }
@@ -128,6 +130,7 @@ class GuestCabinetRepository(
                 put("paymentMode", "NONE")
                 put("supportReady", supportReady())
                 put("loyaltyAvailable", GuestVisitHistory(this@inClub).loyaltyAvailable())
+                ShowcaseRecords(sql, ShowcaseScope(clubId)).clubView()?.let { put("media", it) }
                 put("nights", JsonArray(nightViews()))
                 put("bookings", JsonArray(bookings))
             }
@@ -141,7 +144,7 @@ class GuestCabinetRepository(
         inClub(actor, clubId) {
             val night = night(nightId)
             buildJsonObject {
-                put("night", night.view())
+                put("night", showcaseNight(night))
                 put("halls", JsonArray(halls(night)))
             }
         }
@@ -309,26 +312,46 @@ internal class GuestCabinetSession(
 
     fun supportReady(): Boolean = sql.supportAccessPresent() && sql.hasSupportTeam(clubId, now)
 
-    fun night(id: Long): GuestNight =
+    fun night(
+        id: Long,
+        lockEvent: Boolean = true,
+    ): GuestNight =
         sql
             .row(NIGHTS + " AND n.id=?", clubId, timezone, id)
-            ?.let(::verifiedNight) ?: fail("not_found")
+            ?.let { verifiedNight(it, lockEvent) } ?: fail("not_found")
 
     fun nightViews(): List<JsonObject> =
         sql
             .rows(NIGHTS + " AND n.end_at>? ORDER BY n.start_at", clubId, timezone, now)
             .asSequence()
-            .mapNotNull(::verifiedNight)
+            .mapNotNull { verifiedNight(it, lockEvent = true) }
             .filter { it.cutoffAt > now && halls(it).any { hall -> hall.hasAvailableTables() } }
             .take(HOME_NIGHT_LIMIT)
-            .map(GuestNight::view)
+            .map(::showcaseNight)
             .toList()
 
-    private fun verifiedNight(row: DbRow): GuestNight? {
+    fun showcaseNight(night: GuestNight): JsonObject {
+        val original = night.view()
+        val records = ShowcaseRecords(sql, ShowcaseScope(clubId, night.id))
+        val content = (if (night.end > now) records.published() else null) ?: return original
+        return buildJsonObject {
+            original.forEach { (key, value) -> put(key, value) }
+            content.title?.let { put("title", it) }
+            content.description?.let { put("description", it) }
+            content.poster?.let { poster ->
+                records.assets()[poster.assetId]?.let { put("poster", it.view(records.scope.guestPath, poster)) }
+            }
+        }
+    }
+
+    private fun verifiedNight(
+        row: DbRow,
+        lockEvent: Boolean,
+    ): GuestNight? {
         val eventId = row.long("event_id")
         val night =
             sql
-                .lockLinkedCanonicalNight(clubId, eventId, timezone)
+                .verifiedLinkedCanonicalNight(clubId, eventId, timezone, lockEvent)
                 ?.takeIf { it.id == row.long("id") } ?: return null
         return GuestNight(
             ClubWorkingNight(session, clubId, eventId, night),

@@ -5,12 +5,13 @@ import { businessDate, minimum, nightHours } from './guest-format';
 import { loadPlan, type Floor, type Hall, type Table } from './guest-api';
 
 export function GuestFloor({
-  floor, root, credential, busy, onSelect,
+  floor, root, credential, busy, onSelect, showNightHeading = true,
 }: {
   floor: Floor;
   root: string;
   credential: string;
   busy: boolean;
+  showNightHeading?: boolean;
   onSelect: (table: Table) => void;
 }) {
   const [selectedHall, selectHall] = useState('');
@@ -19,10 +20,10 @@ export function GuestFloor({
   const canShowMap = Boolean(hall?.plan && hall.tables.some(hasCoordinates));
   const showMap = canShowMap && useMap;
   return <section className="gc-card gc-floor">
-    <header className="gc-floor-heading">
+    {showNightHeading ? <header className="gc-floor-heading">
       <h2>{floor.night.title || businessDate(floor.night.businessDate)}</h2>
       <p className="gc-muted">{nightHours(floor.night)}</p>
-    </header>
+    </header> : <h2>Столы</h2>}
     {floor.halls.length > 1 && <fieldset className="gc-hall-choice">
       <legend>Выберите зал</legend>
       <div>

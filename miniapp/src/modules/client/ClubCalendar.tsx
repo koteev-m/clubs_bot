@@ -1,4 +1,5 @@
 import TableDepositSettings from './TableDepositSettings';
+import ClubShowcaseEditor from './ClubShowcaseEditor';
 import { RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { authorityLost, errorMessage, OnboardingError } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
@@ -104,11 +105,13 @@ function CalendarPreview({
   heading,
   edit,
   deposit,
+  showcase,
 }: {
   view: CalendarView;
   heading: RefObject<HTMLHeadingElement>;
   edit: (date: string) => void;
   deposit: (night: string) => void;
+  showcase?: (night: string) => void;
 }) {
   return (
     <section className="po-card ob-card cc-preview">
@@ -152,6 +155,9 @@ function CalendarPreview({
               </p>
               {view.canManageDeposits && night.nightId && (
                 <button type="button" className="ob-button" onClick={() => deposit(night.nightId!)}>Условия депозитов</button>
+              )}
+              {showcase && night.nightId && (
+                <button type="button" className="ob-button" onClick={() => showcase(night.nightId!)}>Оформление ночи</button>
               )}
               {view.canWrite && (
                 <button
@@ -216,6 +222,7 @@ function ClubCalendarSession({
   reportPending,
 }: Props) {
   const [depositNight, setDepositNight] = useState<string>();
+  const [showcaseNight, setShowcaseNight] = useState<string>();
   const path = '/api/client/clubs/' + id + '/calendar';
   const authority = useRef(false);
   const confirmed = useRef<CalendarView>();
@@ -292,7 +299,8 @@ function ClubCalendarSession({
   const tabsId = useId();
   const changes = base && draft ? calendarChanges(base, draft) : undefined;
   const dirty = changes ? hasChanges(changes) : false;
-  const leave = useUnsavedChanges(dirty || command.blocked, reportDirty);
+  const editorOpen = Boolean(showcaseNight && latest?.canWrite);
+  const leave = useUnsavedChanges(dirty || command.blocked, editorOpen ? undefined : reportDirty);
 
   useEffect(() => {
     const next = remote.data;
@@ -578,6 +586,10 @@ function ClubCalendarSession({
 
   if (depositNight) return <TableDepositSettings credential={credential} club={id} initialNight={depositNight}
     back={() => setDepositNight(undefined)} />;
+  if (showcaseNight && view?.canWrite) return <ClubShowcaseEditor
+    credential={credential} clubId={id} initialNightId={showcaseNight}
+    initialNightDate={view.nights.find((night) => night.nightId === showcaseNight)?.businessDate}
+    back={() => setShowcaseNight(undefined)} reportDirty={reportDirty} reportPending={reportPending} />;
   return (
     <Shell
       title="Календарь клуба"
@@ -680,6 +692,9 @@ function ClubCalendarSession({
               view={view}
               heading={previewHeading}
               deposit={(night) => { if (!command.blocked && leave()) setDepositNight(night); }}
+              showcase={view.canWrite && !blocked && !writeDenied ? (night) => {
+                if (leave()) setShowcaseNight(night);
+              } : undefined}
               edit={(date) => {
                 setSelectedDate(date);
                 setArea('special');

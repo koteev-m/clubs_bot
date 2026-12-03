@@ -1,12 +1,14 @@
 package com.example.bot.routes
 
 import com.example.bot.clubs.InMemoryClubsRepository
+import com.example.bot.data.client.ClientWorkSessions
 import com.example.bot.data.client.JdbcClientContextRepository
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
 import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
+import com.example.bot.data.client.onboarding.ShowcaseRepository
 import com.example.bot.data.music.GuestMusicRepository
 import com.example.bot.data.music.MusicAssetRepositoryImpl
 import com.example.bot.data.privacy.JdbcLegacyClubAccess
@@ -156,6 +158,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         allowedTelegramIds: Set<Long>? = null,
         publication: GuestPublication =
             GuestPublication(setOfNotNull(fixture.club.toLong().takeIf { enabled }), allowedTelegramIds),
+        showcase: Boolean = false,
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) = testApplication {
         application {
@@ -239,7 +242,9 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                 ),
                 "synthetic_bot",
                 OWNER,
+                workSessions = if (showcase) ClientWorkSessions(source) else null,
             ) { TEST_BOT_TOKEN }
+            if (showcase) showcaseRoutes(ShowcaseRepository(source))
         }
         block()
     }

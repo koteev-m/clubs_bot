@@ -33,7 +33,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                     source.connection.use {
                         if (it.metaData.databaseProductName == "PostgreSQL") "postgresql" else "h2"
                     }
-                assertEquals(1, migrateBookingRulesFixture(source, dialect))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "99"))
                 assertEquals(before, source.scalar("SELECT COUNT(*) FROM client_commands"))
                 val client = source.scalar("SELECT client_id FROM client_clubs WHERE club_id=$club")
                 val actor = source.scalar("SELECT id FROM users WHERE telegram_user_id=$RECIPIENT")
@@ -42,6 +42,8 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                         "result_type,result_id,client_id,created_at) VALUES ($actor,'platform'," +
                         "'${"1".repeat(64)}','${"2".repeat(64)}','club_financial_shift',1,$client,CURRENT_TIMESTAMP)",
                 )
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "100"))
+                assertEquals(0, migrateBookingRulesFixture(source, dialect))
                 assertEquals(
                     "1",
                     source.scalar("SELECT COUNT(*) FROM client_commands WHERE result_type='club_financial_shift'"),

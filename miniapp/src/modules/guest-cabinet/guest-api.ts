@@ -8,6 +8,20 @@ export interface GuestDirectory {
   clubs: { id: string; name: string; address: string | null }[];
 }
 
+export interface GuestImageRef {
+  url: string;
+  width: number;
+  height: number;
+  alt: string;
+  focusX?: number | null;
+  focusY?: number | null;
+}
+
+export interface GuestImagePair {
+  preview: GuestImageRef;
+  full: GuestImageRef;
+}
+
 export interface Night {
   id: string;
   businessDate: string;
@@ -16,6 +30,8 @@ export interface Night {
   startsAt: string;
   endsAt: string;
   cutoffAt: string;
+  description?: string | null;
+  poster?: GuestImagePair | null;
 }
 
 export interface Booking {
@@ -59,6 +75,11 @@ export interface Home {
   retentionMinutes: number;
   nights: Night[];
   bookings: Booking[];
+  media?: {
+    logo?: GuestImageRef | null;
+    cover?: GuestImageRef | null;
+    photos?: GuestImagePair[];
+  } | null;
 }
 
 export interface Table {
@@ -131,6 +152,39 @@ export function loadPlan(credential: string, url: string, signal: AbortSignal) {
     responseType: 'blob',
     headers: { 'X-Telegram-Init-Data': credential },
   }).then(({ data }) => data);
+}
+
+const numericClubId = /^[1-9][0-9]{0,18}(?![\s\S])/;
+const showcaseScope = /^(?:0|[1-9][0-9]{0,18})(?![\s\S])/;
+const showcaseVariant = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:preview|full)(?![\s\S])/;
+
+export interface GuestImageAccess {
+  clubId: string;
+  scopeId: string;
+  credential: string;
+}
+
+export async function loadShowcaseImage(access: GuestImageAccess, path: string, signal: AbortSignal) {
+  const { clubId, scopeId, credential } = access;
+  const prefix = `${guestRoot}/clubs/${clubId}/showcase/${scopeId}/`;
+  if (!numericClubId.test(clubId) || !showcaseScope.test(scopeId) ||
+    !path.startsWith(prefix) || !showcaseVariant.test(path.slice(prefix.length))) {
+    throw new Error('Invalid guest image reference');
+  }
+  const response = await fetch(path, {
+    signal,
+    mode: 'same-origin',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    headers: { 'X-Telegram-Init-Data': credential },
+  });
+  const contentType = response.headers.get('content-type');
+  if (!response.ok || (contentType !== 'image/jpeg' && contentType !== 'image/png' && contentType !== 'image/webp')) {
+    throw new Error('Guest image unavailable');
+  }
+  return response.blob();
 }
 
 export function errorStatus(error: unknown) {
