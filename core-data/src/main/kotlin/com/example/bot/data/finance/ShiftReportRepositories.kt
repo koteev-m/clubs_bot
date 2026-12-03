@@ -2,6 +2,7 @@ package com.example.bot.data.finance
 
 import com.example.bot.data.client.onboarding.ClosedDepositSnapshot
 import com.example.bot.data.client.onboarding.OnboardingSql
+import com.example.bot.data.client.onboarding.isClientFinancialShift
 import com.example.bot.data.client.onboarding.long
 import com.example.bot.data.db.isUniqueViolation
 import com.example.bot.data.db.toOffsetDateTimeUtc
@@ -515,6 +516,7 @@ class ShiftReportRepository(
                     return@newSuspendedTransaction null
                 }
                 val clubId = reportRow[ShiftReportsTable.clubId]
+                if (clientFinancialShift(reportRow)) return@newSuspendedTransaction null
                 val braceletTypeIds = payload.bracelets.map { it.braceletTypeId }
                 ensureBraceletTypesExist(clubId, braceletTypeIds)
 
@@ -613,6 +615,7 @@ class ShiftReportRepository(
                         ?: return@newSuspendedTransaction false
                 val status = ShiftReportStatus.valueOf(reportRow[ShiftReportsTable.status])
                 if (status == ShiftReportStatus.CLOSED) return@newSuspendedTransaction false
+                if (clientFinancialShift(reportRow)) return@newSuspendedTransaction false
                 val clubId = reportRow[ShiftReportsTable.clubId]
                 validatePeople(
                     reportRow[ShiftReportsTable.peopleWomen],
@@ -652,6 +655,12 @@ class ShiftReportRepository(
             }
         }
     }
+
+    private fun org.jetbrains.exposed.sql.Transaction.clientFinancialShift(report: ResultRow): Boolean =
+        OnboardingSql(connection.connection as Connection).isClientFinancialShift(
+            report[ShiftReportsTable.clubId],
+            report[ShiftReportsTable.nightStartUtc].toInstant(),
+        )
 
     suspend fun getDepositHints(
         clubId: Long,

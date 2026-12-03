@@ -809,16 +809,15 @@ class TableDepositRepository(
         nightStartUtc: Instant,
         operation: String,
     ) {
-        val closedShiftExists =
+        val shift =
             ShiftReportsTable
                 .selectAll()
                 .where {
                     (ShiftReportsTable.clubId eq clubId) and
-                        (ShiftReportsTable.nightStartUtc eq nightStartUtc.toOffsetDateTimeUtc()) and
-                        (ShiftReportsTable.status eq ShiftReportStatus.CLOSED.name)
-                }.limit(1)
-                .any()
-        if (closedShiftExists) {
+                        (ShiftReportsTable.nightStartUtc eq nightStartUtc.toOffsetDateTimeUtc())
+                }.forUpdate()
+                .firstOrNull()
+        if (shift?.get(ShiftReportsTable.status) == ShiftReportStatus.CLOSED.name) {
             throw ShiftClosedForDepositMutationException(
                 clubId = clubId,
                 nightStartUtc = nightStartUtc,
