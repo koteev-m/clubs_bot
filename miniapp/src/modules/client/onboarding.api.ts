@@ -17,7 +17,7 @@ export function isFinancialReportDenial(error: unknown, path: string) {
   return (
     error instanceof OnboardingError &&
     [403, 404].includes(error.status) &&
-    /^\/api\/client\/clubs\/[1-9][0-9]*\/operations\/financial-reports$/.test(path)
+    /^\/api\/client\/clubs\/[1-9][0-9]*\/operations\/financial-reports(?:\/[1-9][0-9]*)?$/.test(path)
   );
 }
 

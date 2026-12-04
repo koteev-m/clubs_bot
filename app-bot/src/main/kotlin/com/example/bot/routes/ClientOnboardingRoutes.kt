@@ -121,6 +121,12 @@ private fun Route.clubOperationsEndpoints(api: OnboardingHttp) {
     patch("/clubs/{id}/deposit-configuration") { api.mutate(call, OnboardingMutation.CLUB_DEPOSIT_CONFIG_UPDATE, "id") }
     post("/clubs/{id}/operations/reports") { api.read(call, OnboardingRead.CLUB_OPERATING_REPORTS, "id", body = true) }
     get("/clubs/{id}/operations/financial-reports") { api.read(call, OnboardingRead.CLUB_FINANCIAL_REPORTS, "id") }
+    post("/clubs/{id}/operations/financial-reports") {
+        api.read(call, OnboardingRead.CLUB_FINANCIAL_REPORT_PERIOD, "id", body = true)
+    }
+    get("/clubs/{id}/operations/financial-reports/{reportId}") {
+        api.read(call, OnboardingRead.CLUB_CLOSED_SHIFT_REPORT, "id", pathIds = listOf("reportId"))
+    }
     get(
         "/clubs/{id}/operations/financial-report-access",
     ) { api.read(call, OnboardingRead.CLUB_REPORT_ACCESS_GET, "id") }

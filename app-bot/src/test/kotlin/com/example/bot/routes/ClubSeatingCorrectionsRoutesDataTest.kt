@@ -221,6 +221,15 @@ open class ClubSeatingCorrectionsRoutesDataTest : ClubNightDeskFixture() {
                 val view = ok(desk.path, THIRD_MANAGER).getValue("closedDeposits").jsonObject
                 assertEquals("310000", view.getValue("original").jsonObject.string("amountMinor"))
                 assertEquals("3000000", view.getValue("current").jsonObject.string("amountMinor"))
+                val reportsPath = desk.path + "/financial-reports"
+                val financial = ok(reportsPath, RECIPIENT, obj("period" to "week")).getValue("totals").jsonObject
+                assertEquals("1", financial.string("closedCount"))
+                assertEquals("310000", financial.string("originalReceiptsMinor"))
+                assertEquals("3000000", financial.string("currentReceiptsMinor"))
+                assertEquals("0", financial.string("revenueMinor"))
+                val detail = ok("$reportsPath/$shift", RECIPIENT).getValue("report").jsonObject
+                assertEquals("310000", detail.string("originalReceiptsMinor"))
+                assertEquals("3000000", detail.string("currentReceiptsMinor"))
                 val revoke = JsonObject(grant + obj("expectedVersion" to "2") + ("active" to JsonPrimitive(false)))
                 ok(path, RECIPIENT, revoke, io.ktor.http.HttpMethod.Patch)
                 val version = source.scalar("SELECT id FROM client_seating_corrections")

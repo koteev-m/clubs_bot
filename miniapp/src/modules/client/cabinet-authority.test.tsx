@@ -376,6 +376,7 @@ it('shows verified owner metrics and closed reports only under the reports capab
           permissions: [
             'client.club.read',
             'client.club.reports.read',
+            'client.club.operations.financial_reports.read',
             'client.staff.assign.club_manager',
           ],
           availableActions: [],
@@ -388,15 +389,24 @@ it('shows verified owner metrics and closed reports only under the reports capab
             { businessDate: '2026-11-24', bookings: null, checkins: null },
             { businessDate: '2026-11-23', bookings: 0, checkins: 0 },
           ],
-          reports: [
-            {
-              nightStart: '2026-11-25T20:30Z',
-              closedAt: '2026-11-26T04:00Z',
-              people: 10,
-              totalRevenueMinor: '900719925474099123',
-            },
-          ],
+          reports: [],
         });
+      if (String(path).endsWith('/operations/financial-reports')) {
+        const amounts = {
+          people: 10,
+          revenueMinor: '900719925474099123',
+          originalReceiptsMinor: '10000',
+          currentReceiptsMinor: '15000',
+        };
+        return reply({
+          clubId: '42',
+          from: '2026-11-21',
+          to: '2026-11-27',
+          timezone: 'Europe/Moscow',
+          totals: { ...amounts, closedCount: 1, originalReceiptsKnown: 1, currentReceiptsKnown: 1 },
+          reports: [{ ...amounts, id: '27', businessDate: '2026-11-25', closedAt: '2026-11-26T04:00Z' }],
+        });
+      }
       if (String(path).endsWith('/calendar')) return reply(calendar);
       return reply({}, 404);
     });
@@ -405,7 +415,10 @@ it('shows verified owner metrics and closed reports only under the reports capab
   expect(screen.getByText('Данные о бронях и посещениях недоступны.')).toBeTruthy();
   expect(screen.getAllByText('Отметки о входе: 0')).toHaveLength(1);
   expect(
-    screen.getByText(/Итоговая выручка/).textContent?.replace(/\s/g, ''),
+    screen.getAllByRole('region', { name: 'Финансовые показатели' }),
+  ).toHaveLength(1);
+  expect(
+    (await screen.findAllByText(/1,23/)).map((element) => element.textContent?.replace(/\s/g, '')),
   ).toContain('9007199254740991,23₽');
   expect(screen.getByRole('button', { name: 'Управляющие' })).toBeTruthy();
   expect(
