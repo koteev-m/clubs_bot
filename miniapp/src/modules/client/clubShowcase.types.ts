@@ -1,4 +1,5 @@
 import { OnboardingError } from './onboarding.api';
+import type { Home } from '../guest-cabinet/guest-api';
 
 export interface ShowcaseRef {
   assetId: string;
@@ -20,6 +21,7 @@ export interface ShowcaseAsset {
 
 export interface ShowcaseDraft {
   logo?: ShowcaseRef | null;
+  logoPresentation?: NonNullable<Home['media']>['logoPresentation'];
   cover?: ShowcaseRef | null;
   photos: ShowcaseRef[];
   poster?: ShowcaseRef | null;
@@ -79,7 +81,12 @@ export function canonicalDraft(draft: ShowcaseDraft, night: boolean): ShowcaseDr
       poster: ref(draft.poster),
       photos: [],
     }
-    : { logo: ref(draft.logo), cover: ref(draft.cover), photos: draft.photos.map((photo) => ref(photo)!) };
+    : {
+      logo: ref(draft.logo),
+      logoPresentation: draft.logoPresentation ?? 'MARK_AND_NAME',
+      cover: ref(draft.cover),
+      photos: draft.photos.map((photo) => ref(photo)!),
+    };
 }
 
 export function checkShowcaseSnapshot(received: ShowcaseSnapshot, nightId?: string) {

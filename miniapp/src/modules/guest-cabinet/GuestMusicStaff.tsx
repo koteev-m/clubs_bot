@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
+import { FilePickerInput, fileUploadPaused, useFileUploadReady } from '../../shared/ui/FilePickerInput';
+import { commandKey } from '../../shared/api/commandKey';
 import { errorStatus, guestApi, guestError } from './guest-api';
 import { musicPath, nightLabel, ReleaseCard, type MusicContext, type MusicWorkspace, type Release } from './GuestMusic';
 
@@ -15,6 +17,7 @@ function MusicWorkspaceView({ clubId, credential }: MusicContext) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const uploadReady = useFileUploadReady();
   const mutating = useRef(false);
   const [newDraft, showForm] = useState(false);
   const [title, setTitle] = useState('');
@@ -53,7 +56,7 @@ function MusicWorkspaceView({ clubId, credential }: MusicContext) {
   const create = () => change(async () => {
     const draft = { title: title.trim(), artist: artist.trim(), type, nightId: night || null };
     const json = JSON.stringify(draft);
-    if (creation.current?.json !== json) creation.current = { json, key: crypto.randomUUID() };
+    if (creation.current?.json !== json) creation.current = { json, key: commandKey() };
     await request<Release>(base, { method: 'POST', data: draft, key: creation.current.key });
     creation.current = undefined; showForm(false); setTitle(''); setArtist(''); setNight(''); setCursor(null);
     retry(n => n + 1);
@@ -79,13 +82,19 @@ function MusicWorkspaceView({ clubId, credential }: MusicContext) {
       {workspace.catalogue.items.map(item => <ReleaseCard key={item.id} item={item} base={base} credential={credential}
         selected={selected === item.id} listen={() => select(item.id)}>
         <MusicReleaseEditor key={item.id + '/' + item.revision} item={item} workspace={workspace} busy={busy}
-          upload={(kind, file) => change(async () => {
-            const data = new FormData(); data.set('file', file);
-            const result = await axios.post<Release>(base + '/' + item.id + '/' + kind + '?revision=' + item.revision, data, {
-              headers: { 'X-Telegram-Init-Data': credential }, timeout: 300_000,
+          upload={async (kind, file) => {
+            if (!uploadReady()) {
+              setError(fileUploadPaused);
+              return;
+            }
+            await change(async () => {
+              const data = new FormData(); data.set('file', file);
+              const result = await axios.post<Release>(base + '/' + item.id + '/' + kind + '?revision=' + item.revision, data, {
+                headers: { 'X-Telegram-Init-Data': credential }, timeout: 300_000,
+              });
+              updated(result.data);
             });
-            updated(result.data);
-          })}
+          }}
           publish={confirmed => change(async () => updated(await request<Release>(base + '/' + item.id + '/publication', {
             method: 'POST', data: { revision: item.revision, publish: !item.published, rightsConfirmed: confirmed },
           })))} />
@@ -105,12 +114,12 @@ function MusicReleaseEditor({ item, workspace, busy, upload, publish }: {
     <strong>{item.published ? 'Опубликовано' : 'Черновик'}</strong>
     {workspace.upload && !item.published && <>
       <label>{item.hasAudio ? 'Заменить аудио' : 'Добавить аудио'} · до 50 МБ
-        <input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg" disabled={busy} onChange={e => {
-          const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload('audio', file);
+        <FilePickerInput accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg" disabled={busy} onFiles={([file]) => {
+          if (file) void upload('audio', file);
         }} /></label>
       <label>{item.hasCover ? 'Заменить обложку' : 'Добавить обложку'} · до 5 МБ
-        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e => {
-          const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload('cover', file);
+        <FilePickerInput accept="image/jpeg,image/png,image/webp" disabled={busy} onFiles={([file]) => {
+          if (file) void upload('cover', file);
         }} /></label>
     </>}
     {workspace.publish && (item.published ?

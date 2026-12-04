@@ -78,6 +78,7 @@ export interface Home {
   bookings: Booking[];
   media?: {
     logo?: GuestImageRef | null;
+    logoPresentation?: 'MARK_AND_NAME' | 'WORDMARK';
     cover?: GuestImageRef | null;
     photos?: GuestImagePair[];
   } | null;

@@ -69,9 +69,10 @@ async function screenshots(page: Page, name: string, fullPage = false) {
   if (top !== null) await page.evaluate((position) => window.scrollTo(0, position), top);
 }
 
-async function mockGuest(page: Page, mode: 'media' | 'empty' | 'fail' | 'title-only') {
+async function mockGuest(page: Page, mode: 'media' | 'empty' | 'fail' | 'title-only' | 'wordmark') {
   let holds = 0;
   let coverFails = false;
+  let logoFails = false;
   const requestedImages: string[] = [];
   const nights = [firstNight, secondNight].map((night) => ({
     ...night,
@@ -96,7 +97,7 @@ async function mockGuest(page: Page, mode: 'media' | 'empty' | 'fail' | 'title-o
         guests: 2, upcoming: true, zoneName: null, minDeposit: '6000', receivedMinor: '0',
       }] : [],
       media: mode === 'empty' || mode === 'title-only' ? null : {
-        logo, cover, photos: [photo, secondPhoto],
+        logo, logoPresentation: mode === 'wordmark' ? 'WORDMARK' : undefined, cover, photos: [photo, secondPhoto],
       },
     } });
     if (path.startsWith('/api/guest-cabinet-invitations/')) return route.fulfill({ json: { invitations: [] } });
@@ -123,13 +124,43 @@ async function mockGuest(page: Page, mode: 'media' | 'empty' | 'fail' | 'title-o
     if (fixture) {
       expect(url.search).toBe('');
       requestedImages.push(path);
-      if (mode === 'fail' || (coverFails && path === cover.url)) return route.fulfill({ status: 404, json: { code: 'not_found' } });
-      const bytes = await readFile(new URL('../prototypes/guest-showcase/media/' + fixture, import.meta.url));
+      if (mode === 'fail' || (coverFails && path === cover.url) || (logoFails && path === logo.url))
+        return route.fulfill({ status: 404, json: { code: 'not_found' } });
+      const image = mode === 'wordmark' && path === logo.url ? 'frequency-preview.webp' : fixture;
+      const bytes = await readFile(new URL('../prototypes/guest-showcase/media/' + image, import.meta.url));
       return route.fulfill({ body: bytes, contentType: 'image/webp', headers: { 'Cache-Control': 'no-store' } });
     }
     return route.fulfill({ status: 404, json: { code: 'not_found' } });
   });
-  return { holdCount: () => holds, requestedImages, failCover: () => { coverFails = true; } };
+  return {
+    holdCount: () => holds, requestedImages,
+    failCover: () => { coverFails = true; },
+    failLogo: () => { logoFails = true; },
+  };
+}
+
+for (const [width, theme] of [[320, 'light'], [390, 'dark']] as const) {
+  test(`published wordmark is proportionate and falls back to the club name at ${width} px in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 790 });
+    await page.addInitScript((value) => localStorage.setItem('clubs.guest.1.11.theme', value), theme);
+    const api = await mockGuest(page, 'wordmark');
+    await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
+    const mark = page.locator('img.gs-wordmark');
+    const heading = page.getByRole('heading', { name: 'Контур' });
+    await expect(page.locator('.gc-shell')).toHaveAttribute('data-theme', theme);
+    await expect(mark).toBeVisible();
+    expect(await mark.evaluate(async (image: HTMLImageElement) => {
+      await image.decode();
+      const rect = image.getBoundingClientRect();
+      return Math.abs(rect.width / rect.height - image.naturalWidth / image.naturalHeight);
+    })).toBeLessThan(.05);
+    await expect(heading).toHaveCSS('position', 'absolute');
+    api.failLogo();
+    await page.reload();
+    await expect(mark).toHaveCount(0);
+    await expect(heading).toHaveCSS('position', 'static');
+    await expect(heading).toBeVisible();
+  });
 }
 
 for (const width of [320, 390]) {

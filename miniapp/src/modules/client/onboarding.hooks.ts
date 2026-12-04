@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OnboardingError, onboardingRequest } from './onboarding.api';
 import { useClubRequestScope } from './clubRequestScope';
+import { commandKey } from '../../shared/api/commandKey';
 
 export function useRemote<T>(
   credential: string,
@@ -164,9 +165,11 @@ export function useCommand<T>(
   {
     onError,
     preserveUnknownOnRetryFailure = false,
+    canSend,
   }: {
     onError?: (error: unknown) => void;
     preserveUnknownOnRetryFailure?: boolean;
+    canSend?: (body: object) => boolean;
   } = {},
 ) {
   const scope = useClubRequestScope();
@@ -201,7 +204,7 @@ export function useCommand<T>(
     };
   }, [credential]);
   const execute = async (command: PendingCommand<T>) => {
-    if (executing.current) return;
+    if (executing.current || canSend?.(command.body) === false) return;
     executing.current = true;
     const controller = lifetime.current;
     const commandSequence = sequence.current.value;
@@ -229,7 +232,6 @@ export function useCommand<T>(
       });
       responseReceived = true;
       if (!current()) return;
-      if (!preserveUnknownOnRetryFailure) pending.current = null;
       const accepted = command.onSuccess(result);
       const unknown =
         preserveUnknownOnRetryFailure &&
@@ -330,12 +332,12 @@ export function useCommand<T>(
       onSuccess: (data: T) => void | boolean,
       method = 'POST',
     ) {
-      if (pending.current || state.saving) return;
+      if (pending.current || state.saving || canSend?.(body) === false) return;
       const command = {
         path,
         body,
         method,
-        key: crypto.randomUUID(),
+        key: commandKey(),
         onSuccess,
       };
       pending.current = command;

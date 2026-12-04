@@ -63,7 +63,8 @@ export default function ClubShowcasePreview({ access, snapshot, draft, assets, b
               enhanced={Boolean(draft.poster || summary)} picture={render(draft.poster, 'gs-preview')} />
         : <>
           <header className="gc-header">
-            <ShowcaseClubHeading title={snapshot.club.name} logo={render(draft.logo, 'gs-logo', 'logo')} />
+            <ShowcaseClubHeading title={snapshot.club.name}
+              logo={render(draft.logo, draft.logoPresentation === 'WORDMARK' ? 'gs-wordmark' : 'gs-logo', 'logo')} />
             {snapshot.club.description?.trim() && <div className="gc-club-info">
               <ShowcaseClubDescription text={snapshot.club.description.trim()} />
             </div>}

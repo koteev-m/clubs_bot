@@ -15,6 +15,7 @@ import ClientAccess from '../modules/client/ClientAccess';
 import { readClientEntry } from '../modules/client/clientEntry';
 import { useTelegram } from './providers/TelegramProvider';
 import CabinetEntry from './CabinetEntry';
+import { FilePickerSession } from '../shared/ui/FilePickerInput';
 
 const GuestCabinet = lazy(() => import('../modules/guest-cabinet/GuestCabinet'));
 const guestStart = /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_i_[0-9a-f]{32})?)$/;
@@ -146,10 +147,12 @@ export default function App() {
  * Root application component deciding between Guest and Entry modes.
  */
 function ExistingApp() {
-  const { initData } = useInitData();
+  const { initData, isCredentialCurrent } = useInitData();
   const [installedInitData, setInstalledInitData] = useState<string | null>(
     null,
   );
+  const lastCredential = useRef('');
+  if (initData && installedInitData === initData) lastCredential.current = initData;
   const mode = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const value = params.get('mode');
@@ -174,7 +177,11 @@ function ExistingApp() {
     return <MyNights />;
   }
   if (mode === 'admin') {
-    return <AdminShell />;
+    const ready = Boolean(initData) && installedInitData === initData;
+    if (!lastCredential.current && initData && !ready) return <main aria-busy="true" />;
+    return <FilePickerSession.Provider value={{ ready, isCurrent: () => ready && isCredentialCurrent(initData) }}>
+      <AdminShell key={lastCredential.current} />
+    </FilePickerSession.Provider>;
   }
   if (mode === 'support' || mode === 'guest-support') {
     if (installedInitData !== initData) {

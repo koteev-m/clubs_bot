@@ -240,9 +240,14 @@ test('mobile editor places saved physical tables and keeps the original command 
     hall.tables.every((table) => table.x === null && table.y === null),
   ).toBe(true);
   expect(writes.map(({ method }) => method)).toEqual(['POST']);
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'hall.png', mimeType: 'image/png', buffer: png });
+  const planPicker = page.locator('input[type=file]');
+  const choosingPlan = page.waitForEvent('filechooser');
+  await planPicker.tap();
+  const nativePlan = await choosingPlan;
+  await nativePlan.setFiles([]);
+  await expect(planPicker).toBeEnabled();
+  expect(uploads).toBe(0);
+  await planPicker.setInputFiles({ name: 'hall.png', mimeType: 'image/png', buffer: png });
   const stage = page.getByTestId('hall-plan-stage');
   await expect
     .poll(() =>

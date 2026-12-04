@@ -193,7 +193,8 @@ test('manager reaches the four programme tools from the club cabinet', async ({ 
   };
   const staff = '/api/guest-program/staff/clubs/1';
   const inviteStaff = '/api/guest-cabinet-invitations/staff/clubs/1';
-  let release = { ...track, published: false, hasCover: false, hasAudio: true };
+  let release = { ...track, published: false, hasCover: false, hasAudio: false };
+  let coverUploads = 0;
   let voided = false;
   let launchDate = '2026-11-01';
   await page.route('**/api/**', (route) => {
@@ -211,9 +212,15 @@ test('manager reaches the four programme tools from the club cabinet', async ({ 
       case music + '/staff/22/cover': {
         if (req.method() === 'GET') return route.fulfill({ status: 404 });
         expect(req.headers()['content-type']).toMatch(/^multipart\/form-data/);
+        coverUploads++;
+        if (coverUploads === 1) return route.fulfill({ status: 415, json: { code: 'invalid_file' } });
         release = { ...release, hasCover: true };
         return route.fulfill({ json: release });
       }
+      case music + '/staff/22/audio':
+        expect(req.headers()['content-type']).toMatch(/^multipart\/form-data/);
+        release = { ...release, hasAudio: true };
+        return route.fulfill({ json: release });
       case music + '/staff/22/publication':
         expect(req.postDataJSON()).toMatchObject({ publish: true, rightsConfirmed: true });
         release = { ...release, published: true };
@@ -253,7 +260,17 @@ test('manager reaches the four programme tools from the club cabinet', async ({ 
   const tabs = page.getByRole('navigation', { name: 'Настройки гостевой программы' });
   await expect(page.getByText('Черновик', { exact: true })).toBeVisible();
   await screenshot(page, '07-staff-music');
-  await page.getByLabel(/Добавить обложку/).setInputFiles({ name: 'sample.png', mimeType: 'image/png', buffer: await sampleCover(page) });
+  await page.getByLabel(/Добавить аудио/).setInputFiles({
+    name: 'synthetic.mp3', mimeType: 'audio/mpeg', buffer: readFileSync(new URL('./fixtures/guest-program-silent.mp3', import.meta.url)),
+  });
+  await expect(page.getByLabel(/Заменить аудио/)).toBeEnabled();
+  const cover = page.getByLabel(/Добавить обложку/);
+  const file = { name: 'sample.png', mimeType: 'image/png', buffer: await sampleCover(page) };
+  await cover.setInputFiles(file);
+  await expect(page.getByRole('alert')).toContainText('Этот формат файла не поддерживается.');
+  await expect(cover).toBeEnabled();
+  await cover.setInputFiles(file);
+  await expect(page.getByLabel(/Заменить обложку/)).toBeEnabled();
   await page.getByRole('checkbox', { name: /Подтверждаю права/ }).check();
   await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await expect(page.getByText('Опубликовано', { exact: true })).toBeVisible();

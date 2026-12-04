@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTelegram } from '../../../app/providers/TelegramProvider';
 
 export interface InitDataInfo {
@@ -14,8 +14,12 @@ const sdkRestoreIntervalMs = 50;
 const foregroundBurstMs = 50;
 
 /** Reads only Telegram's current in-memory credential. Hidden or empty SDK state never supplies a credential. */
-export function useInitData(): InitDataInfo {
+export function useInitData() {
   const webApp = useTelegram();
+  const isCredentialCurrent = useCallback(
+    (credential: string) => Boolean(credential) && !document.hidden && webApp.initData === credential,
+    [webApp],
+  );
   const [info, setInfo] = useState<InitDataInfo>(() => ({
     initData: document.hidden ? '' : webApp.initData || '',
     platform: webApp.platform,
@@ -86,5 +90,5 @@ export function useInitData(): InitDataInfo {
     };
   }, [webApp]);
 
-  return info;
+  return { ...info, isCredentialCurrent };
 }

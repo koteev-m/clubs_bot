@@ -2,10 +2,11 @@ import { Images } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 export function photoReportDate(eventDate: string) {
-  if (!eventDate) return 'Дата не указана';
+  const date = new Date(eventDate + 'T00:00:00Z');
+  if (!Number.isFinite(date.getTime())) return 'Дата не указана';
   return new Intl.DateTimeFormat('ru-RU', {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
-  }).format(new Date(eventDate + 'T00:00:00Z'));
+  }).format(date);
 }
 
 export default function GuestPhotoReportCard({ title, eventDate, photoCount, cover, open }: {
