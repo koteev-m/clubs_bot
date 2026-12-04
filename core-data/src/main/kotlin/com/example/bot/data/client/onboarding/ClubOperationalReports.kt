@@ -5,10 +5,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.time.DateTimeException
-import java.time.LocalDate
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 
 internal class ClubOperationalReports(
     private val session: OnboardingSession,
@@ -39,10 +36,7 @@ internal class ClubOperationalReports(
                         clubId,
                         session.now,
                     )
-                "week" -> range(client, today.minusDays(WEEK_LOOKBACK_DAYS), today)
-                "month" -> range(client, today.withDayOfMonth(1), today)
-                "range" -> range(client, date(body, "from"), date(body, "to"))
-                else -> fail("validation_error")
+                else -> range(client, ClubReportPeriod.resolve(body, today))
             }
         session.expireClubBookings(clubId)
         val capacity =
@@ -139,32 +133,17 @@ internal class ClubOperationalReports(
 
     private fun range(
         client: Long,
-        from: LocalDate,
-        to: LocalDate,
-    ): List<DbRow> {
-        if (ChronoUnit.DAYS.between(from, to) !in 0..MAX_RANGE_DAYS) fail("validation_error")
-        return sql.rows(
+        period: ClubReportPeriod,
+    ): List<DbRow> =
+        sql.rows(
             NIGHT_QUERY + " AND n.business_date BETWEEN ? AND ? ORDER BY n.business_date DESC",
             client,
             clubId,
-            from,
-            to,
+            period.from,
+            period.to,
         )
-    }
-
-    private fun date(
-        body: JsonObject,
-        key: String,
-    ): LocalDate =
-        try {
-            LocalDate.parse(body.string(key) ?: fail("validation_error"))
-        } catch (_: DateTimeException) {
-            fail("validation_error")
-        }
 
     private companion object {
-        const val WEEK_LOOKBACK_DAYS = 6L
-        const val MAX_RANGE_DAYS = 92L
         const val NIGHT_QUERY =
             "SELECT n.id,n.business_date,n.end_at,l.event_id FROM club_operational_nights n " +
                 "LEFT JOIN canonical_night_event_links l ON l.club_id=n.club_id AND l.canonical_night_id=n.id " +

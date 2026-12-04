@@ -56,6 +56,8 @@ class JdbcClientOnboardingRepository(
                             OnboardingRead.CLUB_DEPOSIT_CONFIG_GET,
                             OnboardingRead.CLUB_OPERATING_REPORTS,
                             OnboardingRead.CLUB_FINANCIAL_REPORTS,
+                            OnboardingRead.CLUB_FINANCIAL_REPORT_PERIOD,
+                            OnboardingRead.CLUB_CLOSED_SHIFT_REPORT,
                             OnboardingRead.CLUB_FINANCIAL_SHIFT,
                             OnboardingRead.CLUB_REPORT_ACCESS_GET,
                             OnboardingRead.CLOSED_CORRECTION_ACCESS_GET,
@@ -147,6 +149,10 @@ class JdbcClientOnboardingRepository(
                             session,
                             required(resourceId),
                         ).financial()
+                    OnboardingRead.CLUB_FINANCIAL_REPORT_PERIOD ->
+                        ClubFinancialPeriodReports(session, required(resourceId)).period(body)
+                    OnboardingRead.CLUB_CLOSED_SHIFT_REPORT ->
+                        ClubFinancialPeriodReports(session, required(resourceId)).detail(body.id("reportId"))
                     OnboardingRead.CLOSED_CORRECTION_ACCESS_GET ->
                         ClubReportAccess(session, required(resourceId), corrections = true).list()
                     OnboardingRead.CLUB_FINANCIAL_SHIFT ->

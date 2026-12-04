@@ -1,0 +1,138 @@
+.period-finance,
+.period-finance-block,
+.period-finance-range {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+}
+
+.period-finance h2,
+.period-finance h3,
+.period-finance p,
+.period-finance dl,
+.period-finance dd {
+  margin: 0;
+}
+
+.period-finance :is(dt, dd, strong, span) {
+  overflow-wrap: anywhere;
+}
+
+.period-finance-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.period-finance .ob-button,
+.period-finance .po-primary {
+  margin: 0;
+  min-height: 2.75rem;
+}
+
+.period-finance-options .ob-button {
+  flex: 1 1 auto;
+  width: auto;
+  padding-inline: 0.55rem;
+}
+
+.period-finance-options [aria-pressed='true'] {
+  border-color: var(--po-accent);
+  background: var(--po-accent);
+  color: var(--nc-on-accent);
+}
+
+.period-finance-range {
+  grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
+}
+
+.period-finance-range label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.period-finance-range input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  box-sizing: border-box;
+}
+
+.period-finance-range :is(p, button) {
+  grid-column: 1 / -1;
+}
+
+.period-finance-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.period-finance-overview > div {
+  display: grid;
+  gap: 0.2rem;
+  align-content: space-between;
+  border: 1px solid var(--po-line);
+  border-radius: var(--nc-control-radius);
+  padding: 0.65rem;
+}
+
+.period-finance-overview > div:last-child {
+  grid-column: 1 / -1;
+}
+
+.period-finance-overview dd {
+  font-size: 1.25rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.period-finance-block {
+  border-top: 1px solid var(--po-line);
+  padding-top: 0.7rem;
+}
+
+.period-finance-values,
+.period-finance-shifts {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.period-finance-values > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(55%);
+  gap: 0.5rem;
+}
+
+.period-finance-values dd {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.period-finance-shifts {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.period-finance-shifts .ob-button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) fit-content(52%) auto;
+  align-items: center;
+  gap: 0.45rem;
+  text-align: start;
+}
+
+.period-finance small {
+  display: block;
+  color: var(--po-muted);
+}
+
+.period-finance .period-finance-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: fit-content;
+}

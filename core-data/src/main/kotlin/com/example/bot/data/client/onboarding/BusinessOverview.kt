@@ -55,13 +55,8 @@ internal class BusinessOverview(
         JsonArray(
             session.sql
                 .rows(
-                    """
-                    SELECT r.id,r.night_start_utc,r.closed_at,r.people_women,r.people_men,
-                        (SELECT COALESCE(SUM(e.amount_minor),0) FROM shift_report_revenue_entries e
-                            WHERE e.report_id=r.id AND e.include_in_total=TRUE) AS total_revenue
-                    FROM shift_reports r WHERE r.club_id=? AND r.status='CLOSED' AND r.closed_at IS NOT NULL
-                    ORDER BY r.night_start_utc DESC LIMIT 30
-                    """.trimIndent(),
+                    CLOSED_SHIFT_SELECT + " FROM shift_reports r " + CLOSED_SHIFT_FILTER +
+                        " ORDER BY r.night_start_utc DESC LIMIT 30",
                     clubId,
                 ).map {
                     buildJsonObject {
@@ -113,3 +108,8 @@ internal class BusinessOverview(
                 ) + night.eventCandidateArgs() + night.otherMatchingNightArgs(),
             ).singleOrNull()
 }
+
+internal const val CLOSED_SHIFT_SELECT =
+    "SELECT r.*, (SELECT COALESCE(SUM(e.amount_minor),0) FROM shift_report_revenue_entries e " +
+        "WHERE e.report_id=r.id AND e.include_in_total=TRUE) AS total_revenue"
+internal const val CLOSED_SHIFT_FILTER = "WHERE r.club_id=? AND r.status='CLOSED' AND r.closed_at IS NOT NULL"

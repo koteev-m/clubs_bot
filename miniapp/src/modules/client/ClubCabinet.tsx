@@ -620,9 +620,10 @@ function Cabinet({
                     />
                   )}
                   <div className="cm-actions">
-                    {permits('financial_reports.read') && (
-                    <BusinessOverview credential={credential} profile={profile} financialOnly />
-                  )}
+                    {permits('financial_reports.read') &&
+                      !profile.permissions.includes('client.club.reports.read') && (
+                        <BusinessOverview credential={credential} profile={profile} financialOnly />
+                      )}
                   {!limitedStaff && (!floorManager || floorSettings) && (
                       <button
                         type="button"
