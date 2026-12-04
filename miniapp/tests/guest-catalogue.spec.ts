@@ -170,6 +170,122 @@ test('back from a club restores the catalogue scroll position', async ({ page })
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(previous);
 });
 
+test('club image pickers survive foreground reads and retry the same file', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Crypto.prototype, 'randomUUID', { configurable: true, value: undefined });
+  });
+  const root = '/api/client/clubs/9/showcase';
+  const nightPath = root + '/nights/15';
+  const club = { id: '9', clientId: '7', name: 'Контур', clientName: 'Сеть', timezone: 'Europe/Moscow',
+    permissions: ['client.club.read', 'client.club.profile.write', 'client.club.calendar.write'],
+    guestLink: 'https://t.me/synthetic_bot?startapp=gc_9' };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmWQAAAAASUVORK5CYII=', 'base64');
+  const file = { name: 'phone.png', mimeType: 'image/png', buffer: png };
+  const failed = { name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('not an image') };
+  const errors: string[] = [];
+  const uploads: string[] = [];
+  let suspendReads = false;
+  let releaseRead = () => {};
+  const nextRead = new Promise<void>((resolve) => { releaseRead = resolve; });
+  let pendingReads = 0;
+  let rejectUpload = true;
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/api/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith('/profile')) return route.fulfill({ json: club });
+    if (pathname === root || pathname === nightPath) {
+      if (suspendReads) {
+        pendingReads++;
+        await nextRead;
+      }
+      const night = pathname === nightPath ? {
+        id: '15', title: 'Архивная ночь', startsAt: '2025-11-28T20:00:00Z', endsAt: '2025-11-29T04:00:00Z', timezone: club.timezone,
+      } : undefined;
+      return route.fulfill({ json: { version: '1', publishedVersion: null, club, night, draft: { photos: [] }, assets: {} } });
+    }
+    if (pathname.endsWith('/calendar')) return route.fulfill({ json: { clubId: '9', name: club.name,
+      version: '1', timezone: club.timezone, canWrite: true, weekly: [], holidays: [], exceptions: [], nights: [], invalidDates: [] } });
+    if (pathname === root + '/archive') return route.fulfill({ json: { nights: [{ id: '15', title: 'Архивная ночь', date: '2025-11-28' }] } });
+    if (pathname === root + '/upload' || pathname === nightPath + '/upload') {
+      const id = route.request().headers()['idempotency-key'];
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      uploads.push(id);
+      if (rejectUpload) {
+        rejectUpload = false;
+        return route.fulfill({ status: 422, json: { code: 'invalid_showcase_image' } });
+      }
+      const image = (variant: string) => ({ url: pathname.replace('/upload', '/assets/') + id + '/' + variant, width: 1, height: 1 });
+      return route.fulfill({ json: { assetId: id, preview: image('preview'), full: image('full') } });
+    }
+    if (pathname.includes('/assets/')) return route.fulfill({ body: png, contentType: 'image/png' });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/app?mode=client&screen=management&resource=9#' + launch);
+  const link = page.getByLabel('Гостевая ссылка клуба');
+  await expect(link).toHaveValue('https://t.me/synthetic_bot?startapp=gc_9');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }));
+  await page.getByRole('button', { name: 'Скопировать ссылку' }).click();
+  await expect(link).toBeFocused();
+  await expect(page.getByText('Скопируйте выделенную ссылку вручную.')).toBeVisible();
+  await page.getByRole('button', { name: /Оформление клуба/ }).click();
+  const logo = page.locator('input[type=file]').nth(0);
+  await expect(logo).toBeEnabled();
+  const choosing = page.waitForEvent('filechooser');
+  await logo.tap();
+  const picker = await choosing;
+  suspendReads = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => pendingReads).toBeGreaterThan(0);
+  await expect(logo).toBeEnabled({ timeout: 1500 });
+  await picker.setFiles([]);
+  await expect(logo).toBeEnabled();
+  expect(uploads).toEqual([]);
+  await logo.setInputFiles(failed);
+  await expect(page.getByRole('alert')).toContainText('Не удалось открыть изображение');
+  await logo.setInputFiles(file);
+  await expect(page.getByRole('alert')).toContainText('Не удалось открыть файл');
+  await logo.setInputFiles(file);
+  await expect(page.getByRole('textbox', { name: /Описание изображения · Логотип/ })).toBeVisible();
+  const cover = page.getByLabel('Загрузить · Обложка');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(cover).toBeHidden();
+  await cover.setInputFiles({ ...file, mimeType: '' });
+  expect(uploads).toHaveLength(2);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(page.getByRole('textbox', { name: /Описание изображения · Обложка/ })).toBeVisible();
+  const photo = page.getByLabel('Добавить фотографию', { exact: false });
+  await photo.setInputFiles(file);
+  await expect(page.getByRole('textbox', { name: /Описание изображения · Фото 1/ })).toBeVisible();
+  releaseRead();
+  const presentation = page.getByLabel('Отображение логотипа');
+  await expect(presentation).toHaveValue('MARK_AND_NAME');
+  await presentation.selectOption('WORDMARK');
+  await page.getByRole('button', { name: 'Предпросмотр' }).click();
+  const preview = page.getByRole('dialog', { name: 'Предпросмотр гостевой витрины' });
+  for (const [label, theme] of [['Светлая', 'light'], ['Тёмная', 'dark']]) {
+    await preview.getByRole('button', { name: label, exact: true }).click();
+    await expect(preview.locator('.gs-home')).toHaveAttribute('data-theme', theme);
+    await expect(preview.locator('img.gs-wordmark')).toBeVisible();
+    await expect(preview.getByRole('heading', { name: 'Контур' })).toHaveCSS('position', 'absolute');
+  }
+  await preview.getByRole('button', { name: 'Закрыть предпросмотр' }).click();
+  await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toBeEnabled();
+  await page.getByText('Оформление ночей', { exact: true }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: /Архивная ночь/ }).click();
+  await page.getByLabel('Загрузить · Афиша').setInputFiles(file);
+  await expect(page.getByRole('textbox', { name: /Описание изображения · Афиша/ })).toBeVisible();
+  expect(new Set(uploads).size).toBe(5);
+  expect(errors).toEqual([]);
+});
+
 for (const theme of ['light', 'dark'] as const) {
   test(`club appearance instructions and isolated example in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 760 });
@@ -219,6 +335,7 @@ for (const theme of ['light', 'dark'] as const) {
     let draft: Draft = { title: '', eventDate: '', photos: [], cover: null };
     let published: Draft | null = null;
     const assets = new Set<string>();
+    const uploadIds: string[] = [];
     const guestFull: string[] = [];
     const quota = () => ({ clubBytes: assets.size * 100_000, clubLimit: 384 * 1024 ** 2, albumCount: Number(created), albumLimit: 24, photoLimit: 40 });
     const ref = (root: string, id: string, variant: string) => ({
@@ -229,7 +346,8 @@ for (const theme of ['light', 'dark'] as const) {
       id: reportId, title: value.title, eventDate: value.eventDate, photoCount: value.photos.length,
       published: Boolean(published), cover: value.cover ? ref(root, value.cover, 'preview') : undefined,
     });
-    const snapshot = () => ({ report: summary(staff, draft), draft, version: String(version), quota: quota(),
+    const snapshot = () => ({ report: summary(staff, draft), draft: version === 1 ? {} : draft,
+      version: String(version), quota: quota(),
       hasUnpublishedEdits: published !== null && JSON.stringify(draft) !== JSON.stringify(published),
       assets: Object.fromEntries([...assets].map((id) => [id, pair(staff, id)])) });
     await page.route('**/api/**', (route) => {
@@ -243,7 +361,11 @@ for (const theme of ['light', 'dark'] as const) {
       if (path.endsWith('/upload')) {
         const id = request.headers()['idempotency-key'];
         expect(id).toBeTruthy();
+        uploadIds.push(id);
         assets.add(id);
+        if (theme === 'dark' && uploadIds.length === 2) {
+          return route.fulfill({ json: { id, asset: pair(staff, id) } });
+        }
         return route.fulfill({ json: { id, asset: pair(staff, id), quota: quota() } });
       }
       if (path.endsWith('/draft')) {
@@ -277,20 +399,35 @@ for (const theme of ['light', 'dark'] as const) {
     });
 
     await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
     await page.getByRole('button', { name: /Фотоотчёты/ }).click();
     await page.getByRole('button', { name: 'Создать фотоотчёт' }).click();
     await telegramTheme(page, theme);
+    await expect(page.getByLabel('Название вечеринки')).toHaveValue('');
+    await page.getByRole('button', { name: 'Назад', exact: true }).click();
+    await page.getByRole('button', { name: /Без названия/ }).click();
+    await expect(page.getByLabel('Название вечеринки')).toHaveValue('');
+    await expect(page.getByLabel('Дата вечеринки')).toHaveValue('');
     await page.getByLabel('Название вечеринки').fill('Ночной ритм');
     await page.getByLabel('Дата вечеринки').fill('2025-11-28');
     await page.locator('input[type=file]').setInputFiles([
       { name: 'first.png', mimeType: 'image/png', buffer: png },
       { name: 'second.png', mimeType: 'image/png', buffer: png },
     ]);
-    await expect(page.getByText('Загружено фото: 2.')).toBeVisible();
+    if (theme === 'dark') {
+      await expect(page.getByRole('alert')).toContainText('Не удалось проверить ответ сервера');
+      await page.getByRole('button', { name: 'Повторить загрузку' }).click();
+      await expect(page.getByRole('radio', { name: 'Обложка · фото 2' })).toBeVisible();
+      expect(uploadIds[2]).toBe(uploadIds[1]);
+    } else {
+      await expect(page.getByText('Загружено фото: 2.')).toBeVisible();
+    }
     await page.getByRole('button', { name: 'Переместить фото 2 выше' }).click();
     await page.getByRole('radio', { name: 'Обложка · фото 1' }).check();
     await page.getByRole('button', { name: 'Сохранить черновик' }).click();
     await expect(page.getByText('Черновик сохранён.')).toBeVisible();
+    expect(errors).toEqual([]);
     expect(draft.photos[0]).toBe([...assets][1]);
     expect(draft.cover).toBe(draft.photos[0]);
     await screenshot(page, `06-photo-report-editor-320-${theme}`);

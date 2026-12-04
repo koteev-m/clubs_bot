@@ -1,7 +1,8 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useInitData } from './useInitData';
 import ClientAccess from '../../client/ClientAccess';
+import { FilePickerInput, FilePickerSession } from '../../../shared/ui/FilePickerInput';
 
 const sdk = vi.hoisted(() => ({
   initData: 'synthetic-a',
@@ -21,6 +22,36 @@ describe('fresh Telegram credentials on resume', () => {
     cleanup();
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+  it('waits for live Telegram identity even before the hidden render commits', () => {
+    sdk.initData = 'synthetic-a';
+    let hidden = false;
+    vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    const picked = vi.fn();
+    function Picker() {
+      const { initData, isCredentialCurrent } = useInitData();
+      return <FilePickerSession.Provider value={{ ready: Boolean(initData), isCurrent: () => isCredentialCurrent('synthetic-a') }}>
+        <FilePickerInput aria-label="Фотография" onFiles={picked} />
+      </FilePickerSession.Provider>;
+    }
+    render(<Picker />);
+    const photo = new File(['sample'], 'photo.png', { type: 'image/png' });
+    act(() => {
+      hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      fireEvent.change(screen.getByLabelText('Фотография'), { target: { files: [photo] } });
+      hidden = false;
+      sdk.initData = '';
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(picked).not.toHaveBeenCalled();
+    });
+    sdk.initData = 'synthetic-b';
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(picked).not.toHaveBeenCalled();
+    sdk.initData = 'synthetic-a';
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(picked).toHaveBeenCalledTimes(1);
+    expect(picked).toHaveBeenCalledWith([photo]);
   });
   it.each(['pageshow', 'focus'])(
     'same-credential %s hides old client data and rereads revoked access',

@@ -24,6 +24,7 @@ import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val ENTRY = "/api/guest-cabinet/entry"
@@ -44,6 +45,10 @@ open class GuestCatalogueRoutesTest : GuestCabinetRoutesFixture() {
                 assertEquals(fixture.club, club)
                 assertEquals(club, ok("$HOME?club=$club", OWNER).string("clubId"))
                 assertEquals(club, ok("$HOME?club=$club", FOREIGN).string("clubId"))
+                val profile = ok("$C/clubs/$club/profile", SECOND_MANAGER)
+                assertEquals("https://t.me/synthetic_bot?startapp=gc_$club", profile.string("guestLink"))
+                assertNull(ok("$C/clubs/${fixture.other}/profile", RECIPIENT)["guestLink"])
+                assertEquals(HttpStatusCode.NotFound, requestAs("$C/clubs/$club/profile", FOREIGN).status)
                 assertEquals(HttpStatusCode.Unauthorized, client.get("$HOME?club=$club").status)
                 assertEquals(HttpStatusCode.NotFound, requestAs("$HOME?club=${fixture.other}", OWNER).status)
             }

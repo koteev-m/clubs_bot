@@ -563,7 +563,8 @@ export function GuestSession({
     {owner && <WorkingModeSwitch current="guest" change={owner} />}
     {page !== 'b' && page !== 'confirmed' && !isCheckout && !(eventDetails && floorReady) && <header className="gc-header">
       {media && page === 'home' ? <ShowcaseClubHeading title={title} caption={showcase ? 'Ночной клуб' : undefined}
-        logo={media.logo && <ShowcasePicture key={media.logo.src} image={{ ...media.logo, alt: '' }} className="gs-logo" />}
+        logo={media.logo && <ShowcasePicture key={media.logo.src} image={{ ...media.logo, alt: '' }}
+          className={media.logoPresentation === 'WORDMARK' ? 'gs-wordmark' : 'gs-logo'} />}
       /> : <h1>{title}</h1>}
       {page === 'home' && (openCatalogue || openNetwork || changeClub) && <details className="gc-club-menu">
         <summary aria-label="Меню клуба"><MoreHorizontal aria-hidden="true" /></summary>

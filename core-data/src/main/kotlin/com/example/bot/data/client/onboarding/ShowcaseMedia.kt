@@ -1,5 +1,7 @@
 package com.example.bot.data.client.onboarding
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,6 +25,13 @@ data class ShowcaseReference(
 }
 
 @Serializable
+enum class ShowcaseLogoPresentation {
+    MARK_AND_NAME,
+    WORDMARK,
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
 data class ShowcaseDraft(
     val logo: ShowcaseReference? = null,
     val cover: ShowcaseReference? = null,
@@ -30,10 +39,13 @@ data class ShowcaseDraft(
     val poster: ShowcaseReference? = null,
     val title: String? = null,
     val description: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val logoPresentation: ShowcaseLogoPresentation? = null,
 ) {
     internal fun normalized(night: Boolean): ShowcaseDraft {
         if (night) {
             if (logo != null || cover != null || photos.isNotEmpty()) fail("validation_error")
+            if (logoPresentation == ShowcaseLogoPresentation.WORDMARK) fail("validation_error")
         } else {
             if (poster != null || title != null || description != null) fail("validation_error")
         }
@@ -50,6 +62,7 @@ data class ShowcaseDraft(
             poster = poster?.normalized(),
             title = title?.trim()?.ifBlank { null },
             description = description?.trim()?.ifBlank { null },
+            logoPresentation = logoPresentation?.takeIf { it == ShowcaseLogoPresentation.WORDMARK },
         )
     }
 
@@ -156,6 +169,7 @@ internal class ShowcaseRecords(
         val published = published() ?: return null
         val media = assets()
         return buildJsonObject {
+            published.logoPresentation?.let { put("logoPresentation", it.name) }
             published.logo?.let { ref ->
                 media[ref.assetId]?.let { put("logo", it.image(scope.guestPath, ShowcaseVariant.PREVIEW, ref)) }
             }

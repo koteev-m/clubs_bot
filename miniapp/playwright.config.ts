@@ -19,6 +19,7 @@ export default defineConfig({
     'guest-cabinet-dist.spec.ts',
     'guest-catalogue.spec.ts',
     'guest-showcase-media.spec.ts',
+    'financial-period-reports.spec.ts',
     'financial-shift.spec.ts',
   ],
   outputDir: join(

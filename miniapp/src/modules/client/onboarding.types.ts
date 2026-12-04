@@ -46,6 +46,7 @@ export interface Club {
 export interface ClubProfile {
   businessRole?: BusinessRole | null;
   guestProgramPermissions?: string[];
+  guestLink?: string;
   region?: string;
   id: string;
   clientId: string;

@@ -5,6 +5,7 @@ import ClubCalendar from './ClubCalendar';
 import ClubShowcaseImage from './ClubShowcaseImage';
 import { type ShowcaseDraft, type ShowcaseSnapshot } from './clubShowcase.types';
 import { clubToday } from './calendar';
+import { FilePickerSession } from '../../shared/ui/FilePickerInput';
 
 vi.mock('../../app/providers/TelegramProvider', () => ({
   useTelegram: () => ({}),
@@ -87,7 +88,8 @@ it('opens from management and separates scoped upload, saved draft and confirmed
   expect(screen.getByText('Сохранены неопубликованные изменения')).toBeTruthy();
   expect(screen.queryByText('Есть несохранённые изменения.')).toBeNull();
   expect(saves).toEqual([{ expectedVersion: '1', draft: {
-    logo: null, cover: { assetId, alt: 'Свет в зале', focusX: 0.3, focusY: 0.5 }, photos: [],
+    logo: null, logoPresentation: 'MARK_AND_NAME',
+    cover: { assetId, alt: 'Свет в зале', focusX: 0.3, focusY: 0.5 }, photos: [],
   } }]);
   expect(publishes).toHaveLength(0);
   fireEvent.click(screen.getByRole('button', { name: 'Опубликовать' }));
@@ -108,6 +110,26 @@ it('keeps appearance out of management for a read-only assignment', async () => 
   await screen.findByText('Управление клубом', { selector: 'h2' });
   expect(screen.queryByRole('button', { name: /Оформление клуба/ })).toBeNull();
   expect(read.mock.calls.every(([url]) => String(url).endsWith('/profile'))).toBe(true);
+});
+
+it('does not start a prepared upload if Telegram authorization became unavailable', async () => {
+  let signed = true;
+  const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    json(String(input).endsWith('/profile') ? profile : initial));
+  render(<FilePickerSession.Provider value={{ ready: true, isCurrent: () => signed }}>
+    <ClubCabinet id="42" credential={credential} mode="management"
+      open={vi.fn()} back={vi.fn()} reportDirty={vi.fn()} reportPending={vi.fn()} />
+  </FilePickerSession.Provider>);
+  fireEvent.click(await screen.findByRole('button', { name: /Оформление клуба/ }));
+  const field = await screen.findByLabelText<HTMLInputElement>('Загрузить · Обложка');
+  const file = new File([Uint8Array.from([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+  ])], 'cover.png', { type: 'image/png' });
+  fireEvent.change(field, { target: { files: [file] } });
+  signed = false;
+  await screen.findByText(/Загрузка приостановлена/);
+  expect(requests.mock.calls.some(([url]) => String(url).endsWith('/upload'))).toBe(false);
+  expect(field.closest('fieldset')?.disabled).toBe(false);
 });
 
 it('opens the same editor from a canonical night and hides edit access for preview dates', async () => {

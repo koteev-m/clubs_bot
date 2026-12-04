@@ -13,6 +13,8 @@ import {
   type ShowcaseAsset, type ShowcaseDraft, type ShowcaseRef, type ShowcaseSnapshot, type ShowcaseUpload,
 } from './clubShowcase.types';
 import { prepareShowcaseImage } from './showcaseImagePreparation';
+import { fileUploadPaused, useFileUploadReady } from '../../shared/ui/FilePickerInput';
+import { useClubRequestScope } from './clubRequestScope';
 import './club-showcase-editor.css';
 
 interface Props {
@@ -62,7 +64,11 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   const [example, showExample] = useState(false);
   const [notice, setNotice] = useState('');
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
-  const command = useCommand<ShowcaseSnapshot | ShowcaseUpload>(credential);
+  const uploadReady = useFileUploadReady();
+  const scope = useClubRequestScope();
+  const command = useCommand<ShowcaseSnapshot | ShowcaseUpload>(credential, {
+    canSend: (body) => !(body instanceof FormData) || uploadReady(),
+  });
 
   function receive(snapshot: ShowcaseSnapshot, replaceDraft: boolean) {
     checkShowcaseSnapshot(snapshot, nightId);
@@ -102,7 +108,10 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
 
   const denied = authorityLost(command.error) || authorityLost(remote.error);
   const stale = Boolean(editor && editor.current.version !== editor.base.version);
-  const disabled = blocked || remote.loading || remote.revalidating || Boolean(remote.error) || denied;
+  // iOS can focus the page before it delivers the file. Keep the native
+  // inputs enabled while the background GET revalidates this same editor.
+  const disabled = blocked || denied;
+  const commandDisabled = disabled || remote.loading || remote.revalidating || Boolean(remote.error);
   const title = night ? 'Оформление ночи' : 'Оформление клуба';
   const error = remote.error || (!command.unknown && command.error) || undefined;
   const backToPrevious = () => {
@@ -121,6 +130,9 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   async function upload(file: File, place: (draft: ShowcaseDraft, reference: ShowcaseRef) => ShowcaseDraft) {
     if (disabled || stale || preparation.current) return;
     const controller = new AbortController();
+    const uploadPath = path + '/upload';
+    const ticket = scope?.capture(credential, uploadPath);
+    const untrack = scope?.track(ticket, () => controller.abort());
     preparation.current = controller;
     setPreparing(true);
     setUploadError('');
@@ -128,9 +140,10 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
     try {
       const prepared = await prepareShowcaseImage(file, night);
       if (controller.signal.aborted) return;
+      if (!uploadReady()) throw new Error(fileUploadPaused);
       const body = new FormData();
       body.set('file', prepared);
-      command.run(path + '/upload', body, (response) => {
+      command.run(uploadPath, body, (response) => {
         const asset = response as ShowcaseUpload;
         if (!validShowcaseUpload(asset, path)) throw new OnboardingError(502, 'invalid_response');
         setUploaded((previous) => ({ ...previous, [asset.assetId]: asset }));
@@ -142,13 +155,16 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
         setUploadError(error instanceof Error ? error.message : 'Не удалось подготовить изображение. Выберите другой файл.');
       }
     } finally {
-      preparation.current = undefined;
-      if (!controller.signal.aborted) setPreparing(false);
+      untrack?.();
+      if (preparation.current === controller) {
+        preparation.current = undefined;
+        setPreparing(false);
+      }
     }
   }
 
   function save() {
-    if (!editor || disabled || stale || !locallyDirty) return;
+    if (!editor || commandDisabled || stale || !locallyDirty) return;
     setNotice('');
     command.run(path + '/draft', {
       expectedVersion: editor.base.version,
@@ -161,7 +177,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   }
 
   function publish() {
-    if (!editor || disabled || stale || locallyDirty || !confirming) return;
+    if (!editor || commandDisabled || stale || locallyDirty || !confirming) return;
     setConfirming(false);
     setNotice('');
     command.run(path + '/publish', { expectedVersion: editor.base.version }, (response) => {
@@ -239,8 +255,20 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                 <ClubShowcaseAsset label="Афиша" imageClass="gs-preview" crop {...references('poster')} />
               </> : <>
                 <div className="cse-gallery">
-                  <ClubShowcaseAsset label="Логотип" imageClass="gs-logo" {...references('logo')} />
-                  <p className="po-muted">Знак рядом с названием клуба. Проверьте читаемость в обеих темах.</p>
+                  <ClubShowcaseAsset label="Логотип" imageClass={draft.logoPresentation === 'WORDMARK' ? 'gs-wordmark' : 'gs-logo'}
+                    {...references('logo')} />
+                  <Field label="Отображение логотипа">
+                    <select value={draft.logoPresentation ?? 'MARK_AND_NAME'} onChange={(event) => {
+                      const mode = event.currentTarget.value === 'WORDMARK' ? 'WORDMARK' : 'MARK_AND_NAME';
+                      update((state) => ({ ...state, logoPresentation: mode }));
+                    }}>
+                      <option value="MARK_AND_NAME">Знак + название</option>
+                      <option value="WORDMARK">Логотип с названием</option>
+                    </select>
+                  </Field>
+                  <p className="po-muted">{draft.logoPresentation === 'WORDMARK'
+                    ? 'Широкий логотип отображается целиком. Если он не загрузится, гость увидит название клуба.'
+                    : 'Знак рядом с названием клуба. Проверьте читаемость в обеих темах.'}</p>
                 </div>
                 <div className="cse-gallery">
                   <ClubShowcaseAsset label="Обложка" imageClass="gs-cover" crop {...references('cover')} />
@@ -266,7 +294,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
               <button type="button" className="ob-button" onClick={() => setPreview(true)} disabled={disabled}>
                 <Eye aria-hidden="true" size={17} /> Предпросмотр
               </button>
-              <button type="button" className="po-primary" disabled={disabled || stale || !locallyDirty} onClick={save}>Сохранить черновик</button>
+              <button type="button" className="po-primary" disabled={commandDisabled || stale || !locallyDirty} onClick={save}>Сохранить черновик</button>
             </div>
           </section>
           <section className="po-card ob-card cse-section" aria-label="Публикация">
@@ -275,14 +303,14 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
               <p>{night ? 'Сохранённые материалы будут показаны гостям, которым доступна эта ночь.' :
                 'Гости увидят сохранённые материалы, когда им будет доступна витрина клуба.'}</p>
               <div className="cse-actions">
-                <button type="button" className="po-primary" disabled={disabled || stale || locallyDirty} onClick={publish}>Подтвердить</button>
+                <button type="button" className="po-primary" disabled={commandDisabled || stale || locallyDirty} onClick={publish}>Подтвердить</button>
                 <button type="button" className="ob-button" onClick={() => setConfirming(false)}>Отмена</button>
               </div>
             </> : <>
               <h2>Публикация</h2>
               {locallyDirty && <p className="po-muted">Сохраните черновик, чтобы опубликовать изменения.</p>}
               <button type="button" className="po-primary" onClick={() => setConfirming(true)}
-                disabled={disabled || stale || locallyDirty || current.publishedVersion === current.version}>Опубликовать</button>
+                disabled={commandDisabled || stale || locallyDirty || current.publishedVersion === current.version}>Опубликовать</button>
             </>}
           </section>
           {preview && <ClubShowcasePreview access={access} snapshot={current} draft={draft} assets={assets} businessDate={businessDate}

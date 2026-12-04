@@ -23,6 +23,7 @@ export interface NightShowcase {
 
 export interface ShowcaseMedia {
   logo?: ShowcaseImage;
+  logoPresentation?: NonNullable<Home['media']>['logoPresentation'];
   cover?: ShowcaseImage;
   photos?: ShowcasePhoto[];
   nights: Readonly<Record<string, NightShowcase>>;
@@ -62,6 +63,7 @@ export function publishedShowcase(home: Home, credential: string): ShowcaseMedia
   const access = { clubId, scopeId: '0', credential };
   return {
     logo: media?.logo ? publishedImage(media.logo, access) : undefined,
+    logoPresentation: media?.logoPresentation,
     cover: media?.cover ? publishedImage(media.cover, access) : undefined,
     photos: media?.photos?.map(({ preview, full }) => ({
       preview: publishedImage(preview, access),
@@ -227,7 +229,9 @@ export function ShowcasePhotos({ photos, title = 'Фотографии клуб�
 }
 
 export function ShowcaseClubHeading({ title, logo, caption }: { title: string; logo?: ReactNode; caption?: string }) {
-  return <div className="gs-club-title">{logo}<div><h1>{title}</h1>{caption && <small>{caption}</small>}</div></div>;
+  return <div className="gs-club-title">{logo}
+    <div className="gs-club-label"><h1>{title}</h1>{caption && <small>{caption}</small>}</div>
+  </div>;
 }
 
 type NightTiming = Pick<Night, 'startsAt' | 'endsAt' | 'timezone'>;
