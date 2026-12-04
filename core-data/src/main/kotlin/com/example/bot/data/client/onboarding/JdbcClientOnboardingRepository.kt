@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.sql.Connection
@@ -104,7 +105,7 @@ class JdbcClientOnboardingRepository(
                     OnboardingRead.CLIENT_APPLICATION_GET -> applications.get(required(resourceId), platform = false)
                     OnboardingRead.CLUB_PREPARATION_GET -> ClubPreparationOperations(session).get(required(resourceId))
                     OnboardingRead.CLUB_TEAM_GET -> ClubTeamOperations(session).get(required(resourceId))
-                    OnboardingRead.CLUB_PROFILE_GET -> ClubOnboardingOperations(session).get(required(resourceId))
+                    OnboardingRead.CLUB_PROFILE_GET -> clubProfile(session, required(resourceId))
                     OnboardingRead.CLUB_BOOKING_RULES_GET ->
                         ClubBookingRulesOperations(session).get(required(resourceId))
                     OnboardingRead.CLUB_BOOKING_PREVIEW_GET -> ClubBookingPreview(session).get(required(resourceId))
@@ -328,6 +329,23 @@ class JdbcClientOnboardingRepository(
             // client_commands stores only the resource pointer, not historical JSON.
             put("calendar", calendar.receipt(clubId, formation))
         }
+    }
+
+    private fun clubProfile(
+        session: OnboardingSession,
+        clubId: Long,
+    ): JsonObject {
+        val profile = ClubOnboardingOperations(session).get(clubId)
+        if (clubId !in publishedGuestClubIds) return profile
+        val published =
+            session.sql.row(
+                "SELECT c.id FROM clubs c JOIN client_working_clubs w ON w.club_id=c.id " +
+                    "JOIN clients a ON a.id=w.client_id WHERE c.id=? AND w.client_id=? " +
+                    "AND c.is_active=FALSE AND a.is_active=TRUE AND a.archived_at IS NULL",
+                clubId,
+                profile.id("clientId"),
+            ) != null
+        return if (published) JsonObject(profile + ("guestPublished" to JsonPrimitive(true))) else profile
     }
 
     private fun commandRequestHash(

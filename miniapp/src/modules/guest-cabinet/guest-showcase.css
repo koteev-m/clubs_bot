@@ -15,6 +15,18 @@
 .gs-club-title h1 { text-transform: uppercase; letter-spacing: -.05em; }
 .gs-club-title small { color: var(--nc-muted); }
 .gs-logo { width: 48px; height: 48px; object-fit: contain; border-radius: 12px; flex: none; }
+.gs-wordmark { width: auto; height: auto; max-width: min(100%, 15rem); max-height: 64px; object-fit: contain; }
+.gs-club-title > .gs-wordmark:not(img) { display: none; }
+.gs-club-title > img.gs-wordmark + .gs-club-label h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
 .gs-cover { width: 100%; height: auto; aspect-ratio: 2.65; object-fit: cover; border-radius: var(--nc-card-radius); margin-block: 8px 16px; }
 .gs-preview { width: 100%; height: auto; aspect-ratio: 2.8; object-fit: cover; border-radius: var(--nc-control-radius); margin-bottom: .65rem; }
 .gs-gallery { margin-block: 22px 10px; }

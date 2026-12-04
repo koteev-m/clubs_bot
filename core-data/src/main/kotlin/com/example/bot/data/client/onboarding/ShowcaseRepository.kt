@@ -204,9 +204,11 @@ private class ShowcaseEditor(
     ): JsonObject {
         ensureDocument()
         val doc = current(version)
-        val draft = input.normalized(night != null)
+        val previous = doc.showcaseConfig("draft")
+        val presentation = input.logoPresentation ?: previous?.logoPresentation
+        val draft = input.copy(logoPresentation = presentation).normalized(night != null)
         validateReferences(draft)
-        if (draft != doc.showcaseConfig("draft")) {
+        if (draft != previous) {
             sql.update(
                 "UPDATE guest_showcase_documents SET draft=?,draft_version=draft_version+1 " +
                     "WHERE club_id=? AND scope_id=?",

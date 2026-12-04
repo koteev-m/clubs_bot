@@ -56,6 +56,10 @@
 .club-ux-row strong, .club-ux-row small { display: block; }
 .club-ux-row small, .club-ux-table small { font-size: .79rem; line-height: 1.35; color: var(--po-muted); margin-top: 2px; }
 .club-ux-settings { margin-top: 14px; padding-top: 11px; border-top: 1px solid var(--po-line); gap: 0; }
+.club-ux-guest-link { margin-top: 12px; display: grid; gap: 8px; }
+.club-ux-guest-link input { min-width: 0; width: 100%; }
+.club-ux-guest-link button { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+.club-ux-guest-link p { margin: 0; }
 .club-ux-settings h3 { margin: 0 0 5px; font-size: .875rem; color: var(--po-muted); font-weight: 400; }
 .club-ux-settings strong { font-weight: 500 !important; }
 .club-ux-settings .club-ux-icon { color: var(--po-muted); }

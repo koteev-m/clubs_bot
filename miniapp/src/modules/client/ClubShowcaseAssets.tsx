@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, ImagePlus, Trash2 } from 'lucide-react';
+import { FilePickerInput } from '../../shared/ui/FilePickerInput';
 import ClubShowcaseImage, { type ShowcaseImageAccess } from './ClubShowcaseImage';
 import { showcaseFormats, type ShowcaseRef, type ShowcaseAsset } from './clubShowcase.types';
 
@@ -9,12 +10,8 @@ export function ShowcaseUploadField({ label, disabled, choose }: {
 }) {
   return <label className="cse-file" aria-disabled={disabled || undefined}>
     <ImagePlus aria-hidden="true" size={18} />{label}
-    <input type="file" accept={showcaseFormats.join(',')} disabled={disabled}
-      onChange={(event) => {
-        const file = event.currentTarget.files?.[0];
-        event.currentTarget.value = '';
-        if (file) choose(file);
-      }} />
+    <FilePickerInput aria-label={label} accept={showcaseFormats.join(',')} disabled={disabled}
+      onFiles={([file]) => { if (file) choose(file); }} />
   </label>;
 }
 

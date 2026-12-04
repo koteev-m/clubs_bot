@@ -2,6 +2,7 @@ import type { ClientAuthorityFailure } from './onboarding.api';
 import { invitationRole, invitationScope } from './InvitationDelivery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInitData } from '../auth/hooks/useInitData';
+import { FilePickerSession } from '../../shared/ui/FilePickerInput';
 import NewClub, { blankNewVenue } from './NewClub';
 import { authorityLost, endWorkingSession, trackWorkingActivity } from './onboarding.api';
 import ClubProfile from './ClubProfile';
@@ -169,7 +170,7 @@ export default function ClientAccess({
   invitationKind?: InvitationKind | null;
   onTokenConsumed?: () => void;
 }) {
-  const { initData, restoring = false } = useInitData();
+  const { initData, restoring = false, isCredentialCurrent } = useInitData();
   const lastCredential = useRef(initData);
   if (initData || (!document.hidden && !restoring)) lastCredential.current = initData;
   const [denied, setDenied] = useState<ClientAuthorityFailure>();
@@ -205,15 +206,17 @@ export default function ClientAccess({
     <>
       {!initData && restoring && <p role="status" aria-busy="true">Восстанавливаем доступ к кабинету…</p>}
       <div hidden={!initData}>
-        <ClientWorkspace
-          key={credential}
-          credential={credential}
-          initialToken={initialToken}
-          initialClients={initialClients}
-          workspaceMemory={workspaceMemory}
-          invitationKind={invitationKind}
-          onTokenConsumed={onTokenConsumed}
-        />
+        <FilePickerSession.Provider value={{ ready: Boolean(initData), isCurrent: () => isCredentialCurrent(credential) }}>
+          <ClientWorkspace
+            key={credential}
+            credential={credential}
+            initialToken={initialToken}
+            initialClients={initialClients}
+            workspaceMemory={workspaceMemory}
+            invitationKind={invitationKind}
+            onTokenConsumed={onTokenConsumed}
+          />
+        </FilePickerSession.Provider>
       </div>
     </>
   );

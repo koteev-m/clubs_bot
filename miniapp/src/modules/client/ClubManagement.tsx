@@ -1,9 +1,35 @@
-import { AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart3, ChevronRight, ClipboardList, Image, Images, Map, Settings, Store, Users, Wallet } from 'lucide-react';
+import { AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart3, ChevronRight, ClipboardList, Copy, Image, Images, Map, Settings, Store, Users, Wallet } from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { businessRoleNames, type ClubProfile } from './onboarding.types';
 import type { Section } from './ClubCabinet';
 
 type Row = { section: Section; title: string; hint?: string; icon: ReactNode };
+
+function GuestLink({ link, busy }: { link: string; busy: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setNotice('Ссылка скопирована.');
+    } catch {
+      input.current?.focus();
+      input.current?.select();
+      setNotice('Скопируйте выделенную ссылку вручную.');
+    }
+  }
+  return <section className="po-card ob-card club-ux-guest-link">
+    <label className="ob-field">
+      <span>Гостевая ссылка клуба</span>
+      <input ref={input} readOnly value={link} />
+    </label>
+    <button type="button" className="ob-button" disabled={busy} onClick={() => void copy()}>
+      <Copy size={16} aria-hidden="true" /> Скопировать ссылку
+    </button>
+    {notice && <p role="status">{notice}</p>}
+  </section>;
+}
 
 export default function ClubManagement({ profile, open, back, busy, guestProgram, showcase, photoReports }: {
   profile: ClubProfile; open: (section: Section) => void; back: () => void;
@@ -31,6 +57,9 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
   if (can('layout.write') || basicRead) settings.push({ section: 'layout', title: 'Залы и схемы', icon: <Map /> });
   if (can('booking_rules.write') || basicRead) settings.push({ section: 'booking-rules', title: 'Правила бронирования', icon: <ClipboardList /> });
   const depositSettings = can('operations.deposit_categories.write');
+  const guestLink = typeof profile.guestLink === 'string' &&
+    /^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}\?startapp=gc_[1-9][0-9]{0,18}$/.test(profile.guestLink) &&
+    profile.guestLink.endsWith('=gc_' + profile.id) ? profile.guestLink : undefined;
   const financeSettings = can('finance.read') && (!floor || can('finance.write'));
   if (financeSettings || depositSettings) settings.push({ section: financeSettings ? 'finance' : 'deposit-configuration', title: 'Финансовые настройки', icon: <Wallet /> });
   if (can('modules.read') && (!floor || can('modules.write'))) settings.push({ section: 'modules', title: 'Дополнительные модули', icon: <Settings /> });
@@ -74,6 +103,7 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
         <ChevronRight className="club-ux-chevron" aria-hidden="true" />
       </button>}
     </nav>}
+    {guestLink && <GuestLink key={guestLink} link={guestLink} busy={busy} />}
     {settings.length > 0 && <nav aria-label="Настройки заведения" className="club-ux-settings">
       <h3>Настройки заведения</h3>
       {settings.map(row)}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFileUploadReady } from '../../shared/ui/FilePickerInput';
 import TableDepositSettings from './TableDepositSettings';
 import ClubZones from './ClubZones';
 import ClubHallsScreen from '../admin/pages/ClubHallsScreen';
@@ -28,6 +29,7 @@ export default function ClubLayout({
   reportDirty: (dirty: boolean) => void;
   reportPending: (pending: boolean) => void;
 }) {
+  const uploadReady = useFileUploadReady();
   const [state, setState] = useState<LayoutState>({
     pending: false,
     saving: false,
@@ -180,6 +182,7 @@ export default function ClubLayout({
               <button
                 className="ob-button"
                 onClick={() => {
+                  if (!uploadReady()) return;
                   void api
                     .retry()
                     .then((result) => {

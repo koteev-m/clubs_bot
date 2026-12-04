@@ -1,4 +1,5 @@
 import MoneyInput from '../../../shared/MoneyInput';
+import { FilePickerInput, fileUploadPaused, useFileUploadReady } from '../../../shared/ui/FilePickerInput';
 import {
   useCallback,
   useEffect,
@@ -99,6 +100,7 @@ function HallEditorSession<Id extends LayoutId = number>({
 }: HallEditorScreenProps<Id>) {
   const api = suppliedApi ?? (adminEditorApi as unknown as HallEditorApi<Id>);
   const addToast = useUiStore((state) => state.addToast);
+  const uploadReady = useFileUploadReady();
   const [planStatus, setPlanStatus] = useState<
     'loading' | 'ready' | 'empty' | 'error'
   >('loading');
@@ -343,6 +345,11 @@ function HallEditorSession<Id extends LayoutId = number>({
 
   const handleUploadPlan = (file: File) => {
     if (busy || readOnly || previewMode || !leave()) return;
+    if (!uploadReady()) {
+      if (clientMode) setPlanActionError(fileUploadPaused);
+      addToast(fileUploadPaused);
+      return;
+    }
     if (!['image/png', 'image/jpeg'].includes(file.type)) {
       const message = 'Поддерживаются только PNG и JPEG';
       if (clientMode) setPlanActionError(message);
@@ -940,14 +947,11 @@ function HallEditorSession<Id extends LayoutId = number>({
               <strong>
                 {hasSavedPlan ? 'Заменить схему' : 'Загрузить схему'}
               </strong>
-              <input
-                type="file"
+              <FilePickerInput
                 accept="image/png,image/jpeg"
                 aria-describedby={planActionsHint}
                 disabled={isReadOnly}
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = '';
+                onFiles={([file]) => {
                   if (file) handleUploadPlan(file);
                 }}
               />
@@ -1026,15 +1030,11 @@ function HallEditorSession<Id extends LayoutId = number>({
                 <span className="text-xs text-muted">
                   PNG/JPEG, до 5 МБ.
                 </span>
-                <input
-                  type="file"
+                <FilePickerInput
                   accept="image/png,image/jpeg"
                   disabled={isReadOnly}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (!file) return;
-                    handleUploadPlan(file);
-                    event.target.value = '';
+                  onFiles={([file]) => {
+                    if (file) handleUploadPlan(file);
                   }}
                 />
               </label>
@@ -1146,15 +1146,11 @@ function HallEditorSession<Id extends LayoutId = number>({
                   {physical &&
                     ' После замены проверьте положение сохранённых маркеров.'}
                 </span>
-                <input
-                  type="file"
+                <FilePickerInput
                   accept="image/png,image/jpeg"
                   disabled={busy}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (!file) return;
-                    handleUploadPlan(file);
-                    event.target.value = '';
+                  onFiles={([file]) => {
+                    if (file) handleUploadPlan(file);
                   }}
                 />
               </label>

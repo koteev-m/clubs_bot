@@ -64,8 +64,10 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
                     SECOND_MANAGER,
                 ).assertClientError(HttpStatusCode.NotFound, "not_found")
                 val blank = ok("$staff/create", SECOND_MANAGER, obj(), key = reportKey)
+                assertEquals(JsonObject(emptyMap()), blank["draft"])
                 assertEquals(blank, ok("$staff/create", SECOND_MANAGER, obj(), key = reportKey))
                 val album = "$staff/$reportKey"
+                assertEquals(blank, ok(album, SECOND_MANAGER))
                 val guestAlbum = "$guest/$reportKey"
                 requestAs(guestAlbum, CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
                 val first = upload("$album/upload", png(), key = photoKey).okBody()
@@ -376,9 +378,14 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
                 val sanitized = allowed.bodyAsBytes()
                 assertFalse(sanitized.decodeToString().contains(ORIGINAL_PAYLOAD))
                 assertEquals(0, ImageIO.read(sanitized.inputStream()).getRGB(0, 0) ushr 24)
-                val draft = config("logo" to reference(asset))
+                val draft = config("logo" to reference(asset), "logoPresentation" to JsonPrimitive("WORDMARK"))
                 val saved = ok("$staff/draft", SECOND_MANAGER, draftCommand("1", draft))
                 assertEquals("2", saved.string("version"))
+                val reloaded = ok(staff, SECOND_MANAGER).getValue("draft").jsonObject
+                assertEquals("WORDMARK", reloaded.string("logoPresentation"))
+                val legacy = ok("$staff/draft", SECOND_MANAGER, draftCommand("2", config("logo" to reference(asset))))
+                assertEquals(saved, legacy)
+                assertNull(ok("/api/guest-cabinet?club=${f.club}", CABINET_GUEST)["media"])
                 requestAs("$staff/draft", SECOND_MANAGER, draftCommand("1", draft))
                     .assertClientError(HttpStatusCode.Conflict, "version_conflict")
                 requestAs(guestImage, CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
@@ -393,6 +400,7 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
                 assertEquals(result.first, result.second)
                 assertEquals("2", result.first.string("publishedVersion"))
                 val home = ok("/api/guest-cabinet?club=${f.club}", CABINET_GUEST)
+                assertEquals("WORDMARK", home.getValue("media").jsonObject.string("logoPresentation"))
                 assertEquals(
                     "Пример",
                     home
@@ -419,10 +427,16 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
                 requestAs("/api/guest-cabinet/clubs/${f.other}/showcase/0/$asset/full", CABINET_GUEST)
                     .assertClientError(HttpStatusCode.NotFound, "not_found")
 
-                ok("$staff/draft", SECOND_MANAGER, draftCommand("2", config()))
+                ok(
+                    "$staff/draft",
+                    SECOND_MANAGER,
+                    draftCommand("2", config("logoPresentation" to JsonPrimitive("MARK_AND_NAME"))),
+                )
                 requestAs("$staff/publish", SECOND_MANAGER, obj("expectedVersion" to "3"), key = publishKey)
                     .assertClientError(HttpStatusCode.Conflict, "idempotency_conflict")
                 ok("$staff/publish", SECOND_MANAGER, obj("expectedVersion" to "3"))
+                val defaultHome = ok("/api/guest-cabinet?club=${f.club}", CABINET_GUEST)
+                assertNull(defaultHome.getValue("media").jsonObject["logoPresentation"])
                 ok("$staff/publish", SECOND_MANAGER, publish, key = publishKey)
                 requestAs(guestImage, CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
 

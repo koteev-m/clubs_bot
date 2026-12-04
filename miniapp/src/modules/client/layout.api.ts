@@ -1,4 +1,5 @@
 import type { DepositRule } from '../../shared/bookingDeposit';
+import { commandKey } from '../../shared/api/commandKey';
 import { AdminApiError } from '../admin/api/admin.api';
 import {
   ClubHallsApi,
@@ -360,7 +361,7 @@ export function createClientLayoutApi(
       body: file ? body : JSON.stringify(body),
       headers: {
         'Content-Type': file ? body.type : 'application/json',
-        'Idempotency-Key': crypto.randomUUID(),
+        'Idempotency-Key': commandKey(),
         ...(version ? { 'X-Layout-Version': version } : {}),
       },
       zone,

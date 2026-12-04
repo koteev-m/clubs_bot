@@ -10,7 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ClientAccess from './ClientAccess';
 import { ClientLayout } from './layout.api';
 
-const auth = vi.hoisted(() => ({ initData: 'synthetic-layout-client' }));
+const auth = vi.hoisted(() => ({
+  initData: 'synthetic-layout-client',
+  isCredentialCurrent(credential: string) {
+    return credential === 'synthetic-layout-client' && !document.hidden;
+  },
+}));
 const backs = vi.hoisted(() => new Set<() => void>());
 const telegram = vi.hoisted(() => ({
   BackButton: {

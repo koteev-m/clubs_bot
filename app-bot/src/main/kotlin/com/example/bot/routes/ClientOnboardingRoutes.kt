@@ -180,16 +180,29 @@ private class OnboardingHttp(
         body: Boolean = false,
         pathIds: List<String> = emptyList(),
     ) = call.safeOnboarding {
-        repository.read(
-            call.onboardingActor(operation in MANAGER_READS),
-            operation,
-            idParameter?.let { call.positiveId(it) },
-            if (body) {
-                call.onboardingBody()
+        val actor = call.onboardingActor(operation in MANAGER_READS)
+        val id = idParameter?.let { call.positiveId(it) }
+        val data =
+            repository.read(
+                actor,
+                operation,
+                id,
+                if (body) {
+                    call.onboardingBody()
+                } else {
+                    JsonObject(pathIds.associateWith { JsonPrimitive(call.positiveId(it).toString()) })
+                },
+            )
+        if (operation == OnboardingRead.CLUB_PROFILE_GET) {
+            val profile = data - "guestPublished"
+            if (username != null && id != null && data["guestPublished"] == JsonPrimitive(true)) {
+                JsonObject(profile + ("guestLink" to JsonPrimitive("https://t.me/$username?startapp=gc_$id")))
             } else {
-                JsonObject(pathIds.associateWith { JsonPrimitive(call.positiveId(it).toString()) })
-            },
-        )
+                JsonObject(profile)
+            }
+        } else {
+            data
+        }
     }
 
     suspend fun resolveCalendar(call: ApplicationCall) =

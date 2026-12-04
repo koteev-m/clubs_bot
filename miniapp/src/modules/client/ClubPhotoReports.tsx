@@ -5,8 +5,10 @@ import { authorityLost, errorMessage, onboardingRequest, OnboardingError } from 
 import { useCommand, useRemote } from './onboarding.hooks';
 import { useClubRequestScope } from './clubRequestScope';
 import ClubShowcaseImage from './ClubShowcaseImage';
-import { newShowcaseRef, validShowcaseSource } from './clubShowcase.types';
+import { newShowcaseRef, validShowcaseUpload } from './clubShowcase.types';
 import { prepareShowcaseImage } from './showcaseImagePreparation';
+import { FilePickerInput, fileUploadPaused, useFileUploadReady } from '../../shared/ui/FilePickerInput';
+import { commandKey } from '../../shared/api/commandKey';
 import { photoReportDate } from '../guest-cabinet/GuestPhotoReportCard';
 import type { PhotoReportSummary } from '../guest-cabinet/PhotoReports';
 import type { GuestImagePair } from '../guest-cabinet/guest-api';
@@ -29,6 +31,32 @@ type Hooks = { credential: string; back: () => void; reportDirty: (value: boolea
 const mib = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 const reportIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
+function validQuota(quota: Quota | undefined): quota is Quota {
+  return Boolean(quota && [quota.clubBytes, quota.clubLimit, quota.albumCount, quota.albumLimit, quota.photoLimit]
+    .every((value) => Number.isSafeInteger(value) && value >= 0));
+}
+
+function decodeSnapshot(snapshot: Snapshot, expectedId?: string): Snapshot {
+  const id = snapshot?.report?.id;
+  const draft = snapshot?.draft;
+  if (typeof id !== 'string' || !reportIdPattern.test(id) || (expectedId && id !== expectedId) ||
+    !draft || typeof draft !== 'object' || Array.isArray(draft) ||
+    typeof snapshot.version !== 'string' || !/^[1-9][0-9]{0,18}$/.test(snapshot.version) ||
+    !snapshot.assets || !validQuota(snapshot.quota) ||
+    (draft.title !== undefined && typeof draft.title !== 'string') ||
+    (draft.eventDate !== undefined && typeof draft.eventDate !== 'string') ||
+    (draft.photos !== undefined && (!Array.isArray(draft.photos) ||
+      draft.photos.some((photo) => typeof photo !== 'string' || !reportIdPattern.test(photo)))) ||
+    (draft.cover != null && !draft.photos?.includes(draft.cover))) {
+    throw new OnboardingError(502, 'invalid_response');
+  }
+  // Kotlin serialization omits properties at their defaults, including {} for a new draft.
+  return { ...snapshot, draft: {
+    title: draft.title ?? '', eventDate: draft.eventDate ?? '',
+    photos: draft.photos ?? [], cover: draft.cover ?? null,
+  } };
+}
+
 function QuotaText({ quota }: { quota: Quota }) {
   const bytes = 1024 ** 2;
   return <p className="po-muted">Хранилище клуба · {mib.format(quota.clubBytes / bytes)} из {mib.format(quota.clubLimit / bytes)} МиБ · {quota.albumCount} из {quota.albumLimit} альбомов</p>;
@@ -39,6 +67,7 @@ function photoError(error: unknown) {
     if (error.code === 'photo_report_quota_exceeded') return 'Достигнут лимит хранения фотоотчётов. Проверьте используемый объём. Можно удалить ненужный неопубликованный альбом или уменьшить число снимков.';
     if (error.code === 'version_conflict') return 'Альбом изменён в другом сеансе. Откройте актуальную версию.';
     if (error.code === 'invalid_showcase_image') return 'Не удалось прочитать фотографию. Выберите JPEG или PNG.';
+    if (error.code === 'invalid_response') return 'Не удалось проверить ответ сервера. Повторите операцию.';
     return errorMessage(error);
   }
   return error instanceof Error ? error.message : 'Не удалось выполнить операцию.';
@@ -48,15 +77,21 @@ export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId:
   const { credential, back, reportPending } = props;
   const root = '/api/client/clubs/' + clubId + '/photo-reports';
   const [selected, select] = useState<string>();
-  const list = useRemote<Collection>(credential, selected ? null : root);
-  const create = useCommand<Snapshot>(credential);
+  const [initial, setInitial] = useState<Snapshot>();
+  const list = useRemote<Collection>(credential, selected ? null : root, undefined, {
+    retainOnForeground: true,
+    onSuccess(data) {
+      if (!Array.isArray(data?.items) || !validQuota(data.quota)) throw new OnboardingError(502, 'invalid_response');
+    },
+  });
+  const create = useCommand<Snapshot>(credential, { preserveUnknownOnRetryFailure: true });
   useEffect(() => {
     if (selected) return;
     reportPending(create.blocked);
     return () => reportPending(false);
   }, [create.blocked, reportPending, selected]);
-  if (selected) return <AlbumEditor key={selected} {...props} path={root + '/' + selected}
-    back={() => { select(undefined); list.refresh(); }} />;
+  if (selected) return <AlbumEditor key={selected} {...props} initial={initial} reportId={selected} path={root + '/' + selected}
+    back={() => { select(undefined); setInitial(undefined); list.refresh(); }} />;
   return <Shell title="Фотоотчёты" back={back} backDisabled={create.blocked}>
     <section className="po-card ob-card cse-section">
       <h2>Альбомы клуба</h2>
@@ -67,8 +102,9 @@ export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId:
         <button type="button" className="po-primary cse-example-trigger" disabled={create.blocked ||
           list.data.quota.albumCount >= list.data.quota.albumLimit}
           onClick={() => create.run(root + '/create', {}, (snapshot) => {
-            if (!reportIdPattern.test(snapshot.report.id)) return false;
-            select(snapshot.report.id);
+            const album = decodeSnapshot(snapshot);
+            setInitial(album);
+            select(album.report.id);
           })}><Images aria-hidden="true" /> Создать фотоотчёт</button>
         {list.data.quota.albumCount >= list.data.quota.albumLimit && <p role="status">Достигнут лимит альбомов клуба.</p>}
         {list.data.items.map((report) => <button type="button" className="gc-row" key={report.id} disabled={create.blocked}
@@ -83,19 +119,23 @@ export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId:
   </Shell>;
 }
 
-function AlbumEditor({ path, credential, back, reportDirty, reportPending }: Hooks & { path: string }) {
-  const [state, setState] = useState<Snapshot>();
-  const [draft, setDraft] = useState<Draft>();
+function AlbumEditor({ path, credential, back, reportDirty, reportPending, initial, reportId }: Hooks & {
+  path: string; initial?: Snapshot; reportId: string;
+}) {
+  const [state, setState] = useState(initial);
+  const [draft, setDraft] = useState(initial?.draft);
   const [batch, setBatch] = useState<UploadItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState('');
   const [confirmation, confirm] = useState<'publish' | 'hide' | 'delete'>();
   const activeUpload = useRef<AbortController>();
+  const uploadReady = useFileUploadReady();
   const scope = useClubRequestScope();
   useEffect(() => () => activeUpload.current?.abort(), [credential, path]);
   const remote = useRemote<Snapshot>(credential, path, undefined, {
     retainOnForeground: true,
-    onSuccess: (snapshot) => {
+    onSuccess: (response) => {
+      const snapshot = decodeSnapshot(response, reportId);
       setState((previous) => previous ?? snapshot);
       setDraft((previous) => previous ?? snapshot.draft);
     },
@@ -114,8 +154,9 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending }: Hoo
 
   function receive(result: Snapshot | { deleted: true }) {
     if ('deleted' in result) { back(); return; }
-    setState(result);
-    setDraft(result.draft);
+    const snapshot = decodeSnapshot(result, reportId);
+    setState(snapshot);
+    setDraft(snapshot.draft);
     confirm(undefined);
   }
 
@@ -137,17 +178,24 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending }: Hoo
     setBatch((previous) => previous.filter((item) => !items.some(({ id }) => id === item.id)));
     try {
       let succeeded = 0;
-      for (const item of items.slice(0, available)) {
+      const selected = items.slice(0, available);
+      for (const [index, item] of selected.entries()) {
         if (!current()) break;
         let prepared = item.prepared;
         try {
           prepared ??= await prepareShowcaseImage(item.file, false);
           if (!current()) break;
+          if (!uploadReady()) {
+            const remaining = [{ ...item, prepared }, ...selected.slice(index + 1)];
+            setBatch((previous) => [...previous, ...remaining.map((entry) => ({ ...entry, error: fileUploadPaused }))]);
+            break;
+          }
           const body = new FormData();
           body.set('file', prepared);
           const result = await onboardingRequest<Uploaded>(credential, url, { body, key: item.id, signal: controller.signal, isCurrent: current });
           if (!current()) break;
-          if (result.id !== item.id || !validShowcaseSource(path, result.id, 'preview', result.asset.preview.url)) {
+          if (result?.id !== item.id || !validQuota(result.quota) ||
+            !validShowcaseUpload({ ...result.asset, assetId: item.id }, path)) {
             throw new OnboardingError(502, 'invalid_response');
           }
           setState((previous) => previous && ({ ...previous,
@@ -168,8 +216,10 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending }: Hoo
       if (current() && succeeded) setNotice((previous) => [previous, `Загружено фото: ${succeeded}.`].filter(Boolean).join(' '));
     } finally {
       untrack?.();
-      if (activeUpload.current === controller) activeUpload.current = undefined;
-      if (current()) setUploading(false);
+      if (activeUpload.current === controller) {
+        activeUpload.current = undefined;
+        setUploading(false);
+      }
     }
   }
 
@@ -190,6 +240,7 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending }: Hoo
   return <Shell title="Фотоотчёт" back={() => { if (!blocked && leave()) back(); }} backDisabled={blocked}>
     <div className="cse-editor">
       <RemoteState {...remote} />
+      {denied && !remote.error && <p className="po-notice" role="alert">{photoError(mutations.error)}</p>}
       {state && draft && !denied && <section className="po-card ob-card cse-section">
         <div className="cse-section-head">
           <h2>Альбом</h2>
@@ -217,13 +268,9 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending }: Hoo
           <label className="cse-file">
             <Images aria-hidden="true" />
             <span>Загрузить фотографии · {draft.photos.length} из {state.quota.photoLimit}</span>
-            <input type="file" aria-label="Загрузить фотографии" accept="image/jpeg,image/png"
+            <FilePickerInput aria-label="Загрузить фотографии" accept="image/jpeg,image/png"
               multiple disabled={draft.photos.length >= state.quota.photoLimit}
-              onChange={(event) => {
-                const files = Array.from(event.target.files ?? []);
-                event.target.value = '';
-                void upload(files.map((file) => ({ id: crypto.randomUUID(), file })));
-              }} />
+              onFiles={(files) => void upload(files.map((file) => ({ id: commandKey(), file })))} />
           </label>
           {batch.map((item) => <div key={item.id} className="po-notice">
             <p role="alert">{item.file.name} · {item.error}</p>
