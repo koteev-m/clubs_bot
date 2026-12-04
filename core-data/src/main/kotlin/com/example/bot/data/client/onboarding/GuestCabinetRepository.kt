@@ -28,6 +28,7 @@ class GuestCabinetRepository(
     private val publication: GuestPublication = GuestPublication(setOfNotNull(publishedClubId), allowedTelegramIds),
 ) {
     val showcase = GuestShowcaseAccess(dataSource, publication, clock, dispatcher)
+    val photoReports = PhotoReports(dataSource, publication, clock, dispatcher)
 
     fun requireGuestAccess(actor: OnboardingActor) {
         if (!publication.accepts(actor)) fail("not_found")
@@ -61,6 +62,7 @@ class GuestCabinetRepository(
                     }
                 }
             buildJsonObject {
+                put("canBrowseCatalogue", publication.clientId == null)
                 put(
                     "clubs",
                     JsonArray(

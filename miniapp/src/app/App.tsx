@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import GuestShell from '../modules/guest/pages/GuestShell';
 import EntryConsole from '../modules/entry/pages/EntryConsole';
 import { telegramPresentationSubject } from '../modules/auth/telegramPresentationSubject';
@@ -19,6 +19,10 @@ import CabinetEntry from './CabinetEntry';
 const GuestCabinet = lazy(() => import('../modules/guest-cabinet/GuestCabinet'));
 const guestStart = /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_i_[0-9a-f]{32})?)$/;
 
+function guestQueryStart(params: URLSearchParams) {
+  return [params.get('tgWebAppStartParam'), params.get('startapp')].find((value) => value && guestStart.test(value)) ?? undefined;
+}
+
 // Vite removes the unguarded preview entry from production builds.
 const PlatformOwnerPreview = import.meta.env.DEV
   ? lazy(() => import('../modules/platform-owner/PlatformOwnerPreview'))
@@ -28,7 +32,7 @@ type WorkingMode = 'platform-owner' | 'guest';
 
 export default function App() {
   const webApp = useTelegram();
-  const { initData } = useInitData();
+  const { initData, restoring } = useInitData();
   const [workingOverride, setWorkingOverride] = useState<{ mode: WorkingMode; subject: string }>();
   // Internal screen navigation owns the address within a launch, not the root cabinet.
   const [launch] = useState(() => ({
@@ -37,7 +41,7 @@ export default function App() {
     hash: window.location.hash,
     start: webApp.initDataUnsafe?.start_param,
   }));
-  const workingMode = (initData && workingOverride?.subject === telegramPresentationSubject(initData)) || (!initData && document.hidden)
+  const workingMode = (initData && workingOverride?.subject === telegramPresentationSubject(initData)) || (!initData && (document.hidden || restoring))
     ? workingOverride?.mode
     : undefined;
   const setWorkingMode = useCallback((mode: WorkingMode) => {
@@ -47,7 +51,37 @@ export default function App() {
   const { start } = launch;
   const search = new URLSearchParams(launch.search);
   const mode = search.get('mode');
-  const guestLaunch = start ?? search.get('tgWebAppStartParam') ?? search.get('startapp') ?? undefined;
+  const initialQueryStart = guestQueryStart(search);
+  const [guestIntent, setGuestIntent] = useState(() => ({ start: initialQueryStart ?? start, sequence: 0 }));
+  const observedGuestLaunch = useRef({ query: initialQueryStart, sdk: start });
+  useEffect(() => {
+    function observeGuestLaunch() {
+      if (document.hidden) return;
+      const params = new URLSearchParams(location.search);
+      const query = guestQueryStart(params);
+      const previous = observedGuestLaunch.current;
+      const sdk = webApp.initData ? webApp.initDataUnsafe?.start_param : previous.sdk;
+      observedGuestLaunch.current = { query, sdk };
+      const explicit = query && query !== previous.query ? query : sdk && sdk !== previous.sdk ? sdk : undefined;
+      if (explicit && guestStart.test(explicit)) {
+        setGuestIntent((value) => ({ start: explicit, sequence: value.sequence + 1 }));
+      }
+    }
+    observeGuestLaunch();
+    window.addEventListener('popstate', observeGuestLaunch);
+    window.addEventListener('hashchange', observeGuestLaunch);
+    window.addEventListener('pageshow', observeGuestLaunch);
+    window.addEventListener('focus', observeGuestLaunch);
+    document.addEventListener('visibilitychange', observeGuestLaunch);
+    return () => {
+      window.removeEventListener('popstate', observeGuestLaunch);
+      window.removeEventListener('hashchange', observeGuestLaunch);
+      window.removeEventListener('pageshow', observeGuestLaunch);
+      window.removeEventListener('focus', observeGuestLaunch);
+      document.removeEventListener('visibilitychange', observeGuestLaunch);
+    };
+  }, [webApp]);
+  const guestLaunch = guestIntent.start;
   const [clientEntry, setClientEntry] = useState(() =>
     readClientEntry(
       launch.search,
@@ -92,7 +126,7 @@ export default function App() {
   }
   if (workingMode === 'guest' || mode === 'guest-cabinet' || ((!mode || mode === 'cabinet') && guestLaunch && guestStart.test(guestLaunch))) {
     return <Suspense fallback={<main lang="ru" aria-busy="true">Загружаем гостевой кабинет…</main>}>
-      <GuestCabinet start={guestLaunch} onOwner={() => setWorkingMode('platform-owner')} />
+      <GuestCabinet key={guestIntent.sequence} start={guestLaunch} onOwner={() => setWorkingMode('platform-owner')} />
     </Suspense>;
   }
   if (clientEntry.client)

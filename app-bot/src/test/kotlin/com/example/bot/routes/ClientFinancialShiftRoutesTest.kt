@@ -43,6 +43,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                         "'${"1".repeat(64)}','${"2".repeat(64)}','club_financial_shift',1,$client,CURRENT_TIMESTAMP)",
                 )
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "100"))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "101"))
                 assertEquals(0, migrateBookingRulesFixture(source, dialect))
                 assertEquals(
                     "1",

@@ -6,6 +6,7 @@ export const supportRoot = '/api/guest-club-support';
 
 export interface GuestDirectory {
   clubs: { id: string; name: string; address: string | null }[];
+  canBrowseCatalogue?: boolean;
 }
 
 export interface GuestImageRef {
@@ -162,12 +163,15 @@ export interface GuestImageAccess {
   clubId: string;
   scopeId: string;
   credential: string;
+  photoReport?: boolean;
 }
 
 export async function loadShowcaseImage(access: GuestImageAccess, path: string, signal: AbortSignal) {
-  const { clubId, scopeId, credential } = access;
-  const prefix = `${guestRoot}/clubs/${clubId}/showcase/${scopeId}/`;
-  if (!numericClubId.test(clubId) || !showcaseScope.test(scopeId) ||
+  const { clubId, scopeId, credential, photoReport } = access;
+  const prefix = photoReport ? `${guestRoot}/clubs/${clubId}/photo-reports/${scopeId}/assets/` :
+    `${guestRoot}/clubs/${clubId}/showcase/${scopeId}/`;
+  const validScope = photoReport ? showcaseVariant.test(scopeId + '/preview') : showcaseScope.test(scopeId);
+  if (!numericClubId.test(clubId) || !validScope ||
     !path.startsWith(prefix) || !showcaseVariant.test(path.slice(prefix.length))) {
     throw new Error('Invalid guest image reference');
   }

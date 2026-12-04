@@ -244,7 +244,10 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                 OWNER,
                 workSessions = if (showcase) ClientWorkSessions(source) else null,
             ) { TEST_BOT_TOKEN }
-            if (showcase) showcaseRoutes(ShowcaseRepository(source))
+            if (showcase) {
+                showcaseRoutes(ShowcaseRepository(source))
+                photoReportRoutes(cabinet.photoReports)
+            }
         }
         block()
     }

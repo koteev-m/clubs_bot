@@ -19,6 +19,7 @@ export default defineConfig({
     'owner-setup.spec.ts',
     'owner-profile-access.spec.ts',
     'guest-cabinet-dist.spec.ts',
+    'guest-catalogue.spec.ts',
     'guest-showcase-media.spec.ts',
     'financial-shift.spec.ts',
     'guest-program-dist.spec.ts',

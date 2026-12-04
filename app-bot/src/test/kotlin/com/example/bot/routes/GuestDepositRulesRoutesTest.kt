@@ -210,7 +210,7 @@ open class GuestDepositRulesRoutesTest : GuestCabinetRoutesFixture() {
         }
 
     @Test
-    fun `V095 through V100 leave fixed table capacity price and historical booking unchanged`() =
+    fun `V095 through V101 leave fixed table capacity price and historical booking unchanged`() =
         databaseAt("94") { source ->
             val fixture = prepare(source)
             source.connection.use { connection ->
@@ -243,6 +243,7 @@ open class GuestDepositRulesRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "98"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "99"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "100"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "101"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             assertEquals(amount, source.scalar(historical))
             source.connection.use { connection ->

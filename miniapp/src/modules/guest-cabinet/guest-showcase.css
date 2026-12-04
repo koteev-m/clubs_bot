@@ -96,3 +96,14 @@
 }
 .gs-home-priority .gs-night-open .gs-weekday { justify-self: start; align-self: end; }
 .gs-home-priority .gs-night-open .gc-hero-title { align-self: start; margin-block: 0; }
+.gs-report-row {
+  display: grid; grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center; gap: 10px; background: var(--nc-card);
+}
+.gs-report-cover { width: 72px; height: 64px; border-radius: var(--nc-control-radius); object-fit: cover; }
+.gs-report-row span { display: grid; gap: 3px; }
+.gs-report-row strong { color: var(--nc-text); }
+.gs-report-row small { display: flex; align-items: center; gap: 4px; }
+.gs-report-row small svg { width: 14px; height: 14px; }
+.gs-report-fallback { display: grid; place-items: center; background: var(--nc-tint); }
+.gs-reports { margin-block: 16px; min-width: 0; }

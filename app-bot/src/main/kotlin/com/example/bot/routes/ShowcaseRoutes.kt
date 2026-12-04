@@ -39,24 +39,20 @@ import java.nio.charset.CharacterCodingException
 
 /** Mounted under the canonical /api/client signed client context, like client layout. */
 internal fun Application.showcaseRoutes(repository: ShowcaseRepository) {
-    val uploads = Semaphore(2)
     routing {
         route("/api/client") {
             route("/clubs/{showcaseClub}/showcase") {
-                showcaseEndpoints(repository, uploads)
+                showcaseEndpoints(repository)
                 get("/archive") {
                     call.showcaseReply { respond(repository.archive(showcaseActor(), showcaseScope().clubId)) }
                 }
-                route("/nights/{showcaseNight}") { showcaseEndpoints(repository, uploads) }
+                route("/nights/{showcaseNight}") { showcaseEndpoints(repository) }
             }
         }
     }
 }
 
-private fun Route.showcaseEndpoints(
-    repository: ShowcaseRepository,
-    uploads: Semaphore,
-) {
+private fun Route.showcaseEndpoints(repository: ShowcaseRepository) {
     get { call.showcaseReply { respond(repository.read(showcaseActor(), showcaseScope())) } }
     get("/assets/{asset}/{variant}") {
         call.showcaseReply {
@@ -91,35 +87,40 @@ private fun Route.showcaseEndpoints(
     }
     route("/upload") {
         install(RequestSizeLimit) { maxRequestSize = SHOWCASE_SOURCE_BYTES + MULTIPART_OVERHEAD_BYTES }
-        post { call.showcaseReply { uploadShowcase(repository, uploads) } }
+        post { call.showcaseReply { uploadShowcase(repository) } }
     }
 }
 
-private suspend fun ApplicationCall.uploadShowcase(
-    repository: ShowcaseRepository,
-    uploads: Semaphore,
-) {
+private suspend fun ApplicationCall.uploadShowcase(repository: ShowcaseRepository) {
     val actor = showcaseActor()
     val scope = showcaseScope()
     val key = showcaseCommandKey()
     repository.requireEdit(actor, scope)
-    if (!uploads.tryAcquire()) throw OnboardingFailure("showcase_busy")
+    withShowcaseUpload { result ->
+        respond(
+            repository.upload(
+                actor,
+                scope,
+                key,
+                result.tempFile,
+                result.sha256,
+                result.contentType.withoutParameters().toString(),
+            ),
+        )
+    }
+}
+
+private val showcaseUploads = Semaphore(2)
+
+internal suspend fun ApplicationCall.withShowcaseUpload(action: suspend (MusicUploadResult.Ok) -> Unit) {
+    if (!showcaseUploads.tryAcquire()) throw OnboardingFailure("showcase_busy")
     try {
         when (val result = receiveUpload(SHOWCASE_SOURCE_BYTES, setOf(ContentType.Image.PNG, ContentType.Image.JPEG))) {
             is MusicUploadResult.Error -> respondError(result.status, result.code)
             is MusicUploadResult.Ok -> {
                 var failure: Throwable? = null
                 try {
-                    respond(
-                        repository.upload(
-                            actor,
-                            scope,
-                            key,
-                            result.tempFile,
-                            result.sha256,
-                            result.contentType.withoutParameters().toString(),
-                        ),
-                    )
+                    action(result)
                 } catch (cause: Throwable) {
                     failure = cause
                     throw cause
@@ -129,14 +130,14 @@ private suspend fun ApplicationCall.uploadShowcase(
             }
         }
     } finally {
-        uploads.release()
+        showcaseUploads.release()
     }
 }
 
 private fun ApplicationCall.showcaseScope() =
     ShowcaseScope(guestId(parameters["showcaseClub"]), parameters["showcaseNight"]?.let(::guestId))
 
-private fun ApplicationCall.showcaseActor(): OnboardingActor {
+internal fun ApplicationCall.showcaseActor(): OnboardingActor {
     val identity = verifiedClientIdentity()
     return OnboardingActor(
         identity.telegramUserId,
@@ -146,7 +147,7 @@ private fun ApplicationCall.showcaseActor(): OnboardingActor {
     )
 }
 
-private fun ApplicationCall.showcaseCommandKey(): String =
+internal fun ApplicationCall.showcaseCommandKey(): String =
     showcaseRouteKey(request.headers.getAll("Idempotency-Key")?.singleOrNull())
 
 internal fun showcaseRouteKey(key: String?): String =
@@ -165,7 +166,7 @@ internal suspend fun ApplicationCall.respondShowcaseImage(image: GuestHallPlan) 
     respondBytes(image.bytes, ContentType.parse(image.contentType), HttpStatusCode.OK)
 }
 
-private suspend inline fun <reified T> ApplicationCall.showcaseBody(): T {
+internal suspend inline fun <reified T> ApplicationCall.showcaseBody(): T {
     val bytes = receiveChannel().readRemaining(MAX_SHOWCASE_BODY_BYTES + 1).readByteArray()
     if (bytes.size > MAX_SHOWCASE_BODY_BYTES) throw OnboardingFailure("payload_too_large")
     return try {
@@ -177,9 +178,9 @@ private suspend inline fun <reified T> ApplicationCall.showcaseBody(): T {
     }
 }
 
-private fun invalidShowcaseBody(): Nothing = throw OnboardingFailure("validation_error")
+internal fun invalidShowcaseBody(): Nothing = throw OnboardingFailure("validation_error")
 
-private suspend fun ApplicationCall.showcaseReply(action: suspend ApplicationCall.() -> Unit) {
+internal suspend fun ApplicationCall.showcaseReply(action: suspend ApplicationCall.() -> Unit) {
     ensureMiniAppNoStoreHeaders()
     try {
         action()
@@ -196,7 +197,8 @@ private suspend fun ApplicationCall.showcaseReply(action: suspend ApplicationCal
                 "forbidden" -> HttpStatusCode.Forbidden
                 "unsupported_media_type" -> HttpStatusCode.UnsupportedMediaType
                 "payload_too_large" -> HttpStatusCode.PayloadTooLarge
-                "version_conflict", "idempotency_conflict", "showcase_quota_exceeded" -> HttpStatusCode.Conflict
+                "version_conflict", "idempotency_conflict", "showcase_quota_exceeded", "photo_report_quota_exceeded",
+                -> HttpStatusCode.Conflict
                 "showcase_busy" -> HttpStatusCode.ServiceUnavailable
                 else -> HttpStatusCode.InternalServerError
             }
@@ -226,5 +228,5 @@ private data class PublishShowcaseRequest(
     val expectedVersion: String,
 )
 
-private const val MAX_SHOWCASE_BODY_BYTES = 16_384L
+internal const val MAX_SHOWCASE_BODY_BYTES = 16_384L
 private val SHOWCASE_UUID = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")

@@ -54,7 +54,11 @@ if (theme === 'light' || theme === 'dark' || theme === 'auto') {
 
 function Showcase() {
   const [home, setHome] = useState(fixture.home);
-  const refresh = useCallback(async () => setHome(fixture.home()), []);
+  const refresh = useCallback(async () => {
+    const snapshot = fixture.home();
+    setHome(snapshot);
+    return snapshot;
+  }, []);
   return <GuestSession home={home} refresh={refresh} credential="local-showcase"
     request={fixture.request} showcase={showcase} />;
 }

@@ -54,6 +54,7 @@ fun Application.guestCabinetRoutes(
                 }
             }
             route("/clubs/{club}") {
+                guestPhotoReportEndpoints(repository.photoReports)
                 get("/showcase/{scope}/{asset}/{variant}") {
                     call.guestReply {
                         val scope = parameters["scope"].takeUnless { it == "0" }?.let(::guestId)

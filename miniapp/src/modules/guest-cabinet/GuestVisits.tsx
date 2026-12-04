@@ -27,7 +27,9 @@ export function programDate(value: string) {
   return nightDate.format(new Date(value + 'T00:00:00Z'));
 }
 
-export function GuestVisits({ root, request }: { root: string; request: ReturnType<typeof guestApi> }) {
+type GuestProgramAccess = { root: string; request: ReturnType<typeof guestApi>; enabled?: boolean };
+
+export function GuestVisits({ root, request, enabled = true }: GuestProgramAccess) {
   const [visits, setVisits] = useState<GuestVisit[]>([]);
   const [next, setNext] = useState<string>();
   const [cursor, setCursor] = useState<string>();
@@ -35,20 +37,22 @@ export function GuestVisits({ root, request }: { root: string; request: ReturnTy
   const [error, setError] = useState('');
   const [revision, retry] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setError('');
     setLoaded(false);
     void request<VisitPage>(root + '/visits' + (cursor ? '?before=' + encodeURIComponent(cursor) : ''), { signal: controller.signal })
       .then((page) => {
         if (controller.signal.aborted) return;
-        setVisits((previous) => cursor ? [...previous, ...page.visits] : page.visits);
+        setVisits((previous) => cursor ? [...previous, ...page.visits.filter((visit) =>
+          !previous.some(({ id }) => id === visit.id))] : page.visits);
         setNext(page.next);
         setLoaded(true);
       }, (reason) => {
         if (!controller.signal.aborted) setError(guestError(reason));
       });
     return () => controller.abort();
-  }, [cursor, request, revision, root]);
+  }, [cursor, enabled, request, revision, root]);
   return <section className="gc-card gc-program-card">
     {visits.length > 0 && <ul className="gc-program-list" aria-label="Подтверждённые посещения">
       {visits.map((item) => <li key={item.id}>
@@ -63,11 +67,12 @@ export function GuestVisits({ root, request }: { root: string; request: ReturnTy
   </section>;
 }
 
-export function GuestLoyalty({ root, request }: { root: string; request: ReturnType<typeof guestApi> }) {
+export function GuestLoyalty({ root, request, enabled = true }: GuestProgramAccess) {
   const [progress, setProgress] = useState<Progress>();
   const [error, setError] = useState('');
   const [revision, retry] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setError('');
     void request<Progress>(root + '/loyalty', { signal: controller.signal }).then(
@@ -75,7 +80,7 @@ export function GuestLoyalty({ root, request }: { root: string; request: ReturnT
       (reason) => { if (!controller.signal.aborted) setError(guestError(reason)); },
     );
     return () => controller.abort();
-  }, [request, revision, root]);
+  }, [enabled, request, revision, root]);
   return <section className="gc-card gc-program-card">
     {!progress && !error && <p role="status">Загружаем достижения…</p>}
     {error && <><p role="alert">{error}</p><button className="gc-back" onClick={() => retry((value) => value + 1)}>Повторить</button></>}
