@@ -35,6 +35,58 @@ export function bindClientSession(credential: string, isCurrent: () => boolean) 
 export function assertClientSession(credential: string) {
   if (clientSessions.get(credential)?.() === false) throw new OnboardingError(0, 'session_restoring');
 }
+
+export function recoverableClientRead(error: unknown) {
+  return error instanceof OnboardingError &&
+    (error.status >= 500 || (error.status === 0 && error.code !== 'request_aborted'));
+}
+
+export function repeatableClientRead(path: string, hasBody: boolean) {
+  // These two POST routes select reports by period and only read data.
+  return !hasBody || /^\/api\/client\/clubs\/[1-9][0-9]*\/operations\/(reports|financial-reports)$/.test(path);
+}
+
+export async function readClientRequest<T>(
+  credential: string,
+  path: string,
+  signal: AbortSignal,
+  isCurrent = () => !signal.aborted,
+  body?: object,
+  onRetry?: (error: unknown) => void,
+): Promise<T> {
+  const read = () => onboardingRequest<T>(credential, path, { signal, isCurrent, body, timeoutMs: 8_000 });
+  return repeatableClientRead(path, body !== undefined) ? retryClientRead(read, signal, isCurrent, onRetry) : read();
+}
+
+export async function retryClientRead<T>(
+  read: () => Promise<T>,
+  signal: AbortSignal,
+  isCurrent = () => !signal.aborted,
+  onRetry?: (error: unknown) => void,
+): Promise<T> {
+  const waits = [400, 1_200];
+  for (let attempt = 0; ; attempt++) {
+    if (signal.aborted || !isCurrent()) throw new OnboardingError(0, 'request_aborted');
+    try {
+      return await read();
+    } catch (error) {
+      const wait = waits[attempt];
+      if (wait === undefined || signal.aborted || !isCurrent() ||
+          navigator.onLine === false || !recoverableClientRead(error) ||
+          (error instanceof OnboardingError && error.code === 'session_restoring')) throw error;
+      onRetry?.(error);
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          window.clearTimeout(timer);
+          signal.removeEventListener('abort', done);
+          resolve();
+        };
+        const timer = window.setTimeout(done, wait);
+        signal.addEventListener('abort', done, { once: true });
+      });
+    }
+  }
+}
 if (typeof window !== 'undefined') {
   const remember = (event: Event) => { if (event.isTrusted) recentInteraction = Date.now(); };
   window.addEventListener('pointerdown', remember, { passive: true, capture: true });
@@ -84,6 +136,7 @@ export async function onboardingRequest<T>(
   if (!credential) throw new OnboardingError(401, 'unauthorized');
   assertClientSession(credential);
   const controller = new AbortController();
+  const method = options.method ?? (options.body === undefined ? 'GET' : 'POST');
   const abort = () => controller.abort();
   options.signal?.addEventListener('abort', abort, { once: true });
   if (options.signal?.aborted) controller.abort();
@@ -92,7 +145,7 @@ export async function onboardingRequest<T>(
   try {
     const multipart = options.body instanceof FormData ? options.body : undefined;
     response = await fetch(path, {
-      method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
+      method,
       cache: 'no-store',
       credentials: 'same-origin',
       referrerPolicy: 'no-referrer',
@@ -120,11 +173,6 @@ export async function onboardingRequest<T>(
         typeof data.code === 'string'
           ? data.code
           : 'request_failed';
-      // A manager command may be forbidden for one assignment while the same
-      // signed user retains other grants. The roster screen rechecks its own scope.
-      const deniedManagerCommand =
-        response.status === 403 && Boolean(options.key) &&
-        /^\/api\/client\/clubs\/[1-9][0-9]*\/managers$/.test(path);
       const details =
         data && typeof data === 'object' && 'details' in data
           ? data.details
@@ -144,13 +192,9 @@ export async function onboardingRequest<T>(
         workingCredential = undefined;
       if (
         code !== 'manager_step_up_required' &&
-        !deniedManagerCommand &&
-        !isFinancialReportDenial(failure, path) &&
         !controller.signal.aborted &&
         (options.isCurrent?.() ?? true) &&
-        ([401, 403].includes(response.status) ||
-          (response.status === 404 &&
-            /\/clients\/[1-9][0-9]*\/onboarding$/.test(path))) &&
+        (response.status === 401 || (response.status === 403 && path === '/api/client/context')) &&
         path.startsWith('/api/client/')
       )
         window.dispatchEvent(
@@ -162,6 +206,10 @@ export async function onboardingRequest<T>(
     return (await (options.responseType === 'blob' ? response.blob() : response.json())) as T;
   } catch (error) {
     if (error instanceof OnboardingError) throw error;
+    if (method === 'GET' || (method === 'POST' && options.key === undefined && repeatableClientRead(path, true))) {
+      throw new OnboardingError(0, options.signal?.aborted
+        ? 'request_aborted' : controller.signal.aborted ? 'read_timeout' : 'network_unavailable');
+    }
     throw new OnboardingError(0, 'unknown_outcome');
   } finally {
     window.clearTimeout(timeout);
@@ -176,6 +224,10 @@ export function errorMessage(error: unknown): string {
     return 'Для изменения полномочий заново откройте мини-приложение из Telegram.';
   if (error.status === 401)
     return 'Нужна свежая авторизация. Откройте мини-приложение заново из Telegram.';
+  if (error.code === 'read_timeout')
+    return 'Сервер отвечает дольше обычного. Повторите загрузку.';
+  if (error.code === 'session_restoring')
+    return 'Ожидаем подтверждения доступа от Telegram.';
   if (error.status === 0)
     return 'Не удалось связаться с сервером. Проверьте соединение и повторите попытку.';
   if (error.status === 403 || error.status === 404)
@@ -238,6 +290,7 @@ export function errorMessage(error: unknown): string {
 
 export function authorityLost(error: unknown): boolean {
   return (
-    error instanceof OnboardingError && [401, 403, 404].includes(error.status)
+    error instanceof OnboardingError && error.code !== 'manager_step_up_required' &&
+    [401, 403, 404].includes(error.status)
   );
 }

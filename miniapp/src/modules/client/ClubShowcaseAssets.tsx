@@ -19,10 +19,11 @@ export function ShowcaseUploadField({ label, disabled, multiple, choose }: {
   {waiting > 0 && <p role="status">Выбрано файлов: {waiting}. Ожидаем восстановления доступа.</p>}</>;
 }
 
-export default function ClubShowcaseAsset({ label, imageClass, crop, reference, asset, access, update, upload, remove, up, down, disabled, feedback }: {
+export default function ClubShowcaseAsset({ label, imageClass, crop, full, reference, asset, access, update, upload, remove, up, down, disabled, feedback }: {
   label: string;
   imageClass: string;
   crop?: boolean;
+  full?: boolean;
   reference?: ShowcaseRef | null;
   asset?: ShowcaseAsset;
   access: ShowcaseImageAccess;
@@ -34,16 +35,22 @@ export default function ClubShowcaseAsset({ label, imageClass, crop, reference, 
   disabled?: boolean;
   feedback?: ReactNode;
 }) {
+  const [positionOpen, setPositionOpen] = useState(false);
   return <section className="cse-asset" aria-label={label}>
     <h3>{label}</h3>
     {reference && <>
-      <ClubShowcaseImage access={access} reference={reference} image={asset?.preview}
-        variant="preview" className={imageClass} crop={crop} retryable />
+      <ClubShowcaseImage access={access} reference={reference} image={full ? asset?.full : asset?.preview}
+        variant={full ? 'full' : 'preview'} className={imageClass} crop={crop && !full} retryable />
       <label className="ob-field cse-alt"><span>Описание изображения · {label}</span>
         <input type="text" disabled={disabled} value={reference.alt} maxLength={240} onChange={(e) => update({ ...reference, alt: e.target.value })} />
       </label>
-      {crop && <details className="cse-crop">
-        <summary>Кадрирование</summary>
+      {crop && <details className="cse-crop" onToggle={full ? (event) => setPositionOpen(event.currentTarget.open) : undefined}>
+        <summary>{full ? 'Положение в карточке ночи' : 'Положение в рамке'}</summary>
+        <p className="po-muted">{full
+          ? 'Сдвигайте афишу в рамке карточки ночи, чтобы показать важную часть. Полная афиша выше останется целой.'
+          : 'Сдвигайте фото в рамке, чтобы показать важную часть снимка. Исходный файл не изменится.'}</p>
+        {full && positionOpen && <ClubShowcaseImage access={access} reference={reference} image={asset?.preview}
+          variant="preview" className="gs-preview" crop />}
         <label>По горизонтали
           <input type="range" disabled={disabled} min="0" max="100" value={Math.round(reference.focusX * 100)}
             onChange={(e) => update({ ...reference, focusX: e.target.valueAsNumber / 100 })} />

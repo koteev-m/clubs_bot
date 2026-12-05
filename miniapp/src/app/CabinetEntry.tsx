@@ -4,6 +4,8 @@ import { useInitData } from "../modules/auth/hooks/useInitData";
 import {
   onboardingRequest,
   OnboardingError,
+  recoverableClientRead,
+  retryClientRead,
 } from "../modules/client/onboarding.api";
 import type { ClientSummary } from "../modules/client/onboarding.types";
 import ClientAccess from "../modules/client/ClientAccess";
@@ -18,6 +20,10 @@ type CabinetDestination =
   | { destination: "client"; clients: ClientSummary[] }
   | { destination: Exclude<Destination, "client"> };
 
+function cabinetRead<T>(credential: string, path: string, signal: AbortSignal) {
+  return retryClientRead(() => onboardingRequest<T>(credential, path, { signal, timeoutMs: 8_000 }), signal);
+}
+
 /** Each response is signed-identity scoped; URL modes and claimed roles are never consulted. */
 export async function resolveCabinet(
   credential: string,
@@ -25,10 +31,10 @@ export async function resolveCabinet(
   previousDestination?: Destination,
 ): Promise<CabinetDestination> {
   try {
-    const owner = await onboardingRequest<{ platformOwner: boolean }>(
+    const owner = await cabinetRead<{ platformOwner: boolean }>(
       credential,
       "/api/platform/access",
-      { signal },
+      signal,
     );
     if (owner.platformOwner !== true)
       throw new Error("Invalid access response");
@@ -37,10 +43,10 @@ export async function resolveCabinet(
     if (!(error instanceof OnboardingError) || error.status !== 403)
       throw error;
   }
-  const context = await onboardingRequest<{ clients: ClientSummary[] }>(
+  const context = await cabinetRead<{ clients: ClientSummary[] }>(
     credential,
     "/api/client/context",
-    { signal },
+    signal,
   );
   if (!Array.isArray(context.clients))
     throw new Error("Invalid client context");
@@ -48,10 +54,10 @@ export async function resolveCabinet(
   if (previousDestination === "client")
     throw new OnboardingError(403, "access_lost");
   try {
-    const clubs = await onboardingRequest<unknown[]>(
+    const clubs = await cabinetRead<unknown[]>(
       credential,
       "/api/support/staff/clubs",
-      { signal },
+      signal,
     );
     if (!Array.isArray(clubs)) throw new Error("Invalid staff context");
     return { destination: clubs.length ? "support" : "guest" };
@@ -71,6 +77,9 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
   }>();
   const [attempt, setAttempt] = useState(0);
   const mountedCredential = useRef("");
+  const closedCredential = useRef<{ credential: string; status: "revoked" | "expired" | "unauthorized" }>();
+  const canRetain = (credential: string) =>
+    mountedCredential.current === credential && lastAuthorized.current?.destination === "client";
   const workspaceMemory = useRef(new Map<string, WorkspaceLocation>());
   const [mounted, setMounted] = useState<CabinetDestination & { credential: string }>();
   if (initData || (!document.hidden && !restoring && !(recoverable && mounted?.destination === "client"))) lastCredential.current = initData;
@@ -80,16 +89,14 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
     status: "loading",
   });
   useEffect(() => {
-    if (!initData) return;
+    if (!initData || closedCredential.current?.credential === initData) return;
     const controller = new AbortController();
     setAccess((previous) => ({
       credential: initData,
       epoch: refreshEpoch,
-      status: previous.credential === initData &&
-            previous.status === "allowed" &&
-            lastAuthorized.current?.destination === "client"
-          ? "allowed"
-          : "loading",
+      status: previous.credential === initData && canRetain(initData) &&
+            (previous.status === "allowed" || previous.status === "checking" || previous.status === "degraded")
+          ? "checking" : "loading",
     }));
     resolveCabinet(
       initData,
@@ -102,7 +109,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
         const { destination } = result;
         if (destination === "guest" && onGuest) {
           try {
-            const directory = await onboardingRequest<GuestDirectory>(initData, `${guestRoot}/entry`, { signal: controller.signal });
+            const directory = await cabinetRead<GuestDirectory>(initData, `${guestRoot}/entry`, controller.signal);
             if (controller.signal.aborted) return;
             if (!Array.isArray(directory.clubs)) throw new Error("Invalid guest directory");
             onGuest();
@@ -141,32 +148,41 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         const status = error instanceof OnboardingError ? error.status : undefined;
-        if (status === 401 || status === 403) {
+        const wasMounted = mountedCredential.current === initData;
+        const terminal = status === 403 ? "revoked" : status === 401 ? wasMounted ? "expired" : "unauthorized" : undefined;
+        if (terminal) {
+          closedCredential.current = { credential: initData, status: terminal };
+          mountedCredential.current = "";
           workspaceMemory.current.clear();
           setMounted(undefined);
         }
         setAccess({
           credential: initData,
           epoch: refreshEpoch,
-          status: status === 403 ? "revoked"
-            : status === 401 ? mountedCredential.current === initData ? "expired" : "unauthorized"
-            : "error",
+          status: terminal ?? (recoverableClientRead(error) && canRetain(initData) ? "degraded" : "error"),
         });
       });
     return () => controller.abort();
   }, [initData, refreshEpoch, attempt, onGuest]);
   const currentAccess = access.credential === initData &&
     (access.epoch === refreshEpoch ||
-      (access.status === "allowed" && mounted?.destination === "client"));
+      (["allowed", "checking", "degraded"].includes(access.status) && mounted?.destination === "client"));
   const status = initData
-    ? currentAccess ? access.status : "loading"
+    ? closedCredential.current?.credential === initData
+      ? closedCredential.current.status : currentAccess ? access.status : "loading"
     : restoring || document.hidden ? "loading" : "unauthorized";
   const current =
     mounted?.credential === lastCredential.current ? mounted : undefined;
+  const showWorkspace = status === "allowed" || status === "checking" || status === "degraded";
   return (
     <>
+      {status === "checking" && <p className="po-notice" role="status">Перепроверяем доступ к кабинету…</p>}
+      {status === "degraded" && <div className="po-notice" role="alert">
+        <p>Не удалось перепроверить доступ. Проверьте соединение.</p>
+        <button className="ob-button" type="button" onClick={() => setAttempt((value) => value + 1)}>Повторить проверку</button>
+      </div>}
       {current && (
-        <div hidden={status !== "allowed"} key={current.credential}>
+        <div hidden={!showWorkspace} key={current.credential}>
           {current.destination === "owner" && <PlatformOwnerAccess onGuest={onGuest} />}
           {current.destination === "client" && (
             <ClientAccess initialToken={null} initialClients={current.clients}
@@ -175,7 +191,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
           {current.destination === "support" && <SupportShell />}
         </div>
       )}
-      {status !== "allowed" && (
+      {!showWorkspace && (
         <main
           lang="ru"
           className="min-h-screen bg-canvas p-6"

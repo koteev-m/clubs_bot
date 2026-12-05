@@ -135,7 +135,8 @@ describe('fresh Telegram credentials on resume', () => {
     expect(screen.getByText(/Несохранённые изменения остаются в этом окне/)).toBeTruthy();
     expect(requests).toHaveBeenCalledTimes(count);
     sdk.initData = 'synthetic-a';
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить доступ снова' }));
+    expect(screen.getByRole('button', { name: 'Проверить доступ снова' })).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
     vi.useRealTimers();
     expect(await screen.findByRole('combobox', { name: 'Отображение логотипа' })).toBe(mode);
     expect(mode.value).toBe('WORDMARK');

@@ -43,6 +43,8 @@ export default function BusinessOverview({
 function NightOverview({ credential, profile }: Props) {
   const path = '/api/client/clubs/' + profile.id + '/business-overview';
   const remote = useRemote<Metrics>(credential, path, undefined, {
+    retainOnForeground: true,
+    retainOnFailure: true,
     onSuccess: (view) => {
       if (
         view.clubId !== profile.id ||
@@ -58,11 +60,11 @@ function NightOverview({ credential, profile }: Props) {
       }
     },
   });
-  if (!remote.data) return <RemoteState {...remote} />;
-  if (remote.data.nights.length === 0) return null;
+  if (!remote.data || remote.data.nights.length === 0) return <RemoteState {...remote} />;
   return (
     <section className="po-card ob-card">
       <h2>Брони и посещения за последние ночи</h2>
+      <RemoteState {...remote} />
       {remote.data.nights.map((night) => (
         <div key={night.businessDate}>
           <h3>{night.businessDate.split('-').reverse().join('.')}</h3>

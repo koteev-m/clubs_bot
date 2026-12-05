@@ -320,6 +320,7 @@ it('labels confirmed missing connections separately from a failed or mismatched 
   expect(screen.queryByText(/Чужой зал/)).toBeNull();
 
   reads.profile = 404;
+  fireEvent.blur(window);
   fireEvent.focus(window);
   await screen.findByText(/Доступ утрачен/);
   expect(
@@ -448,6 +449,7 @@ it('keeps preview navigation on a temporary error and can retry inside the previ
     name: 'Гостевой предпросмотр',
   });
   reads['booking-preview'] = 503;
+  fireEvent.blur(window);
   fireEvent.focus(window);
   await screen.findByText(
     'Не удалось проверить все сведения о ближайших ночах.',
@@ -483,19 +485,14 @@ it.each([403, 404, { ...previewWith([]), clubId: '99' }])(
     await screen.findByRole('button', { name: 'Гостевой предпросмотр' });
     reads['booking-preview'] = previewResult;
     fireEvent.focus(window);
-    if (previewResult === 403) {
-      await screen.findByRole('heading', {
-        name: 'Доступ утрачен',
-      });
-    } else {
-      await waitFor(() =>
-        expect(
-          row('Связи ночей с событиями').getByText(
-            'Состояние пока невозможно проверить',
-          ),
-        ).toBeTruthy(),
-      );
-    }
+    await waitFor(() =>
+      expect(
+        row('Связи ночей с событиями').getByText(
+          'Состояние пока невозможно проверить',
+        ),
+      ).toBeTruthy(),
+    );
+    expect(screen.queryByRole('heading', { name: 'Доступ утрачен' })).toBeNull();
     expect(
       screen.queryByRole('button', { name: 'Гостевой предпросмотр' }),
     ).toBeNull();
@@ -702,9 +699,12 @@ it('keeps a preview refusal through a temporary recheck and restores entry only 
     ).toBeNull(),
   );
   reads['booking-preview'] = 503;
+  fireEvent.blur(window);
   fireEvent.focus(window);
   await screen.findByText(
     'Не удалось проверить все сведения о ближайших ночах.',
+    undefined,
+    { timeout: 3_000 },
   );
   expect(
     screen.queryByRole('button', { name: 'Гостевой предпросмотр' }),

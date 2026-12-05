@@ -321,6 +321,7 @@ it('write revoke blocks drafts, restore retains their versions, read revoke clea
   expect(input('Название зоны «Зона A»').disabled).toBe(true);
   expect(input('Название зоны «Зона A»').value).toBe('Приватный черновик');
   state.saved = { ...state.saved, permissions: initial().permissions };
+  fireEvent.blur(window);
   await act(async () => {
     window.dispatchEvent(new Event('focus'));
   });
@@ -330,6 +331,7 @@ it('write revoke blocks drafts, restore retains their versions, read revoke clea
   expect(attempts[0].body.expectedVersion).toBe('8');
   change('Новая зона', 'Новый приватный черновик');
   state.denied = true;
+  fireEvent.blur(window);
   await act(async () => {
     window.dispatchEvent(new Event('focus'));
   });

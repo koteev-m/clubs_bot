@@ -4,8 +4,10 @@ import TableDepositSettings from './TableDepositSettings';
 import ClubZones from './ClubZones';
 import ClubHallsScreen from '../admin/pages/ClubHallsScreen';
 import HallEditorScreen from '../admin/pages/HallEditorScreen';
+import { AdminApiError } from '../admin/api/admin.api';
 import { mapAdminErrorMessage } from '../admin/utils/adminErrors';
 import { createClientLayoutApi, LayoutState, toEditorHall } from './layout.api';
+import { OnboardingError, retryClientRead } from './onboarding.api';
 import {
   Shell,
   useTelegramClosingConfirmation,
@@ -48,6 +50,7 @@ export default function ClubLayout({
     [],
   );
   const [api, setApi] = useState<ReturnType<typeof createClientLayoutApi>>();
+  const backgroundRead = useRef<AbortController>();
   useEffect(() => {
     reportPending(state.saving);
     return () => reportPending(false);
@@ -88,26 +91,52 @@ export default function ClubLayout({
       setDenied(true),
     );
     setApi(adapter);
-    void adapter.load().catch(() => undefined);
-    return () => adapter.dispose();
-  }, [credential, id]);
-  useEffect(() => {
-    if (!api) return;
-    const foreground = () => {
-      if (!document.hidden) void api.revalidate().catch(() => undefined);
+    const load = (adopt: boolean) => {
+      backgroundRead.current?.abort();
+      const read = new AbortController();
+      backgroundRead.current = read;
+      void retryClientRead(async () => {
+        try {
+          if (adopt) await adapter.load(read.signal);
+          else await adapter.revalidate(read.signal);
+        } catch (error) {
+          if (!(error instanceof AdminApiError) || error.isAbort || error.status === undefined) throw error;
+          throw new OnboardingError(error.status, error.code ?? 'request_failed');
+        }
+      }, read.signal).catch(() => undefined);
+    };
+    load(true);
+    let last: { at: number; type: string } | undefined;
+    const reset = () => { last = undefined; };
+    const foreground = (event: Event) => {
+      if (document.hidden) { reset(); return; }
+      const at = performance.now();
+      if (last && at - last.at < 100 &&
+          (last.type === event.type || !['client-session-resumed', 'online'].includes(event.type))) return;
+      last = { at, type: event.type };
+      load(false);
     };
     window.addEventListener('focus', foreground);
     window.addEventListener('pageshow', foreground);
+    window.addEventListener('online', foreground);
+    window.addEventListener('client-session-resumed', foreground);
+    window.addEventListener('blur', reset);
     document.addEventListener('visibilitychange', foreground);
     return () => {
       window.removeEventListener('focus', foreground);
       window.removeEventListener('pageshow', foreground);
+      window.removeEventListener('online', foreground);
+      window.removeEventListener('client-session-resumed', foreground);
+      window.removeEventListener('blur', reset);
       document.removeEventListener('visibilitychange', foreground);
+      backgroundRead.current?.abort();
+      adapter.dispose();
     };
-  }, [api]);
+  }, [credential, id]);
   const [refreshing, setRefreshing] = useState(false);
   const reload = async () => {
     if (!api || refreshing || state.pending || state.saving || !leave()) return;
+    backgroundRead.current?.abort();
     setRefreshing(true);
     try {
       await api.load();

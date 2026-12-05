@@ -466,6 +466,34 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
         }
 
     @Test
+    fun `permanent gallery keeps eight ordered photos and rejects the ninth`() =
+        database { source ->
+            val f = prepare(source)
+            val staff = "$C/clubs/${f.club}/showcase"
+            withGuestApp(source, f, showcase = true) {
+                val ids = List(9) { upload("$staff/upload", png()).okBody().string("assetId") }
+
+                fun gallery(count: Int) = config("photos" to JsonArray(ids.take(count).map(::reference)))
+
+                val saved = ok("$staff/draft", SECOND_MANAGER, draftCommand("1", gallery(8)))
+                assertEquals("2", saved.string("version"))
+                requestAs("$staff/draft", SECOND_MANAGER, draftCommand("2", gallery(9)))
+                    .assertClientError(HttpStatusCode.BadRequest, "validation_error")
+                val reloaded = ok(staff, SECOND_MANAGER).getValue("draft").jsonObject
+                assertEquals(ids.take(8), reloaded.getValue("photos").jsonArray.map { it.jsonObject.string("assetId") })
+                ok("$staff/publish", SECOND_MANAGER, obj("expectedVersion" to "2"))
+                val media = ok("/api/guest-cabinet?club=${f.club}", CABINET_GUEST).getValue("media").jsonObject
+                val publishedPhotos = media.getValue("photos").jsonArray
+                val previews =
+                    publishedPhotos.map { photo ->
+                        val preview = photo.jsonObject.getValue("preview")
+                        preview.jsonObject.string("url")
+                    }
+                assertEquals(ids.take(8).map { "/api/guest-cabinet/clubs/${f.club}/showcase/0/$it/preview" }, previews)
+            }
+        }
+
+    @Test
     fun `night copy and poster are scoped to the canonical night and do not create booking data`() =
         database { source ->
             val f = prepare(source)

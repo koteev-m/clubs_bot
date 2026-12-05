@@ -330,13 +330,15 @@ export default function ClubCabinet(props: Props) {
 }
 function CabinetContext(props: Props) {
   const [denial, setDenial] = useState<{ error: unknown }>();
+  const [profileCheck, setProfileCheck] = useState(0);
+  const recheckProfile = useCallback(() => setProfileCheck((version) => version + 1), []);
   const { id, workspaceMemory } = props;
   const denied = useCallback((error: unknown) => {
     workspaceMemory?.delete(id);
     setDenial({ error });
   }, [id, workspaceMemory]);
   const [scope, setScope] = useState(() =>
-    createClubRequestScope(props.credential, props.id, denied),
+    createClubRequestScope(props.credential, props.id, denied, recheckProfile),
   );
   if (denial)
     return (
@@ -350,7 +352,7 @@ function CabinetContext(props: Props) {
           error={denial.error}
           refresh={() => {
             setScope(
-              createClubRequestScope(props.credential, props.id, denied),
+              createClubRequestScope(props.credential, props.id, denied, recheckProfile),
             );
             setDenial(undefined);
           }}
@@ -359,7 +361,7 @@ function CabinetContext(props: Props) {
     );
   return (
     <ClubRequestScopeProvider value={scope}>
-      <Cabinet key={props.mode} {...props} />
+      <Cabinet key={props.mode} {...props} profileCheck={profileCheck} />
     </ClubRequestScopeProvider>
   );
 }
@@ -375,7 +377,8 @@ function Cabinet({
   open,
   reportDirty,
   reportPending,
-}: Props) {
+  profileCheck,
+}: Props & { profileCheck: number }) {
   const [pending, setPending] = useState(false);
   const dirty = useRef(false);
   const trackDirty = useCallback(
@@ -412,6 +415,7 @@ function Cabinet({
     undefined,
     {
       retainOnForeground: true,
+      retainOnFailure: true,
       onError: (error) => {
         if (authorityLost(error)) {
           setProfile(undefined);
@@ -432,6 +436,13 @@ function Cabinet({
       },
     },
   );
+  const lastProfileCheck = useRef(profileCheck);
+  const revalidateProfile = remote.revalidate;
+  useEffect(() => {
+    if (lastProfileCheck.current === profileCheck) return;
+    lastProfileCheck.current = profileCheck;
+    revalidateProfile();
+  }, [profileCheck, revalidateProfile]);
   const businessRole = profile?.businessRole;
   const clubManager = businessRole === 'CLUB_MANAGER';
   const floorManager = businessRole === 'FLOOR_MANAGER';
@@ -499,6 +510,7 @@ function Cabinet({
       <Shell compact title={profile.name} backDisabled={pending} back={() => {
         if (!deskBack.current?.() && canLeave()) (leaveClub ?? back)();
       }}>
+        <RemoteState {...remote} />
         <ClubNightDesk credential={credential} profile={profile} reportDirty={trackDirty}
           reportPending={trackPending} reportBack={(handler) => { deskBack.current = handler; }}
           openClub={openClub ? (clubId) => { if (canLeave()) openClub(clubId); } : undefined}

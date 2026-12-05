@@ -13,7 +13,7 @@ import {
   type ShowcaseAsset, type ShowcaseDraft, type ShowcaseRef, type ShowcaseSnapshot,
 } from './clubShowcase.types';
 import { useFileUploadReady } from '../../shared/ui/FilePickerInput';
-import { useShowcaseUploads, type UploadTarget } from './useShowcaseUploads';
+import { pendingShowcaseUpload, useShowcaseUploads, type UploadTarget } from './useShowcaseUploads';
 import './club-showcase-editor.css';
 
 interface Props {
@@ -84,8 +84,10 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
     checkShowcaseSnapshot(snapshot, nightId);
     if (latestSnapshot.current && isOlderSnapshot(snapshot, latestSnapshot.current)) return false;
     latestSnapshot.current = snapshot;
+    // The queue has already reserved slots against this local draft.
+    const keepQueuedDraft = !replaceDraft && uploads.hasPending();
     setEditor((state) => {
-      if (state && !replaceDraft && hasLocalChanges(state, night)) {
+      if (state && !replaceDraft && (keepQueuedDraft || hasLocalChanges(state, night))) {
         return { ...state, current: snapshot };
       }
       return { base: snapshot, current: snapshot, draft: canonicalDraft(snapshot.draft, night) };
@@ -95,6 +97,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
 
   const remote = useRemote<ShowcaseSnapshot>(credential, path, undefined, {
     retainOnForeground: true,
+    retainOnFailure: true,
     onSuccess: (snapshot) => receive(snapshot, false),
     onError: (error) => {
       if (!authorityLost(error)) return;
@@ -196,14 +199,22 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   function feedback(target: UploadTarget) {
     const results = uploads.items.filter((item) => item.target === target);
     if (!results.length) return null;
+    const uploadedCount = results.filter((item) => item.status === 'success').length;
+    const finishedCount = results.filter((item) => !pendingShowcaseUpload(item.status)).length;
     const labels = {
       queued: 'В очереди', preparing: 'Подготавливаем изображение…', uploading: 'Загружаем файл…',
+      waiting: 'Ожидаем повторной отправки',
       paused: 'Загрузка приостановлена', unknown: 'Ответ сервера не получен. Результат загрузки пока неизвестен.',
       error: 'Не удалось загрузить', success: 'Файл загружен', skipped: 'Не отправлен: нет свободного места в галерее',
     };
-    return <ul className="cse-upload-results" aria-label="Результаты загрузки">
+    return <>
+      {target === 'photos' && <div className="cse-upload-progress">
+        <progress aria-label="Обработано файлов" value={finishedCount} max={results.length} />
+        <p role="status">Обработано {finishedCount} из {results.length}. Загружено {uploadedCount}.</p>
+      </div>}
+      <ul className="cse-upload-results" aria-label="Результаты загрузки">
       {results.map((item) => <li key={item.id} tabIndex={-1}
-        data-recovery={['preparing', 'uploading', 'paused', 'unknown'].includes(item.status) || undefined}>
+        data-recovery={['preparing', 'uploading', 'waiting', 'paused', 'unknown'].includes(item.status) || undefined}>
         <p role={item.status === 'error' || item.status === 'unknown' ? 'alert' : 'status'}>
           <strong>{item.name}</strong> · {item.status === 'skipped' && item.detail ? item.detail : labels[item.status]}
           {item.status !== 'skipped' && item.detail && <>. {item.detail}</>}
@@ -218,7 +229,8 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
           <button type="button" className="ob-button" onClick={uploads.cancelWaiting}>Отменить неотправленные файлы</button>
         </div>}
       </li>)}
-    </ul>;
+      </ul>
+    </>;
   }
 
   function resetToCurrent() {
@@ -235,6 +247,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
       {remote.loading && <p role="status" aria-busy="true">Загружаем черновик…</p>}
       {Boolean(error) && <div className="po-notice" role="alert">
         <p>{showcaseErrorMessage(error) ?? errorMessage(error)}</p>
+        {remote.stale && <p>Открыта последняя доступная версия. Несохранённые правки остаются в редакторе.</p>}
         {!denied && !command.blocked && <button type="button" className="ob-button" onClick={remote.refresh}>Обновить данные</button>}
       </div>}
       {notice && <p className="po-notice" role="status">{notice}</p>}
@@ -286,7 +299,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                   <textarea disabled={disabled || stale} rows={3} maxLength={1000} value={draft.description ?? ''}
                     onChange={(e) => update((state) => ({ ...state, description: e.target.value }))} />
                 </Field>
-                <ClubShowcaseAsset label="Афиша" imageClass="gs-preview" crop {...references('poster')} />
+                <ClubShowcaseAsset label="Афиша" imageClass="gs-poster" full crop {...references('poster')} />
               </> : <>
                 <div className="cse-gallery">
                   <ClubShowcaseAsset label="Логотип" imageClass={draft.logoPresentation === 'WORDMARK' ? 'gs-wordmark' : 'gs-logo'}
@@ -296,8 +309,8 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                       const mode = event.currentTarget.value === 'WORDMARK' ? 'WORDMARK' : 'MARK_AND_NAME';
                       update((state) => ({ ...state, logoPresentation: mode }));
                     }}>
-                      <option value="MARK_AND_NAME">Знак + название</option>
-                      <option value="WORDMARK">Логотип с названием</option>
+                      <option value="MARK_AND_NAME">Название рядом с логотипом</option>
+                      <option value="WORDMARK">Название уже есть в логотипе</option>
                     </select>
                   </Field>
                   <p className="po-muted">{draft.logoPresentation === 'WORDMARK'
@@ -311,6 +324,10 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                 <section className="cse-gallery" aria-label="Фотографии клуба">
                   <h3>Фотографии клуба <span className="po-muted">{draft.photos.length}/{maxShowcasePhotos}</span></h3>
                   <p className="po-muted">Постоянная подборка фотографий интерьера и атмосферы. Снимки отдельной вечеринки относятся к фотоотчёту.</p>
+                  <ShowcaseUploadField label="Добавить фотографии" multiple
+                    disabled={disabled || stale || draft.photos.length >= maxShowcasePhotos}
+                    choose={(files) => uploads.enqueue('photos', files, maxShowcasePhotos - draft.photos.length)} />
+                  {feedback('photos')}
                   {draft.photos.map((photo, index) => <ClubShowcaseAsset key={photo.assetId + '-' + index}
                     label={'Фото ' + (index + 1)} imageClass="gs-photo" crop reference={photo} asset={assets[photo.assetId]}
                     access={access} disabled={disabled || stale} update={(reference) => update((state) => ({
@@ -319,10 +336,6 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                     up={index > 0 ? () => swap(index, index - 1) : undefined}
                     down={index < draft.photos.length - 1 ? () => swap(index, index + 1) : undefined}
                     remove={() => update((state) => ({ ...state, photos: state.photos.filter((_, i) => i !== index) }))} />)}
-                  <ShowcaseUploadField label="Добавить фотографии" multiple
-                    disabled={disabled || stale || draft.photos.length >= maxShowcasePhotos}
-                    choose={(files) => uploads.enqueue('photos', files, maxShowcasePhotos - draft.photos.length)} />
-                  {feedback('photos')}
                   <p role="status" className="po-muted">{locallyDirty
                     ? 'Изменения оформления ещё не сохранены. Нажмите «Сохранить черновик».'
                     : 'Галерея соответствует сохранённому черновику.'}</p>

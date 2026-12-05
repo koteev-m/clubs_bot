@@ -14,7 +14,8 @@ const sdkRestoreTimeoutMs = 750;
 const sdkRestoreIntervalMs = 50;
 const clientRestoreTimeoutMs = 5_000;
 const clientRecoveryWindowMs = 30_000;
-const foregroundBurstMs = 50;
+const clientRecoveryPollMs = 500;
+const foregroundBurstMs = 100;
 
 /** Reads only Telegram's current in-memory credential. Hidden or empty SDK state never supplies a credential. */
 export function useInitData({ clientRecovery = false } = {}) {
@@ -40,6 +41,7 @@ export function useInitData({ clientRecovery = false } = {}) {
     let lastForegroundCheck: { type: string; at: number } | undefined;
     let restoreDeadline: number | undefined;
     let recoveryDeadline: number | undefined;
+    const resetForeground = () => { lastForegroundCheck = undefined; };
     const publish = (initData: string, restoring: boolean, recheck: boolean, recoverable = false) => {
       if (initData) hasReceivedCredential.current = true;
       setInfo((previous) => {
@@ -64,7 +66,7 @@ export function useInitData({ clientRecovery = false } = {}) {
     const refresh = (event?: Event) => {
       window.clearTimeout(retry);
       if (inactive()) {
-        lastForegroundCheck = undefined;
+        resetForeground();
         restoreDeadline = undefined;
         recoveryDeadline = undefined;
         publish('', false, false, clientRecovery && hasReceivedCredential.current);
@@ -75,8 +77,8 @@ export function useInitData({ clientRecovery = false } = {}) {
         restoreDeadline = undefined;
         recoveryDeadline = undefined;
         const now = performance.now();
-        const duplicate = lastForegroundCheck && event?.type !== lastForegroundCheck.type &&
-          now - lastForegroundCheck.at < foregroundBurstMs;
+        const duplicate = lastForegroundCheck && now - lastForegroundCheck.at < foregroundBurstMs &&
+          event?.type !== 'retry' && (event?.type !== 'online' || lastForegroundCheck.type === event.type);
         const recheck = Boolean(event && initData && !duplicate);
         if (event && recheck) lastForegroundCheck = { type: event.type, at: now };
         publish(initData, false, recheck);
@@ -92,7 +94,7 @@ export function useInitData({ clientRecovery = false } = {}) {
       const restoring = remaining > 0 && (!clientRecovery || retained);
       publish('', restoring, false, retained);
       if (restoring) retry = window.setTimeout(refresh, Math.min(remaining, sdkRestoreIntervalMs));
-      else if (retained) retry = window.setTimeout(refresh, recoveryDeadline - now);
+      else if (retained) retry = window.setTimeout(refresh, Math.min(clientRecoveryPollMs, recoveryDeadline - now));
     };
     const telegram = webApp as unknown as {
       isActive?: boolean;
@@ -119,12 +121,14 @@ export function useInitData({ clientRecovery = false } = {}) {
     refresh();
     window.addEventListener('pageshow', refresh);
     window.addEventListener('focus', refresh);
+    window.addEventListener('blur', resetForeground);
     if (clientRecovery) window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       window.clearTimeout(retry);
       window.removeEventListener('pageshow', refresh);
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('blur', resetForeground);
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
       if (clientRecovery) {

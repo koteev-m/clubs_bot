@@ -203,5 +203,5 @@ internal fun DbRow.showcaseAsset() =
 private const val MAX_ALT_LENGTH = 240
 private const val MAX_TITLE_LENGTH = 120
 private const val MAX_DESCRIPTION_LENGTH = 1000
-private const val MAX_PHOTOS = 6
+private const val MAX_PHOTOS = 8
 private const val ASSET_ID_COLUMN = 3

@@ -111,6 +111,7 @@ function ClubProfileEditor({
   };
   const remote = useRemote<Profile>(credential, path, undefined, {
     retainOnForeground: true,
+    retainOnFailure: true,
     onError,
     onSuccess: (received) => {
       checkProfile(received);

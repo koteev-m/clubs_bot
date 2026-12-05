@@ -580,8 +580,8 @@ export function createClientLayoutApi(
         ),
     },
     load,
-    async revalidate() {
-      await load(undefined, false);
+    async revalidate(signal?: AbortSignal) {
+      await load(signal, false);
     },
     async retry() {
       if (pending && !saving) {

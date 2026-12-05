@@ -26,10 +26,11 @@ export default function ClubShowcaseImage({
   const url = validShowcaseSource(path, assetId, variant, image?.url) ? image?.url : undefined;
   return <ProtectedImage key={url ?? assetId} credential={credential} url={url} image={image}
     className={className} retryable={retryable} alt={decorative ? '' : alt}
+    retryLabel={variant === 'full' ? 'Повторить загрузку изображения' : 'Повторить загрузку миниатюры'}
     objectPosition={crop ? `${focusX * 100}% ${focusY * 100}%` : undefined} />;
 }
 
-function ProtectedImage({ credential, url, image, className, alt, objectPosition, retryable }: {
+function ProtectedImage({ credential, url, image, className, alt, objectPosition, retryable, retryLabel }: {
   credential: string;
   url?: string;
   image?: ShowcaseImageRef;
@@ -37,6 +38,7 @@ function ProtectedImage({ credential, url, image, className, alt, objectPosition
   alt: string;
   objectPosition?: string;
   retryable: boolean;
+  retryLabel: string;
 }) {
   const scope = useClubRequestScope();
   const [source, setSource] = useState<string>();
@@ -91,7 +93,7 @@ function ProtectedImage({ credential, url, image, className, alt, objectPosition
       <ImageOff aria-hidden="true" size={20} />
     </div>
     {failed && retryable && <button type="button" className="ob-button" onClick={() => setAttempt((value) => value + 1)}>
-      Повторить загрузку миниатюры
+      {retryLabel}
     </button>}
   </>;
   if (!source) return <div className={className + ' cse-image-missing'} aria-busy="true" />;

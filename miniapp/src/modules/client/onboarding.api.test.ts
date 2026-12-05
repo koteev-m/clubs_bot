@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   errorMessage,
+  bindClientSession,
   OnboardingError,
   onboardingRequest,
+  readClientRequest,
 } from './onboarding.api';
 import { readClientEntry, scrubClientLaunchUrl } from './clientEntry';
 
@@ -31,6 +33,18 @@ describe('onboarding transport and launch privacy', () => {
     }).catch((error) => error);
     await vi.advanceTimersByTimeAsync(15000);
     expect(await result).toMatchObject({ status: 0, code: 'unknown_outcome' });
+  });
+  it('retries a safe read after its own timeout', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async (_path, options) => new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      }))
+      .mockResolvedValueOnce(Response.json({ version: '2' }));
+    const pending = readClientRequest('synthetic', '/api/client/clubs/42/calendar', new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(8_400);
+    await expect(pending).resolves.toEqual({ version: '2' });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
   it('binds credentials to one request without query, caching or raw token storage', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
@@ -81,6 +95,31 @@ describe('onboarding transport and launch privacy', () => {
     const event = dispatch.mock.calls[0][0] as CustomEvent;
     expect(event.type).toBe('client-authority-lost');
     expect(event.detail.error.status).toBe(401);
+  });
+
+  it('keeps a refused team mutation local and a genuine in-flight session denial authoritative', async () => {
+    const dispatch = vi.spyOn(window, 'dispatchEvent');
+    let sdkReady = true;
+    const unbind = bindClientSession('signed', () => sdkReady);
+    let finish!: (response: Response) => void;
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ code: 'forbidden' }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ id: '42' }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    try {
+      await expect(onboardingRequest('signed', '/api/client/clubs/42/team', { body: {}, key: 'same' }))
+        .rejects.toMatchObject({ status: 403 });
+      expect(dispatch).not.toHaveBeenCalled();
+      await expect(onboardingRequest('signed', '/api/client/clubs/42/profile')).resolves.toEqual({ id: '42' });
+      const active = onboardingRequest('signed', '/api/client/clubs/42/profile');
+      sdkReady = false;
+      finish(Response.json({ code: 'unauthorized' }, { status: 401 }));
+      await expect(active).rejects.toMatchObject({ status: 401 });
+      expect(dispatch).toHaveBeenCalledOnce();
+      expect((dispatch.mock.calls[0][0] as CustomEvent).detail.credential).toBe('signed');
+    } finally {
+      unbind();
+    }
   });
 
   it('recognizes exact launch prefix and removes raw token and initData from address history', () => {
