@@ -42,8 +42,9 @@ export function recoverableClientRead(error: unknown) {
 }
 
 export function repeatableClientRead(path: string, hasBody: boolean) {
-  // These two POST routes select reports by period and only read data.
-  return !hasBody || /^\/api\/client\/clubs\/[1-9][0-9]*\/operations\/(reports|financial-reports)$/.test(path);
+  // These POST routes only read reports or search invitations.
+  return !hasBody || /^\/api\/guest-cabinet-invitations\/staff\/clubs\/[1-9][0-9]*\/search(?:\?scope=promoter)?$/.test(path) ||
+    /^\/api\/client\/clubs\/[1-9][0-9]*\/operations\/(reports|financial-reports)$/.test(path);
 }
 
 export async function readClientRequest<T>(

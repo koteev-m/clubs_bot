@@ -1,5 +1,6 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.policy.CabinetBookingRules
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,7 +18,14 @@ internal class ClubWorkingNight(
     val ledger get() = ClubTableLedger(session, clubId, night.legacyStart)
     val bookings get() = ClubDeskReservations(this)
 
-    fun table(physicalId: Long): DeskTable {
+    fun table(physicalId: Long): DeskTable = resolveTable(physicalId, strict = true) ?: fail("not_found")
+
+    fun eligibleTable(physicalId: Long): DeskTable? = resolveTable(physicalId, strict = false)
+
+    private fun resolveTable(
+        physicalId: Long,
+        strict: Boolean,
+    ): DeskTable? {
         val row =
             sql.row(
                 """
@@ -31,19 +39,38 @@ internal class ClubWorkingNight(
                 """.trimIndent(),
                 clubId,
                 physicalId,
-            ) ?: fail("not_found")
-        if (!row.active("hall_active") || !row.active() || row.bookingTableIssue(clubId) != null) {
-            fail("invalid_transition")
+            ) ?: return null
+        val mapped = row.bookingTableIssue(clubId) == null
+        val active = row.active("hall_active") && row.active()
+        val problem =
+            when {
+                !active || !mapped -> "invalid_transition"
+                !isFenced(row.long("verified_table_id")) -> "operations_table_not_enabled"
+                else -> null
+            }
+        return if (problem != null) {
+            if (strict) fail(problem)
+            null
+        } else {
+            DeskTable(
+                physicalId,
+                row.long("verified_table_id"),
+                row.long("table_number"),
+                row.bookingCapacity(),
+                checkNotNull(row["min_deposit"]),
+            )
         }
-        val bookingId = row.long("verified_table_id")
-        if (!isFenced(bookingId)) fail("operations_table_not_enabled")
-        return DeskTable(
-            physicalId,
-            bookingId,
-            row.long("table_number"),
-            row.bookingCapacity(),
-            checkNotNull(row["min_deposit"]),
-        )
+    }
+
+    fun bookingCutoff(client: Long): Instant {
+        val rules =
+            sql.row(
+                "SELECT cutoff_minutes FROM client_club_booking_rules WHERE client_id=? AND club_id=?",
+                client,
+                clubId,
+            )
+        val cutoff = rules?.long("cutoff_minutes") ?: CabinetBookingRules().cutoffMinutes.toLong()
+        return night.end.minusSeconds(cutoff * 60)
     }
 
     fun deposit(table: DeskTable): AppliedBookingDeposit =
@@ -127,7 +154,7 @@ internal class ClubWorkingNight(
         sql.rows(
             "SELECT id,event_id,status FROM bookings WHERE club_id=? AND table_id=? AND " +
                 "staff_closed_session_id IS NULL " +
-                "AND status IN ('BOOKED','SEATED') AND (event_id=? OR (slot_start<? AND slot_end>?)) " +
+                "AND status IN ('BOOKED','CONFIRMED','SEATED') AND (event_id=? OR (slot_start<? AND slot_end>?)) " +
                 "ORDER BY id LIMIT 2",
             clubId,
             bookingTableId,

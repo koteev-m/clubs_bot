@@ -8,6 +8,7 @@ import com.example.bot.data.client.assignments.managerSourcePermissions
 import com.example.bot.data.client.assignments.managerSourceRef
 import com.example.bot.data.client.assignments.managerSources
 import com.example.bot.data.client.assignments.pinnedManagerPolicy
+import com.example.bot.data.client.assignments.promoterBookingRegistered
 import com.example.bot.data.client.assignments.subordinateStaffRoles
 import com.example.bot.data.client.readWorkSessionExpiry
 import kotlinx.serialization.json.JsonArray
@@ -130,6 +131,14 @@ internal class ClubManagers(
             if (StaffRole.FLOOR_MANAGER in roles) {
                 put("delegablePermissions", strings(managerDelegationPolicies.keys.toList()))
             }
+            val clubManagerGrant =
+                session.managerSources(client, club).any {
+                    it["role_code"] == StaffRole.CLUB_MANAGER.name &&
+                        MANAGE_OPERATIONS_TEAM in session.managerSourcePermissions(it)
+                }
+            if (StaffRole.PROMOTER in roles && clubManagerGrant && sql.promoterBookingRegistered()) {
+                put("canDelegatePromoterBooking", true)
+            }
             put("assignableClubs", scopes.choices(client, club, StaffRole.NETWORK_MANAGER in roles))
             val invitations =
                 sql.rows(
@@ -192,7 +201,7 @@ internal class ClubManagers(
                                 put("guestPermissions", strings(guestGrants.permissions(UUID.fromString(row["id"]))))
                             }
                             put("permissions", strings(pinnedManagerPolicy(row).permissions.sorted()))
-                            if (row["role_code"] == StaffRole.FLOOR_MANAGER.name) {
+                            if (row["role_code"] in setOf(StaffRole.FLOOR_MANAGER.name, StaffRole.PROMOTER.name)) {
                                 put("delegations", ManagerDelegations(session).list(row))
                             }
                         }

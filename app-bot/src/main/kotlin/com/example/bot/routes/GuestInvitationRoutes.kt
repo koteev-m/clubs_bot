@@ -130,28 +130,45 @@ private fun Route.invitationStaffEndpoints(
     repository: GuestInvitationRepository,
     links: InvitationLinks,
 ) {
-    get { call.invitationReply { respond(repository.staff(guestActor(), invitationClub(), null)) } }
+    get { call.invitationReply { respond(repository.staff(guestActor(), invitationClub(), null, promoterOnly())) } }
     post("/search") {
         call.invitationReply {
-            respond(repository.staff(guestActor(), invitationClub(), invitationBody<InvitationSearch>().query))
+            respond(
+                repository.staff(
+                    guestActor(),
+                    invitationClub(),
+                    invitationBody<InvitationSearch>().query,
+                    promoterOnly(),
+                ),
+            )
         }
     }
     post { call.invitationReply { createGuestInvitation(repository, links) } }
     post("/{id}/revoke") {
         call.invitationReply {
-            val result = repository.manage(guestActor(), invitationClub(), invitationUuid(parameters["id"]), null, null)
+            val result =
+                repository.manage(
+                    guestActor(),
+                    invitationClub(),
+                    invitationUuid(parameters["id"]),
+                    null,
+                    null,
+                    promoterOnly(),
+                )
             respond(result.invitation)
         }
     }
     post("/{id}/reissue") { call.invitationReply { reissueGuestInvitation(repository, links) } }
     post("/{id}/admit") {
         call.invitationReply {
+            requireInvitationAdmissionScope()
             val result = repository.admit(guestActor(), invitationClub(), invitationUuid(parameters["id"]), false)
             respond(result)
         }
     }
     post("/{id}/readmit") {
         call.invitationReply {
+            requireInvitationAdmissionScope()
             val version = invitationId(invitationBody<InvitationReadmission>().expectedVersion)
             val result =
                 repository.admit(
@@ -166,12 +183,19 @@ private fun Route.invitationStaffEndpoints(
     }
     post("/scan") {
         call.invitationReply {
+            requireInvitationAdmissionScope()
             val qr = invitationBody<InvitationToken>().token
             if (!qr.startsWith(QR_PREFIX)) invalidInvitation()
             respond(repository.admit(guestActor(), invitationClub(), invitationUuid(qr.removePrefix(QR_PREFIX)), true))
         }
     }
 }
+
+private fun ApplicationCall.requireInvitationAdmissionScope() {
+    if (promoterOnly()) throw OnboardingFailure("not_found")
+}
+
+private fun ApplicationCall.promoterOnly(): Boolean = request.queryParameters["scope"] == "promoter"
 
 private suspend fun ApplicationCall.createGuestInvitation(
     repository: GuestInvitationRepository,
@@ -181,7 +205,7 @@ private suspend fun ApplicationCall.createGuestInvitation(
     val club = invitationClub()
     val body = invitationBody<InvitationIssueBody>().toIssue()
     val command = links.command(club, actor.telegramUserId, invitationKey(), "issue")
-    respond(HttpStatusCode.Created, links.response(club, repository.issue(actor, club, body, command)))
+    respond(HttpStatusCode.Created, links.response(club, repository.issue(actor, club, body, command, promoterOnly())))
 }
 
 private suspend fun ApplicationCall.reissueGuestInvitation(
@@ -192,7 +216,7 @@ private suspend fun ApplicationCall.reissueGuestInvitation(
     val club = invitationClub()
     val earlier = invitationBody<InvitationExpiration>().earlierExpiry?.let(::invitationInstant)
     val command = links.command(club, actor.telegramUserId, invitationKey(), "reissue")
-    val result = repository.manage(actor, club, invitationUuid(parameters["id"]), earlier, command)
+    val result = repository.manage(actor, club, invitationUuid(parameters["id"]), earlier, command, promoterOnly())
     respond(links.response(club, result))
 }
 

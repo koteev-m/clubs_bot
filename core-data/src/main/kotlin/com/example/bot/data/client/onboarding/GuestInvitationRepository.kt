@@ -33,9 +33,10 @@ class GuestInvitationRepository(
         actor: OnboardingActor,
         club: Long,
         search: String?,
+        promoterOnly: Boolean = false,
     ): JsonObject =
         transaction(club) {
-            val staff = access(actor)
+            val staff = access(actor, promoterOnly)
             if (!staff.canWork) fail("not_found")
             GuestInvitationViews(this).staff(staff, search?.trim()?.takeIf(String::isNotEmpty))
         }
@@ -45,9 +46,10 @@ class GuestInvitationRepository(
         club: Long,
         body: GuestInvitationIssue,
         command: GuestInvitationCommand,
+        promoterOnly: Boolean = false,
     ): GuestInvitationIssued =
         transaction(club) {
-            val staff = access(actor)
+            val staff = access(actor, promoterOnly)
             if (!staff.issue || (body.sendTelegram && !staff.deliver)) fail("not_found")
             GuestInvitationOperations(this, actor)
                 .issue(staff, body, command)
@@ -60,9 +62,10 @@ class GuestInvitationRepository(
         id: UUID,
         earlierExpiry: Instant?,
         command: GuestInvitationCommand?,
+        promoterOnly: Boolean = false,
     ): GuestInvitationIssued =
         transaction(club) {
-            val staff = access(actor)
+            val staff = access(actor, promoterOnly)
             if (!staff.issue && !staff.manage) fail("not_found")
             GuestInvitationOperations(this, actor)
                 .manage(staff, id, earlierExpiry, command)
@@ -92,8 +95,16 @@ class GuestInvitationRepository(
         transaction(club) { GuestInvitationReceipts(this).delivered(receipt, status) }
     }
 
-    private fun GuestInvitationScope.access(actor: OnboardingActor): GuestInvitationStaff {
+    private fun GuestInvitationScope.access(
+        actor: OnboardingActor,
+        promoterOnly: Boolean = false,
+    ): GuestInvitationStaff {
         val user = sql.user(actor.telegramUserId)?.long("id") ?: fail("not_found")
+        if (promoterOnly) {
+            if (!sql.guestProgramPresent) fail("not_found")
+            OnboardingSession(sql, actor, user, null, clock).promoterAssignment(client, club)
+            return GuestInvitationStaff(user, issue = true, manage = false, deliver = false, admit = false)
+        }
         return GuestInvitationStaff(
             user,
             authority.allowed(sql, actor, club, "invitations.issue"),

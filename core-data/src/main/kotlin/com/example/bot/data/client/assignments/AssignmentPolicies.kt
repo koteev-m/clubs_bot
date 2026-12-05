@@ -29,6 +29,8 @@ internal data class RolePolicy(
 internal data class DelegationPolicy(
     val permission: String,
     val version: Long,
+    private val readOverride: String? = null,
+    private val authorityOverride: String? = null,
 ) {
     val section: String
         get() =
@@ -38,11 +40,19 @@ internal data class DelegationPolicy(
                 permission.removePrefix("client.club.").removeSuffix(".write")
             }
     val supportingRead: String
-        get() = if (permission == CREATE_OPERATIONAL_NIGHT) "client.club.calendar.read" else "client.club.$section.read"
-    val authority: String get() = "client.staff.delegate.$section"
+        get() =
+            readOverride ?: when (permission) {
+                CREATE_OPERATIONAL_NIGHT -> "client.club.calendar.read"
+                else -> "client.club.$section.read"
+            }
+    val authority: String get() = authorityOverride ?: "client.staff.delegate.$section"
     val permissions: Set<String> get() = setOf(permission, supportingRead)
     val reference: PolicyReference
-        get() = PolicyReference(version, digest("delegation-policy-v1\n$permission\n$supportingRead\n$version"))
+        get() {
+            val legacy = "delegation-policy-v1\n$permission\n$supportingRead\n$version"
+            val policy = authorityOverride?.let { "$legacy\n$it" } ?: legacy
+            return PolicyReference(version, digest(policy))
+        }
 }
 
 /** No production catalog is installed or injected by this inactive foundation. */

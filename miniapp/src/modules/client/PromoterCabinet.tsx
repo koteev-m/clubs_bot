@@ -1,0 +1,167 @@
+import { useEffect, useState } from 'react';
+import { CalendarDays, ClipboardList, Ticket } from 'lucide-react';
+import { GuestInvitationStaff } from '../guest-cabinet/GuestInvitationStaff';
+import { nightHours } from '../guest-cabinet/guest-format';
+import { CommandState, RemoteState, Shell } from './OnboardingShared';
+import { endWorkingSession } from './onboarding.api';
+import { useCommand, useRemote } from './onboarding.hooks';
+import type { ClubProfile } from './onboarding.types';
+import './promoter-cabinet.css';
+
+export const PROMOTER_BOOKING_PERMISSION = 'client.club.promoter.booking';
+const statuses: Record<string, string> = {
+  BOOKED: 'Забронирован', CONFIRMED: 'Подтверждён', CANCELLED: 'Отменён',
+  SEATED: 'Гости за столом', NO_SHOW: 'Неявка',
+};
+
+type Night = { id: string; date: string; start: string; end: string };
+type Table = { id: string; number: string; capacity: number; hall: string; available: boolean };
+type Booking = { id: string; status: string; date: string; guestName: string; tableNumber: string };
+type Workspace = { canBook: boolean; timezone: string; nights: Night[]; bookings?: Booking[] };
+type NightView = { night: Night; bookable: boolean; tables: Table[] };
+type Section = 'home' | 'calendar' | 'bookings' | 'invitations';
+
+export function PromoterCabinet({ credential, profile, leave, reportPending, reportDirty, backLabel = 'Другие кабинеты' }: {
+  credential: string;
+  profile: ClubProfile;
+  leave: () => void;
+  backLabel?: string;
+  reportPending: (pending: boolean) => void;
+  reportDirty: (dirty: boolean) => void;
+}) {
+  const [section, setSection] = useState<Section>('home');
+  const [night, setNight] = useState<Night>();
+  const [table, setTable] = useState<Table>();
+  const [guestName, setGuestName] = useState('');
+  const [guests, setGuests] = useState('1');
+  const [notice, setNotice] = useState('');
+  const [sessionError, setSessionError] = useState('');
+  const canBook = profile.permissions.includes(PROMOTER_BOOKING_PERMISSION);
+  const canInvite = profile.guestProgramPermissions?.includes('invitations.issue');
+  const path = '/api/client/clubs/' + profile.id + '/promoter';
+  const overview = useRemote<Workspace>(credential, section === 'calendar' || section === 'bookings' ? path : null,
+    undefined, { retainOnFailure: true, retainOnForeground: true });
+  const availability = useRemote<NightView>(credential, section === 'calendar' && night && canBook ?
+    path + '/nights/' + night.id : null, undefined, { retainOnFailure: true, retainOnForeground: true });
+  const command = useCommand<{ bookingId: string }>(credential);
+  const tables = availability.data?.night.id === night?.id ? availability.data : undefined;
+  const waiting = availability.loading || availability.stale || Boolean(availability.error);
+  const draft = Boolean(guestName.trim() || guests !== '1');
+
+  useEffect(() => {
+    reportPending(command.blocked);
+    return () => reportPending(false);
+  }, [command.blocked, reportPending]);
+
+  useEffect(() => {
+    reportDirty(draft);
+    return () => reportDirty(false);
+  }, [draft, reportDirty]);
+
+  function back() {
+    if (command.blocked) return;
+    if (table) {
+      if (draft && !window.confirm('Отменить ввод данных для бронирования?')) return;
+      setTable(undefined);
+      setGuestName('');
+      setGuests('1');
+    } else if (section === 'calendar' && night) setNight(undefined);
+    else if (section !== 'home') setSection('home');
+    else leave();
+  }
+
+  function select(next: Section) {
+    setNotice('');
+    setSection(next);
+  }
+
+  const time = (item: Night, timezone = overview.data?.timezone ?? profile.timezone) =>
+    nightHours({ startsAt: item.start, endsAt: item.end, timezone });
+  const date = (day: string) => new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  }).format(new Date(day + 'T00:00:00Z'));
+
+  return <Shell title={section === 'home' ? profile.name : section === 'invitations' ? 'Приглашения' :
+    section === 'bookings' ? 'Мои бронирования' : table ? 'Подтверждение брони' : night ? 'Доступные столы' : 'Календарь ночей'}
+    subtitle={section === 'home' ? 'Промоутер' : profile.name} back={back} backDisabled={command.blocked}
+    backLabel={section === 'home' ? backLabel : 'Назад'}>
+    <div className="promoter-workspace">
+      {section === 'home' && <>
+        <nav className="promoter-menu" aria-label="Кабинет промоутера">
+          <button className="ob-button" onClick={() => select('calendar')}><CalendarDays size={20} aria-hidden />Календарь ночей</button>
+          {canBook && <button className="ob-button" onClick={() => select('bookings')}><ClipboardList size={20} aria-hidden />Мои бронирования</button>}
+          {canInvite && <button className="ob-button" onClick={() => select('invitations')}><Ticket size={20} aria-hidden />Приглашения</button>}
+        </nav>
+        {!canBook && <p className="po-notice">Бронирование доступно после выдачи отдельного права управляющим клуба.</p>}
+        <button className="ob-button" onClick={() => {
+          if (window.confirm('Завершить рабочую сессию?'))
+            void endWorkingSession(credential).catch(() => setSessionError('Не удалось завершить сессию. Повторите попытку.'));
+        }}>Завершить рабочую сессию</button>
+        {sessionError && <p role="alert">{sessionError}</p>}
+      </>}
+      {((section === 'calendar' && !night) || (section === 'bookings' && canBook)) && <RemoteState {...overview} />}
+      {section === 'calendar' && !night && overview.data && <section className="po-card ob-card">
+        {overview.data.nights.length === 0 && <p>Предстоящих ночей пока нет.</p>}
+        <ul className="promoter-list">{overview.data.nights.map((item) => <li key={item.id}>
+          {canBook && overview.data?.canBook ?
+            <button className="ob-button" onClick={() => setNight(item)}>{time(item)}</button> :
+            <span>{time(item)}</span>}
+        </li>)}</ul>
+      </section>}
+      {section === 'calendar' && night && canBook && <>
+        <p>{time(night)}</p>
+        <RemoteState {...availability} />
+        {notice && <p role="status" className="po-notice">{notice}</p>}
+        {!table && tables && <section className="po-card ob-card">
+          {!tables.bookable ? <p>Бронирование на эту ночь сейчас недоступно.</p> :
+            tables.tables.length === 0 && <p>Нет подключённых к бронированию столов.</p>}
+          <ul className="promoter-list">{tables.tables.map((item) => <li key={item.id}>
+            <button className="ob-button" disabled={!item.available || waiting} onClick={() => {
+              setNotice('');
+              setTable(item);
+            }}>
+              <strong>Стол {item.number} · {item.hall}</strong>
+              <span>{item.capacity} мест · {item.available ? 'Свободен' : 'Недоступен'}</span>
+            </button>
+          </li>)}</ul>
+        </section>}
+        {table && <form className="po-card ob-card promoter-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (waiting || command.blocked || !guestName.trim() || !tables?.tables.some((item) => item.id === table.id && item.available)) return;
+          command.run(path + '/bookings', {
+            action: 'promoter_create_booking', nightId: night.id, tableId: table.id,
+            guestName: guestName.trim(), guests: Number(guests), confirmed: true,
+          }, (result) => {
+            if (!result.bookingId) return false;
+            setTable(undefined);
+            setGuestName('');
+            setGuests('1');
+            setNotice('Бронь создана. Она доступна в разделе «Мои бронирования».');
+            availability.refresh();
+            return true;
+          });
+        }}>
+          <h2>Стол {table.number} · {table.hall}</h2>
+          <fieldset className="ob-fields" disabled={command.blocked}>
+            <label className="ob-field"><span>Имя гостя</span><input value={guestName} onChange={(event) => setGuestName(event.target.value)} maxLength={160} required /></label>
+            <label className="ob-field"><span>Количество гостей</span><input type="number" inputMode="numeric" value={guests} min={1} max={table.capacity}
+              onChange={(event) => setGuests(event.target.value)} required /></label>
+            <button className="ob-button po-primary" disabled={waiting || !tables?.tables.some((item) => item.id === table.id && item.available)}>
+              Подтвердить бронирование
+            </button>
+          </fieldset>
+          <CommandState command={command} />
+          {Boolean(command.error) && !command.blocked && <button type="button" className="ob-button" onClick={availability.refresh}>Обновить столы</button>}
+        </form>}
+      </>}
+      {section === 'bookings' && canBook && overview.data?.canBook && <section className="po-card ob-card">
+        {!overview.data.bookings?.length && <p>У вас пока нет бронирований.</p>}
+        <ul className="promoter-list">{overview.data.bookings?.map((booking) => <li key={booking.id} className="ob-team-row">
+          <strong>{booking.guestName || 'Бронь'} · стол {booking.tableNumber}</strong>
+          <span>{date(booking.date)} · {statuses[booking.status]}</span>
+        </li>)}</ul>
+      </section>}
+      {section === 'invitations' && canInvite && <GuestInvitationStaff clubId={profile.id} credential={credential} promoterOnly />}
+    </div>
+  </Shell>;
+}
