@@ -23,6 +23,18 @@ export function isFinancialReportDenial(error: unknown, path: string) {
 
 let recentInteraction = 0;
 let workingCredential: string | undefined;
+const clientSessions = new Map<string, () => boolean>();
+
+export function bindClientSession(credential: string, isCurrent: () => boolean) {
+  clientSessions.set(credential, isCurrent);
+  return () => {
+    if (clientSessions.get(credential) === isCurrent) clientSessions.delete(credential);
+  };
+}
+
+export function assertClientSession(credential: string) {
+  if (clientSessions.get(credential)?.() === false) throw new OnboardingError(0, 'session_restoring');
+}
 if (typeof window !== 'undefined') {
   const remember = (event: Event) => { if (event.isTrusted) recentInteraction = Date.now(); };
   window.addEventListener('pointerdown', remember, { passive: true, capture: true });
@@ -66,14 +78,16 @@ export async function onboardingRequest<T>(
     isCurrent?: () => boolean;
     responseType?: 'blob';
     redirect?: RequestRedirect;
+    timeoutMs?: number;
   } = {},
 ): Promise<T> {
   if (!credential) throw new OnboardingError(401, 'unauthorized');
+  assertClientSession(credential);
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal?.addEventListener('abort', abort, { once: true });
   if (options.signal?.aborted) controller.abort();
-  const timeout = window.setTimeout(abort, 15000);
+  const timeout = window.setTimeout(abort, options.timeoutMs ?? 15_000);
   let response: Response;
   try {
     const multipart = options.body instanceof FormData ? options.body : undefined;

@@ -117,18 +117,23 @@ export function useRemote<T>(
         refresh();
         return;
       }
-      // Telegram can deliver visibilitychange, focus and pageshow in one resume.
+      // Raw foreground events can precede the return of usable Telegram credentials.
       const now = performance.now();
-      if (lastForegroundCheck && event.type !== lastForegroundCheck.type && now - lastForegroundCheck.at < 50) return;
+      if (event.type !== 'client-session-resumed' && lastForegroundCheck &&
+          event.type !== lastForegroundCheck.type && now - lastForegroundCheck.at < 50) return;
       lastForegroundCheck = { type: event.type, at: now };
       revalidate();
     };
     window.addEventListener('focus', foreground);
     window.addEventListener('pageshow', foreground);
+    window.addEventListener('client-session-resumed', foreground);
+    if (retainOnForeground) window.addEventListener('online', foreground);
     document.addEventListener('visibilitychange', foreground);
     return () => {
       window.removeEventListener('focus', foreground);
       window.removeEventListener('pageshow', foreground);
+      window.removeEventListener('client-session-resumed', foreground);
+      window.removeEventListener('online', foreground);
       document.removeEventListener('visibilitychange', foreground);
     };
   }, [path, refresh, retainOnForeground, revalidate]);
@@ -272,9 +277,10 @@ export function useCommand<T>(
   const resolve = async <R>(
     path: string,
     onResult: (data: R) => boolean | 'obsolete',
+    method = 'POST',
   ) => {
     const command = pending.current;
-    if (!command?.unknown || executing.current) return;
+    if (!command?.unknown || executing.current || canSend?.(command.body) === false) return;
     executing.current = true;
     const controller = lifetime.current;
     const lifecycle = sequence.current;
@@ -295,9 +301,8 @@ export function useCommand<T>(
     let responseReceived = false;
     try {
       const data = await onboardingRequest<R>(credential, path, {
-        method: 'POST',
-        body: command.body,
-        key: command.key,
+        method,
+        ...(method === 'GET' ? {} : { body: command.body, key: command.key }),
         signal: controller.signal,
         isCurrent: current,
       });
@@ -313,7 +318,7 @@ export function useCommand<T>(
       });
     } catch (error) {
       if (!current()) return;
-      if (!responseReceived) scope?.reject(ticket, error, path, 'POST');
+      if (!responseReceived) scope?.reject(ticket, error, path, method);
       callbacks.current.onError?.(error);
       setState({ saving: false, unknown: true, success: false, error });
     } finally {

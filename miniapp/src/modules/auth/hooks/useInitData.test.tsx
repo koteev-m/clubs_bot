@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useInitData } from './useInitData';
 import ClientAccess from '../../client/ClientAccess';
@@ -8,6 +8,7 @@ const sdk = vi.hoisted(() => ({
   initData: 'synthetic-a',
   platform: 'web',
   version: '7.10',
+  close: vi.fn(),
 }));
 vi.mock('../../../app/providers/TelegramProvider', () => ({
   useTelegram: () => sdk,
@@ -107,6 +108,90 @@ describe('fresh Telegram credentials on resume', () => {
     act(() => vi.advanceTimersByTime(800));
     expect(screen.getByText('hidden')).toBeTruthy();
     expect(screen.queryByText('synthetic-a')).toBeNull();
+  });
+
+  it('keeps a draft in the same client workspace beyond the SDK wait and offers an explicit recovery', async () => {
+    sdk.initData = 'synthetic-a';
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    window.history.replaceState(null, '', '/app?mode=client&screen=management&resource=9');
+    const club = {
+      id: '9', clientId: '7', name: 'Контур', timezone: 'Europe/Moscow',
+      permissions: ['client.club.read', 'client.club.profile.write'],
+    };
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      new Response(JSON.stringify(String(input).endsWith('/profile') ? club : {
+        version: '1', publishedVersion: null, club, draft: { photos: [] }, assets: {},
+      })));
+    render(<ClientAccess initialToken={null} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Оформление клуба/ }));
+    const mode = await screen.findByLabelText<HTMLSelectElement>('Отображение логотипа');
+    fireEvent.change(mode, { target: { value: 'WORDMARK' } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const count = requests.mock.calls.length;
+    sdk.initData = '';
+    act(() => window.dispatchEvent(new Event('focus')));
+    act(() => vi.advanceTimersByTime(5200));
+    expect(screen.getByText(/Несохранённые изменения остаются в этом окне/)).toBeTruthy();
+    expect(requests).toHaveBeenCalledTimes(count);
+    sdk.initData = 'synthetic-a';
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить доступ снова' }));
+    vi.useRealTimers();
+    expect(await screen.findByRole('combobox', { name: 'Отображение логотипа' })).toBe(mode);
+    expect(mode.value).toBe('WORDMARK');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    sdk.initData = '';
+    act(() => window.dispatchEvent(new Event('focus')));
+    act(() => vi.advanceTimersByTime(30_100));
+    expect(screen.getByRole('heading', { name: 'Нужна авторизация в Telegram' })).toBeTruthy();
+    expect(screen.queryByLabelText('Отображение логотипа')).toBeNull();
+  });
+
+  it('offers Telegram close when the server rejects the working session', async () => {
+    sdk.initData = 'synthetic-a';
+    sdk.close.mockClear();
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    window.history.replaceState(null, '', '/app?mode=client');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ code: 'unauthorized' }), { status: 401 }));
+    render(<ClientAccess initialToken={null} />);
+    await screen.findByRole('heading', { name: 'Срок рабочей авторизации истёк' });
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть мини-приложение' }));
+    expect(sdk.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('revalidates the editor when Telegram restores credentials immediately after focus', async () => {
+    sdk.initData = 'synthetic-a';
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    window.history.replaceState(null, '', '/app?mode=client&screen=management&resource=9');
+    const club = {
+      id: '9', clientId: '7', name: 'Контур', timezone: 'Europe/Moscow',
+      permissions: ['client.club.read', 'client.club.profile.write'],
+    };
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      new Response(JSON.stringify(String(input).endsWith('/profile') ? club : {
+        version: '1', publishedVersion: null, club, draft: { photos: [] }, assets: {},
+      })));
+    const reads = () => requests.mock.calls.filter(([path]) => String(path).endsWith('/showcase')).length;
+    render(<ClientAccess initialToken={null} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Оформление клуба/ }));
+    const mode = await screen.findByLabelText<HTMLSelectElement>('Отображение логотипа');
+    fireEvent.change(mode, { target: { value: 'WORDMARK' } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    expect(reads()).toBe(1);
+    sdk.initData = '';
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(reads()).toBe(1);
+    sdk.initData = 'synthetic-a';
+    await act(async () => { window.dispatchEvent(new Event('pageshow')); });
+    vi.useRealTimers();
+    await waitFor(() => {
+      expect(reads()).toBe(2);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить черновик' }).disabled).toBe(false);
+    });
+    expect(screen.getByLabelText('Отображение логотипа')).toBe(mode);
+    expect(mode.value).toBe('WORDMARK');
   });
 
   it('clears private identity while hidden and reads the new account on foreground and focus', () => {
