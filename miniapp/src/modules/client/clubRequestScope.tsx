@@ -6,6 +6,7 @@ export function createClubRequestScope(
   credential: string,
   clubId: string,
   onDenied: (error: unknown) => void,
+  recheckProfile?: () => void,
 ) {
   const prefix = '/api/client/clubs/' + clubId;
   let epoch = 0;
@@ -50,6 +51,10 @@ export function createClubRequestScope(
         'layout',
         'booking-rules',
       ].some((suffix) => path === prefix + '/' + suffix);
+      if (error instanceof OnboardingError && error.status === 403 && !(method === 'GET' && clubRead)) {
+        recheckProfile?.();
+        return;
+      }
       if (
         error instanceof OnboardingError &&
         error.status === 404 &&

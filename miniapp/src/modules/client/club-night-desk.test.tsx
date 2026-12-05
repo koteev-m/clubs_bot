@@ -588,6 +588,7 @@ it('sends manual booking and booking schedule changes for the exact nightly tabl
       updatedAt: '2026-11-27T18:20:30Z',
     },
   ];
+  fireEvent.blur(window);
   await act(async () => window.dispatchEvent(new Event('focus')));
   fireEvent.click(await screen.findByRole('button', { name: 'Брони' }));
   fireEvent.click(await screen.findByRole('button', { name: /Новый гость/ }));

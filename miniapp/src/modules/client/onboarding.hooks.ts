@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { OnboardingError, onboardingRequest } from './onboarding.api';
+import { OnboardingError, onboardingRequest, readClientRequest, recoverableClientRead, repeatableClientRead } from './onboarding.api';
 import { useClubRequestScope } from './clubRequestScope';
 import { commandKey } from '../../shared/api/commandKey';
 
@@ -9,10 +9,12 @@ export function useRemote<T>(
   body?: object,
   {
     retainOnForeground = false,
+    retainOnFailure = false,
     onSuccess,
     onError,
   }: {
     retainOnForeground?: boolean;
+    retainOnFailure?: boolean;
     onSuccess?: (data: T) => void;
     onError?: (error: unknown) => void;
   } = {},
@@ -25,8 +27,11 @@ export function useRemote<T>(
   const serialized = body === undefined ? undefined : JSON.stringify(body);
   const [attempt, setAttempt] = useState(0);
   const [foregroundEpoch, setForegroundEpoch] = useState(0);
+  const requestIdentity = useRef({ credential, path, serialized, attempt, foregroundEpoch });
+  requestIdentity.current = { credential, path, serialized, attempt, foregroundEpoch };
+  const cancelled = useRef<typeof requestIdentity.current>();
   const [state, setState] = useState<{
-    path?: string;
+    path?: string | null;
     serialized?: string;
     credential?: string;
     attempt?: number;
@@ -34,16 +39,22 @@ export function useRemote<T>(
     data?: T;
     error?: unknown;
     loading: boolean;
+    retrying?: boolean;
   }>({ loading: true });
   const cancel = useCallback(() => {
     sequence.current.value++;
     activeRead.current?.abort();
-    setState({ loading: false });
+    cancelled.current = requestIdentity.current;
+    setState({ ...requestIdentity.current, loading: false });
   }, []);
   useEffect(() => {
     if (!path) {
       setState({ loading: false });
       return;
+    }
+    if (cancelled.current && (cancelled.current.path !== path ||
+        cancelled.current.credential !== credential || cancelled.current.serialized !== serialized)) {
+      cancelled.current = undefined;
     }
     const controller = new AbortController();
     const lifecycle = sequence.current;
@@ -69,11 +80,23 @@ export function useRemote<T>(
       foregroundEpoch,
     };
     let responseReceived = false;
-    onboardingRequest<T>(credential, path, {
-      signal: controller.signal,
-      isCurrent: current,
-      body: serialized === undefined ? undefined : JSON.parse(serialized),
-    })
+    const publishError = (error: unknown, retrying = false) => {
+      setState((previous) => ({
+        ...request, error, loading: false, retrying,
+        data: retainOnFailure && recoverableClientRead(error) &&
+          previous.path === path && previous.credential === credential && previous.serialized === serialized
+          ? previous.data : undefined,
+      }));
+    };
+    const body = serialized === undefined ? undefined : JSON.parse(serialized);
+    const response = repeatableClientRead(path, serialized !== undefined)
+      ? readClientRequest<T>(credential, path, controller.signal, current, body, (error) => {
+        if (current()) publishError(error, true);
+      })
+      : onboardingRequest<T>(credential, path, {
+        signal: controller.signal, isCurrent: current, body,
+      });
+    response
       .then((data) => {
         responseReceived = true;
         if (!current()) return;
@@ -90,8 +113,11 @@ export function useRemote<T>(
             path,
             serialized === undefined ? 'GET' : 'POST',
           );
+        if (!current()) return;
         callbacks.current.onError?.(error);
-        setState({ ...request, error, loading: false });
+        // Some denial handlers cancel the read while clearing private forms.
+        // This completed denial still belongs to the current request.
+        publishError(error);
       })
       .finally(untrack);
     return () => {
@@ -99,62 +125,74 @@ export function useRemote<T>(
       controller.abort();
       untrack?.();
     };
-  }, [credential, path, serialized, attempt, foregroundEpoch, scope]);
+  }, [credential, path, serialized, attempt, foregroundEpoch, scope, retainOnFailure]);
   const refresh = useCallback(() => {
-    cancel();
+    sequence.current.value++;
+    activeRead.current?.abort();
+    cancelled.current = undefined;
     setAttempt((value) => value + 1);
-  }, [cancel]);
-  const revalidate = useCallback(() => setForegroundEpoch((value) => value + 1), []);
+  }, []);
+  const revalidate = useCallback(() => {
+    cancelled.current = undefined;
+    setForegroundEpoch((value) => value + 1);
+  }, []);
   useEffect(() => {
     if (!path) return;
     let lastForegroundCheck: { type: string; at: number } | undefined;
+    const reset = () => { lastForegroundCheck = undefined; };
     const foreground = (event: Event) => {
       if (document.hidden) {
-        lastForegroundCheck = undefined;
+        reset();
         return;
       }
-      if (!retainOnForeground) {
-        refresh();
-        return;
-      }
+      const stopped = cancelled.current;
+      if (event.type === 'online' && stopped && stopped.path === path &&
+          stopped.credential === credential && stopped.serialized === serialized) return;
       // Raw foreground events can precede the return of usable Telegram credentials.
       const now = performance.now();
-      if (event.type !== 'client-session-resumed' && lastForegroundCheck &&
-          event.type !== lastForegroundCheck.type && now - lastForegroundCheck.at < 50) return;
+      if (lastForegroundCheck && now - lastForegroundCheck.at < 100 &&
+          (lastForegroundCheck.type === event.type ||
+            (event.type !== 'client-session-resumed' && event.type !== 'online'))) return;
       lastForegroundCheck = { type: event.type, at: now };
-      revalidate();
+      if (retainOnForeground) revalidate();
+      else refresh();
     };
     window.addEventListener('focus', foreground);
     window.addEventListener('pageshow', foreground);
     window.addEventListener('client-session-resumed', foreground);
-    if (retainOnForeground) window.addEventListener('online', foreground);
+    window.addEventListener('blur', reset);
+    if (repeatableClientRead(path, serialized !== undefined)) window.addEventListener('online', foreground);
     document.addEventListener('visibilitychange', foreground);
     return () => {
       window.removeEventListener('focus', foreground);
       window.removeEventListener('pageshow', foreground);
       window.removeEventListener('client-session-resumed', foreground);
+      window.removeEventListener('blur', reset);
       window.removeEventListener('online', foreground);
       document.removeEventListener('visibilitychange', foreground);
     };
-  }, [path, refresh, retainOnForeground, revalidate]);
+  }, [credential, path, serialized, refresh, retainOnForeground, revalidate]);
   const current =
     state.path === path &&
     state.serialized === serialized &&
     state.credential === credential &&
-    state.attempt === attempt &&
-    (state.foregroundEpoch === foregroundEpoch ||
-      (retainOnForeground && state.data !== undefined));
+    ((state.attempt === attempt && (state.foregroundEpoch === foregroundEpoch ||
+      (retainOnForeground && state.data !== undefined))) ||
+      (retainOnFailure && state.data !== undefined));
   return current
     ? {
         data: state.data,
         error: state.error,
+        stale: state.data !== undefined && (Boolean(state.error) ||
+          state.attempt !== attempt || state.foregroundEpoch !== foregroundEpoch),
         loading: state.loading,
-        revalidating: state.foregroundEpoch !== foregroundEpoch,
+        revalidating: state.attempt !== attempt || state.foregroundEpoch !== foregroundEpoch || Boolean(state.retrying),
+        retrying: Boolean(state.retrying),
         refresh,
         revalidate,
         cancel,
       }
-    : { loading: path !== null, revalidating: false, refresh, revalidate, cancel };
+    : { loading: path !== null, revalidating: false, retrying: false, stale: false, refresh, revalidate, cancel };
 }
 
 interface PendingCommand<T> {

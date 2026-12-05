@@ -159,6 +159,7 @@ it.each(['current', 'older', 'restored'])(
     await screen.findByText('Профиль доступен только для просмотра.');
     if (snapshot === 'restored') {
       saved = { ...profile, version: '5' };
+      fireEvent.blur(window);
       fireEvent.focus(window);
       await screen.findByRole('button', { name: 'Сохранить профиль' });
     }
@@ -175,6 +176,7 @@ it.each(['current', 'older', 'restored'])(
     expect(screen.queryByText('Сохранено')).toBeNull();
     // Reauthorizing does not make a response from the previous authority epoch valid.
     saved = { ...profile, version: '5' };
+    fireEvent.blur(window);
     fireEvent.focus(window);
     await screen.findByRole('button', { name: 'Сохранить профиль' });
   },

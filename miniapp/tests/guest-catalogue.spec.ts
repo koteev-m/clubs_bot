@@ -14,6 +14,21 @@ const venues = [
   { id: '3', name: 'Третий зал', address: 'Площадь, 2' },
 ];
 
+async function testImage(page: Page, width: number, height: number, type: 'image/jpeg' | 'image/png') {
+  const source = await readFile(new URL('../prototypes/guest-showcase/media/room.webp', import.meta.url));
+  const bytes = await page.evaluate(async ({ raw, width, height, type }) => {
+    const photo = new Image();
+    photo.src = 'data:image/webp;base64,' + raw;
+    await photo.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d')!.drawImage(photo, 0, 0, width, height);
+    return canvas.toDataURL(type, .9).split(',')[1];
+  }, { raw: source.toString('base64'), width, height, type });
+  return Buffer.from(bytes, 'base64');
+}
+
 async function mockCatalogue(page: Page, initial = 1, branded = false) {
   let count = initial;
   const homes: string[] = [];
@@ -170,6 +185,122 @@ test('back from a club restores the catalogue scroll position', async ({ page })
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(previous);
 });
 
+test('MIX manager can leave a slow section and recover the visible editor and report access', async ({ page }) => {
+  const root = '/api/client/clubs/9';
+  const club = {
+    id: '9', clientId: '7', clientName: 'Тестовая сеть', name: 'MIX', timezone: 'Europe/Moscow',
+    businessRole: 'CLUB_MANAGER',
+    permissions: ['client.club.read', 'client.club.profile.write', 'client.club.calendar.write',
+      'client.club.reports.read'],
+  };
+  let contextOffline = false;
+  let mixRevoked = false;
+  let expire = false;
+  let calendarReads = 0;
+  let layoutReads = 0;
+  let draftVersion = '1';
+  let draft = { photos: [] };
+  const writes: string[] = [];
+  let releaseOldCalendar = () => {};
+  const oldCalendarGate = new Promise<void>((resolve) => { releaseOldCalendar = resolve; });
+  const calendar = {
+    clubId: '9', name: 'MIX · актуальный календарь', timezone: club.timezone,
+    version: '1', canWrite: true, weekly: [], holidays: [], exceptions: [], nights: [], invalidDates: [],
+  };
+  const showcase = () => ({ club, version: draftVersion, publishedVersion: null, draft, assets: {} });
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/platform/access') return route.fulfill({ status: 403, json: { code: 'forbidden' } });
+    if (expire) return route.fulfill({ status: 401, json: { code: 'unauthorized' } });
+    if (pathname === '/api/client/context') {
+      if (contextOffline) return route.abort('connectionreset');
+      const clubs = mixRevoked ? [{ ...club, id: '10', name: 'Другой клуб' }] : [club];
+      return route.fulfill({ json: { clients: [{ id: '7', name: 'Тестовая сеть', clubs }] } });
+    }
+    if (pathname === root + '/profile') {
+      if (mixRevoked) return route.fulfill({ status: 503, json: { code: 'internal_error' } });
+      return route.fulfill({ json: club });
+    }
+    if (pathname === root + '/showcase') return route.fulfill({ json: showcase() });
+    if (pathname === root + '/showcase/draft') {
+      writes.push(request.headers()['idempotency-key']);
+      draft = request.postDataJSON().draft;
+      draftVersion = '2';
+      return route.fulfill({ json: showcase() });
+    }
+    if (pathname === root + '/calendar') {
+      calendarReads++;
+      if (calendarReads === 1) {
+        await oldCalendarGate;
+        return route.fulfill({ json: { ...calendar, name: 'Старый ответ календаря' } });
+      }
+      if (calendarReads === 2) return route.fulfill({ status: 503, json: { code: 'internal_error' } });
+      return route.fulfill({ json: calendar });
+    }
+    if (pathname === root + '/layout') {
+      if (++layoutReads === 1) return route.fulfill({ status: 503, json: { code: 'internal_error' } });
+      return route.fulfill({ json: { clubId: '9', clientId: '7', permissions: club.permissions, halls: [] } });
+    }
+    if (pathname === root + '/business-overview') return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    return route.fulfill({ status: 404, json: { code: 'not_found' } });
+  });
+  await page.goto('/app?mode=cabinet&screen=management&resource=9#' + launch);
+  const management = page.getByRole('navigation', { name: 'Управление клубом' });
+  await management.getByRole('button', { name: /Оформление клуба/ }).click();
+  const mode = page.getByLabel('Отображение логотипа');
+  await mode.selectOption('WORDMARK');
+  contextOffline = true;
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(page.getByText('Не удалось перепроверить доступ. Проверьте соединение.')).toBeVisible();
+  await expect(mode).toBeVisible();
+  await expect(mode).toHaveValue('WORDMARK');
+  expect(writes).toHaveLength(0);
+  contextOffline = false;
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await expect(page.getByText('Не удалось перепроверить доступ. Проверьте соединение.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Сохранить черновик' }).click();
+  await expect(page.getByText('Черновик сохранён', { exact: true })).toBeVisible();
+  const back = page.getByRole('button', { name: 'Назад', exact: true });
+  await back.click();
+  await management.getByRole('button', { name: /Расписание и ночи/ }).click();
+  await expect.poll(() => calendarReads).toBe(1);
+  await back.click();
+  await management.getByRole('button', { name: /Расписание и ночи/ }).click();
+  await expect(page.getByText(/MIX · актуальный календарь/)).toBeVisible();
+  releaseOldCalendar();
+  await expect(page.getByText(/Старый ответ календаря/)).toHaveCount(0);
+  expect(calendarReads).toBe(3);
+  await back.click();
+  await page.getByRole('button', { name: 'Залы и схемы' }).click();
+  await expect(page.getByText('Залов нет')).toBeVisible();
+  expect(layoutReads).toBe(2);
+  await back.click();
+  await management.getByRole('button', { name: /Показатели/ }).click();
+  await expect(page.getByText(/Доступ утрачен или запись недоступна/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Назад к клубу', exact: true }).click();
+  await management.getByRole('button', { name: /Оформление клуба/ }).click();
+  await expect(mode).toHaveValue('WORDMARK');
+  expect(writes).toHaveLength(1);
+  mixRevoked = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByRole('heading', { name: 'Доступ к клубу утрачен' })).toBeVisible();
+  await expect(mode).toHaveCount(0);
+  await page.getByRole('button', { name: 'Открыть список заведений' }).click();
+  await expect(page.getByRole('button', { name: 'Другой клуб', exact: true })).toBeVisible();
+  expire = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByRole('heading', { name: /Срок рабочей авторизации истёк|Срок авторизации Telegram истёк/ })).toBeVisible();
+  await expect(mode).toHaveCount(0);
+});
+
 test('club image pickers survive foreground reads and retry the same file', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(Crypto.prototype, 'randomUUID', { configurable: true, value: undefined });
@@ -181,6 +312,7 @@ test('club image pickers survive foreground reads and retry the same file', asyn
     guestLink: 'https://t.me/synthetic_bot?startapp=gc_9' };
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmWQAAAAASUVORK5CYII=', 'base64');
   const file = { name: 'phone.png', mimeType: 'image/png', buffer: png };
+  const posterPng = await testImage(page, 160, 280, 'image/png');
   const failed = { name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('not an image') };
   const errors: string[] = [];
   const uploads: string[] = [];
@@ -214,10 +346,16 @@ test('club image pickers survive foreground reads and retry the same file', asyn
         rejectUpload = false;
         return route.fulfill({ status: 422, json: { code: 'invalid_showcase_image' } });
       }
-      const image = (variant: string) => ({ url: pathname.replace('/upload', '/assets/') + id + '/' + variant, width: 1, height: 1 });
+      const image = (variant: string) => ({
+        url: pathname.replace('/upload', '/assets/') + id + '/' + variant,
+        width: pathname === nightPath + '/upload' ? 160 : 1,
+        height: pathname === nightPath + '/upload' ? 280 : 1,
+      });
       return route.fulfill({ json: { assetId: id, preview: image('preview'), full: image('full') } });
     }
-    if (pathname.includes('/assets/')) return route.fulfill({ body: png, contentType: 'image/png' });
+    if (pathname.includes('/assets/')) return route.fulfill({
+      body: pathname.startsWith(nightPath) ? posterPng : png, contentType: 'image/png',
+    });
     return route.fulfill({ status: 404 });
   });
   await page.goto('/app?mode=client&screen=management&resource=9#' + launch);
@@ -266,6 +404,13 @@ test('club image pickers survive foreground reads and retry the same file', asyn
   releaseRead();
   const presentation = page.getByLabel('Отображение логотипа');
   await expect(presentation).toHaveValue('MARK_AND_NAME');
+  await expect(presentation.locator('option')).toHaveText(['Название рядом с логотипом', 'Название уже есть в логотипе']);
+  const firstPhoto = page.getByRole('region', { name: 'Фото 1', exact: true });
+  await firstPhoto.getByText('Положение в рамке', { exact: true }).click();
+  await expect(firstPhoto.getByText(/Сдвигайте фото в рамке/)).toBeVisible();
+  await firstPhoto.getByRole('slider', { name: 'По вертикали' }).focus();
+  await page.keyboard.press('End');
+  await expect(firstPhoto.locator('img')).toHaveCSS('object-position', '50% 100%');
   await presentation.selectOption('WORDMARK');
   await page.getByRole('button', { name: 'Предпросмотр' }).click();
   const preview = page.getByRole('dialog', { name: 'Предпросмотр гостевой витрины' });
@@ -280,10 +425,130 @@ test('club image pickers survive foreground reads and retry the same file', asyn
   await page.getByText('Оформление ночей', { exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: /Архивная ночь/ }).click();
-  await page.getByLabel('Загрузить · Афиша').setInputFiles(file);
+  await page.getByLabel('Загрузить · Афиша').setInputFiles({ ...file, buffer: posterPng });
   await expect(page.getByRole('textbox', { name: /Описание изображения · Афиша/ })).toBeVisible();
+  const poster = page.getByRole('region', { name: 'Афиша', exact: true });
+  const full = poster.locator('img.gs-poster');
+  await expect(full).toBeVisible();
+  await expect(full).toHaveCSS('object-fit', 'contain');
+  expect(await full.evaluate((image) => image.clientWidth / image.clientHeight)).toBeCloseTo(160 / 280, 2);
+  await poster.getByText('Положение в карточке ночи', { exact: true }).click();
+  await expect(poster.locator('img.gs-preview')).toHaveCSS('object-fit', 'cover');
   expect(new Set(uploads).size).toBe(5);
   expect(errors).toEqual([]);
+});
+
+test('eight-photo queue continues after server contention and after reconnecting', async ({ page }) => {
+  const root = '/api/client/clubs/9/showcase';
+  const club = { id: '9', clientId: '7', name: 'Контур', timezone: 'Europe/Moscow',
+    permissions: ['client.club.read', 'client.club.profile.write'] };
+  const jpeg = await testImage(page, 800, 560, 'image/jpeg');
+  const attempts: string[] = [];
+  const accepted: string[] = [];
+  let saved: { assetId: string }[] = [];
+  const asset = (id: string) => ({
+    assetId: id,
+    preview: { url: root + '/assets/' + id + '/preview', width: 800, height: 560 },
+    full: { url: root + '/assets/' + id + '/full', width: 800, height: 560 },
+  });
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const view = () => ({
+      club, version: saved.length ? '2' : '1', publishedVersion: null, draft: { photos: saved },
+      assets: Object.fromEntries(saved.map(({ assetId }) => [assetId, asset(assetId)])),
+    });
+    if (pathname.endsWith('/profile')) return route.fulfill({ json: club });
+    if (pathname === root) return route.fulfill({ json: view() });
+    if (pathname === root + '/upload') {
+      const key = request.headers()['idempotency-key'];
+      attempts.push(key);
+      if ([3, 4, 5, 7].includes(attempts.length)) {
+        return route.fulfill({ status: 503, json: { code: 'showcase_busy' } });
+      }
+      accepted.push(key);
+      if (accepted.length === 4) {
+        await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }));
+      }
+      return route.fulfill({ json: asset(key) });
+    }
+    if (pathname === root + '/draft') {
+      saved = request.postDataJSON().draft.photos;
+      return route.fulfill({ json: view() });
+    }
+    if (pathname.startsWith(root + '/assets/')) return route.fulfill({ contentType: 'image/jpeg', body: jpeg });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/app?mode=client&screen=management&resource=9#' + launch);
+  await page.getByRole('button', { name: /Оформление клуба/ }).click();
+  const gallery = page.getByRole('region', { name: 'Фотографии клуба' });
+  const picker = gallery.locator('input[type=file]');
+  await picker.setInputFiles(Array.from({ length: 9 }, (_, i) => ({
+    name: `кадр-${i + 1}.jpg`, mimeType: 'image/jpeg', buffer: jpeg,
+  })));
+  await expect(gallery.getByText(/Обработано 3 из 9. Загружено 2/)).toBeVisible();
+  await expect(gallery.getByText(/Сервер занят. Повторим отправку автоматически/)).toBeVisible();
+  await page.getByRole('button', { name: 'К состоянию загрузки' }).click();
+  await expect(gallery.getByRole('button', { name: 'Продолжить загрузку' })).toBeEnabled();
+  expect(attempts.slice(2, 5)).toEqual(Array(3).fill(attempts[2]));
+  await gallery.getByRole('button', { name: 'Продолжить загрузку' }).click();
+  await expect(gallery.getByText(/кадр-5.jpg · Загрузка приостановлена/)).toBeVisible();
+  await expect(gallery.getByText(/Обработано 5 из 9. Загружено 4/)).toBeVisible();
+  expect(attempts[5]).toBe(attempts[2]);
+  expect(attempts[6]).toBe(attempts[7]);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect(gallery.getByText(/Обработано 9 из 9. Загружено 8/)).toBeVisible();
+  await expect(gallery.getByText(/кадр-9.jpg · Не отправлен/)).toBeVisible();
+  await expect(picker).toBeDisabled();
+  await expect(gallery.locator('img.gs-photo')).toHaveCount(8);
+  await page.getByRole('button', { name: 'Сохранить черновик' }).click();
+  await expect(page.getByText('Черновик сохранён', { exact: true })).toBeVisible();
+  expect(saved.map(({ assetId }) => assetId)).toEqual(accepted);
+  expect(new Set(accepted).size).toBe(8);
+});
+
+test('a fresh snapshot cannot change the slots reserved by a pending gallery batch', async ({ page }) => {
+  const root = '/api/client/clubs/9/showcase';
+  const club = { id: '9', clientId: '7', name: 'Контур', timezone: 'Europe/Moscow',
+    permissions: ['client.club.read', 'client.club.profile.write'] };
+  const jpeg = await testImage(page, 800, 560, 'image/jpeg');
+  let remoteChanged = false;
+  let releaseUpload = () => {};
+  const delayed = new Promise<void>((resolve) => { releaseUpload = resolve; });
+  const photos = Array.from({ length: 8 }, (_, i) => ({
+    assetId: `10000000-0000-4000-8000-00000000000${i}`, alt: '', focusX: .5, focusY: .5,
+  }));
+  await page.route('**/api/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith('/profile')) return route.fulfill({ json: club });
+    if (pathname === root) return route.fulfill({
+      json: { club, version: remoteChanged ? '2' : '1', publishedVersion: null,
+        draft: { photos: remoteChanged ? photos : [] }, assets: {} },
+    });
+    if (pathname === root + '/upload') {
+      await delayed;
+      const id = route.request().headers()['idempotency-key'];
+      const image = (variant: string) => ({ url: root + '/assets/' + id + '/' + variant, width: 800, height: 560 });
+      return route.fulfill({ json: { assetId: id, preview: image('preview'), full: image('full') } });
+    }
+    if (pathname.startsWith(root + '/assets/')) return route.fulfill({ contentType: 'image/jpeg', body: jpeg });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/app?mode=client&screen=management&resource=9#' + launch);
+  await page.getByRole('button', { name: /Оформление клуба/ }).click();
+  const gallery = page.getByRole('region', { name: 'Фотографии клуба' });
+  await gallery.locator('input[type=file]').setInputFiles({ name: 'интерьер.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+  await expect(gallery.getByText(/Загружаем файл/)).toBeVisible();
+  remoteChanged = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Черновик изменён в другом сеансе.', { exact: true })).toBeVisible();
+  releaseUpload();
+  await expect(gallery.getByText(/Обработано 1 из 1. Загружено 1/)).toBeVisible();
+  await expect(gallery.getByRole('heading', { name: 'Фотографии клуба 1/8' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toBeDisabled();
 });
 
 test('gallery reports every file and recovers a lost upload or save without duplicating writes', async ({ page }) => {
@@ -397,7 +662,10 @@ test('gallery reports every file and recovers a lost upload or save without dupl
   await picker.setInputFiles([
     { name: 'зал.png', mimeType: 'image/png', buffer: png },
     { name: 'повреждённый.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('test') },
-    jpg('танцпол'), jpg('стойка'), jpg('свет'), jpg('лишнее'),
+    jpg('танцпол'), jpg('стойка'), jpg('свет'),
+    { name: 'пустой.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(0) },
+    { name: 'пустой.png', mimeType: 'image/png', buffer: Buffer.alloc(0) },
+    jpg('лишнее'),
   ]);
   const retry = gallery.getByRole('button', { name: 'Повторить ту же загрузку' });
   await expect(retry).toBeVisible();

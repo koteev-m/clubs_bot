@@ -44,7 +44,7 @@ const assetIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const versionPattern = /^[1-9][0-9]{0,18}$/;
 export const showcaseFormats = ['image/jpeg', 'image/png'];
 export const maxShowcaseBytes = 1_835_008;
-export const maxShowcasePhotos = 6;
+export const maxShowcasePhotos = 8;
 
 export const newShowcaseRef = (assetId: string): ShowcaseRef => ({
   assetId,

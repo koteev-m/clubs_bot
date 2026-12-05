@@ -1150,6 +1150,7 @@ it('does not restore revoked data from a late mutation response, including after
     expect(screen.queryByText('Клуб · Europe/London')).toBeNull(),
   );
   allowed = true;
+  fireEvent.blur(window);
   act(() => window.dispatchEvent(new Event('focus')));
   await screen.findByText('Клуб · Europe/London');
   await act(async () => {

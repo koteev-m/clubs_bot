@@ -264,6 +264,12 @@ function ClientWorkspace({
       ? { type: invitationKind === 'manager' ? 'manager-invitation' : 'invitation' }
       : savedScreen(),
   );
+  const previouslyListedClubs = useRef(new Set<string>());
+  const listedClubs = initialClients && new Set(initialClients.flatMap(({ clubs = [] }) => clubs.map(({ id }) => id)));
+  const revokedClub = Boolean(listedClubs && 'id' in screen && screen.id &&
+    !['space', 'new', 'application', 'invitation', 'manager-invitation'].includes(screen.type) &&
+    previouslyListedClubs.current.has(screen.id) && !listedClubs.has(screen.id));
+  listedClubs?.forEach((id) => previouslyListedClubs.current.add(id));
   const [draftClient, setDraftClient] = useState(
     screen.type === 'new' ? screen.id : '',
   );
@@ -433,6 +439,13 @@ function ClientWorkspace({
       if (trail.at(-1) === screenKey({ type: parent, id })) return { type: parent, id };
     }
     return { type: fallback, id };
+  }
+  if (revokedClub) {
+    const list = () => navigate({ type: 'home' }, true);
+    return <Shell title="Доступ к клубу утрачен" back={list} backLabel="Мои заведения">
+      <p>Этот клуб больше не входит в ваши рабочие назначения.</p>
+      <button type="button" className="ob-button" onClick={list}>Открыть список заведений</button>
+    </Shell>;
   }
   if (screen.type === 'invitation' || screen.type === 'manager-invitation')
     return (

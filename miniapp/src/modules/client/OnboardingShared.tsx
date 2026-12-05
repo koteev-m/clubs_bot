@@ -145,10 +145,14 @@ export function RemoteState({
   loading,
   error,
   refresh,
+  stale,
+  retrying,
 }: {
   loading: boolean;
   error?: unknown;
   refresh: () => void;
+  stale?: boolean;
+  retrying?: boolean;
 }) {
   if (loading)
     return (
@@ -156,11 +160,15 @@ export function RemoteState({
         Загрузка…
       </p>
     );
-  if (!error) return null;
+  if (!error) return stale
+    ? <p className="po-notice" role="status">Обновляем данные. Пока показана последняя доступная версия.</p>
+    : null;
   return (
     <div className="po-notice" role="alert">
       <div>
         <p>{errorMessage(error)}</p>
+        {stale && <p>Показана последняя доступная версия. Актуальность пока не подтверждена.</p>}
+        {retrying && <p role="status">Повторяем запрос автоматически.</p>}
         <button className="ob-button" onClick={refresh}>
           Повторить загрузку
         </button>

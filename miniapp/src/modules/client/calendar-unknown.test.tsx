@@ -141,6 +141,7 @@ it('does not transfer unknown-plan consent in a London UTC London response befor
   expect(
     screen.queryByLabelText('Выбор времени при переводе часов'),
   ).toBeNull();
+  fireEvent.blur(window);
   fireEvent.focus(window);
   await waitFor(() => expect(reads).toBe(3));
   const retry = recovery();
@@ -453,6 +454,7 @@ it('does not apply a receipt read from before revoke after fresh admission', asy
     expect(screen.queryByText('Unknown recovery · Europe/London')).toBeNull(),
   );
   denied = false;
+  fireEvent.blur(window);
   fireEvent.focus(window);
   await screen.findByText('Restored authorized club · Europe/London');
   await act(async () =>
@@ -541,6 +543,7 @@ it('keeps the original unknown identity after a reversible retry conflict and re
   fireEvent.focus(window);
   await screen.findByText('Unknown recovery · UTC');
   current = { ...overlap };
+  fireEvent.blur(window);
   fireEvent.focus(window);
   await screen.findByText('Unknown recovery · Europe/London');
   fireEvent.click(recovery());

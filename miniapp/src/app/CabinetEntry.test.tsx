@@ -88,11 +88,13 @@ describe("server-authorized main cabinet entry", () => {
   it.each([401, 500, 0])(
     "does not misclassify access failure %s as guest",
     async (status) => {
-      request.mockRejectedValueOnce(new OnboardingError(status, "failed"));
+      const attempts = status === 401 ? 1 : 3;
+      for (let index = 0; index < attempts; index++)
+        request.mockRejectedValueOnce(new OnboardingError(status, "failed"));
       await expect(
         resolveCabinet("signed-client", signal()),
       ).rejects.toMatchObject({ status });
-      expect(request).toHaveBeenCalledTimes(1);
+      expect(request).toHaveBeenCalledTimes(attempts);
     },
   );
   it("fails closed if a refreshed working credential has lost the club assignment", async () => {
@@ -164,6 +166,58 @@ describe("server-authorized main cabinet entry", () => {
     view.rerender(<CabinetEntry />);
     await waitFor(() => expect(input.closest("[hidden]")).toBeNull());
     expect((screen.getByLabelText("private draft") as HTMLInputElement).value).toBe("pending draft");
+  });
+  it("keeps the same private draft visible after transient context checks fail", async () => {
+    let offline = false;
+    vi.spyOn(navigator, "onLine", "get").mockImplementation(() => !offline);
+    request.mockImplementation(async (_credential, path) => {
+      if (path === "/api/platform/access") throw forbidden();
+      if (offline) throw new OnboardingError(0, "network_unavailable");
+      return { clients: [{ id: "1" }] };
+    });
+    const view = render(<CabinetEntry />);
+    const input = await screen.findByLabelText<HTMLInputElement>("private draft");
+    fireEvent.change(input, { target: { value: "unsaved venue" } });
+    offline = true;
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    await screen.findByText("Не удалось перепроверить доступ. Проверьте соединение.");
+    expect(input.closest("[hidden]")).toBeNull();
+    offline = false;
+    fireEvent.click(screen.getByRole("button", { name: "Повторить проверку" }));
+    await waitFor(() => expect(screen.queryByText("Перепроверяем доступ к кабинету…")).toBeNull());
+    expect(screen.getByLabelText("private draft")).toBe(input);
+    expect(input.value).toBe("unsaved venue");
+  });
+  it("keeps an expired launch closed through a later foreground event", async () => {
+    let expired = false;
+    request.mockImplementation(async (_credential, path) => {
+      if (path === "/api/platform/access") throw forbidden();
+      if (expired) throw new OnboardingError(401, "unauthorized");
+      return { clients: [{ id: "1" }] };
+    });
+    const view = render(<CabinetEntry />);
+    await screen.findByLabelText("private draft");
+    expired = true;
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    await screen.findByRole("heading", { name: "Срок авторизации Telegram истёк" });
+    const calls = request.mock.calls.length;
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    expect(screen.getByRole("heading", { name: "Срок авторизации Telegram истёк" })).toBeTruthy();
+    expect(screen.queryByLabelText("private draft")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(calls);
+    expired = false;
+    auth.initData = "signed-B";
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    await screen.findByLabelText("private draft");
+    auth.initData = "signed-A";
+    auth.refreshEpoch++;
+    view.rerender(<CabinetEntry />);
+    expect(screen.getByRole("heading", { name: "Срок авторизации Telegram истёк" })).toBeTruthy();
+    expect(screen.queryByLabelText("private draft")).toBeNull();
   });
   it("clears private state when identity changes and reports a visible auth failure", async () => {
     request.mockImplementation(async (credential, path) => {

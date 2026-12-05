@@ -541,6 +541,7 @@ it('does not accept an uncancellable old GET after a fresher source invalidated 
   });
   fireEvent.focus(window);
   await waitFor(() => expect(reads).toBe(2));
+  fireEvent.blur(window);
   fireEvent.focus(window);
   await waitFor(() => expect(reads).toBe(3));
   await act(async () => fresh(Response.json(after)));
@@ -695,6 +696,7 @@ it('never resurrects old consent when authorized inputs change and then return t
     ).toBe(''),
   );
   current = initial;
+  fireEvent.blur(window);
   fireEvent.focus(window);
   await waitFor(() => expect(reads).toBe(3));
   await screen.findByText(/31.10.2027 01:30/, { selector: 'p' });

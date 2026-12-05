@@ -231,6 +231,8 @@ function ClubCalendarSession({
   const approvedPlan = useRef('');
   const sourceEpoch = useRef(0);
   const remote = useRemote<CalendarView>(credential, path, undefined, {
+    retainOnForeground: true,
+    retainOnFailure: true,
     onSuccess: (next) => {
       if (!validCalendarView(next, id)) {
         authority.current = false;
@@ -351,7 +353,7 @@ function ClubCalendarSession({
   }, [writeDenied, refresh]);
   const view =
     authorityLost(remote.error) || !authority.current ? undefined : latest;
-  const checking = remote.loading || Boolean(remote.error);
+  const checking = remote.loading || remote.revalidating || Boolean(remote.error);
   const writeUnavailable = writeDenied && view?.canWrite;
   const stale = Boolean(
     base && view && calendarSnapshotKey(base) !== calendarSnapshotKey(view),

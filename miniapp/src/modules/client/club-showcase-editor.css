@@ -24,6 +24,7 @@
 .cse-asset > img, .cse-asset > .cse-image-missing { margin-block: 0; }
 .cse-asset .gs-photo { max-width: 15rem; }
 .cse-asset .gs-preview { display: block; }
+.cse-asset .gs-poster { object-fit: contain; }
 .cse-crop { border: 1px solid var(--nc-line); border-radius: var(--nc-control-radius); padding: 0 10px; }
 .cse-crop label { display: grid; gap: 3px; margin-block: 6px; }
 .cse-crop input { width: 100%; min-height: 44px; accent-color: var(--nc-accent); }
@@ -60,6 +61,8 @@
 .cse-upload-results li { display: grid; gap: 4px; border-inline-start: 2px solid var(--nc-line); padding-inline-start: 8px; min-width: 0; }
 .cse-upload-results p { overflow-wrap: anywhere; }
 .cse-upload-results li > button { justify-self: start; }
+.cse-upload-progress { display: grid; gap: 4px; }
+.cse-upload-progress progress { width: 100%; accent-color: var(--nc-accent); }
 .cse-recovery-bar {
   position: sticky;
   bottom: var(--tg-content-safe-area-inset-bottom, 0px);
