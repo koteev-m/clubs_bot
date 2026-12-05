@@ -1,0 +1,36 @@
+.promoter-workspace,
+.promoter-menu,
+.promoter-form fieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.promoter-menu .ob-button {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.promoter-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.promoter-list .ob-button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.promoter-form .ob-field {
+  margin: 0;
+}

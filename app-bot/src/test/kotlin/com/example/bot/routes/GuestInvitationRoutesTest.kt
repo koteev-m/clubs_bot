@@ -126,6 +126,22 @@ open class GuestInvitationRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals("true", ok(routes.staff, THIRD_MANAGER).string("canDeliver"))
                 assertEquals("delivered", create(routes.staff, THIRD_MANAGER, telegram).string("delivery"))
                 assertEquals(listOf(GUEST), sent)
+                val managerInvite = create(routes.staff, SECOND_MANAGER)
+                source.exec(
+                    "INSERT INTO client_club_guest_program_access(assignment_id,permission_code) " +
+                        "SELECT id,'invitations.checkin' FROM client_role_assignments " +
+                        "WHERE club_id=${fixture.club} AND role_code='PROMOTER'",
+                )
+                val scoped = routes.staff + "?scope=promoter"
+                val scopedView = ok(scoped, THIRD_MANAGER)
+                assertEquals("false", scopedView.string("canDeliver"))
+                assertEquals("false", scopedView.string("canAdmit"))
+                assertEquals(2, scopedView.invitations().size)
+                assertEquals(3, ok(routes.staff, THIRD_MANAGER).invitations().size)
+                assertEquals(HttpStatusCode.NotFound, requestAs(scoped, SECOND_MANAGER).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs(scoped, THIRD_MANAGER, telegram).status)
+                val otherRevoke = routes.staff + "/${managerInvite.card().string("id")}/revoke?scope=promoter"
+                assertEquals(HttpStatusCode.NotFound, requestAs(otherRevoke, THIRD_MANAGER, obj()).status)
             }
         }
 

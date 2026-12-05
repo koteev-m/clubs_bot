@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTelegram } from '../../app/providers/TelegramProvider';
+import { RemoteState } from '../client/OnboardingShared';
+import { authorityLost } from '../client/onboarding.api';
+import { useRemote } from '../client/onboarding.hooks';
 import { wallTimeOptions } from '../client/calendar';
 import { errorStatus, guestApi } from './guest-api';
 import { nightHours } from './guest-format';
@@ -19,17 +22,16 @@ interface IssuedInvitation {
   delivery?: 'delivered' | 'failed' | 'unconfirmed';
 }
 
-export function GuestInvitationStaff({ clubId, credential }: { clubId: string; credential: string }) {
+export function GuestInvitationStaff({ clubId, credential, promoterOnly = false }: { clubId: string; credential: string; promoterOnly?: boolean }) {
   const request = useMemo(() => guestApi(credential), [credential]);
   const webApp = useTelegram();
+  const scope = promoterOnly ? '?scope=promoter' : '';
   const path = guestInvitationRoot + '/staff/clubs/' + clubId;
-  const [data, setData] = useState<StaffInvitations>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<IssuedInvitation>();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
-  const [reload, setReload] = useState(0);
   const [nightId, setNightId] = useState('');
   const [name, setName] = useState('');
   const [conditions, setConditions] = useState('');
@@ -43,18 +45,19 @@ export function GuestInvitationStaff({ clubId, credential }: { clubId: string; c
   const staffId = webApp.initDataUnsafe?.user?.id;
   const closeScanner = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const options = search
-      ? { method: 'POST' as const, data: { query: search }, signal: controller.signal }
-      : { signal: controller.signal };
-    setError('');
-    void request<StaffInvitations>(path + (search ? '/search' : ''), options).then(
-      (value) => { if (!controller.signal.aborted) setData(value); },
-      (reason) => { if (!controller.signal.aborted) setError(invitationError(reason)); },
-    );
-    return () => controller.abort();
-  }, [path, request, search, reload]);
+  const remote = useRemote<StaffInvitations>(credential, path + (search ? '/search' : '') + scope,
+    search ? { query: search } : undefined, {
+      retainOnFailure: true,
+      retainOnForeground: true,
+      onError: (reason) => {
+        if (authorityLost(reason)) {
+          setCreated(undefined);
+          setNotice('');
+        }
+      },
+    });
+  const data = remote.data;
+  const refresh = remote.refresh;
   useEffect(() => () => closeScanner.current?.(), []);
 
   const command = useCallback(async (url: string, body: object, label: string, onResult?: (result: IssuedInvitation) => void) => {
@@ -69,11 +72,11 @@ export function GuestInvitationStaff({ clubId, credential }: { clubId: string; c
         ? await commandStorageKey(clubId, staffId, url, body)
         : undefined;
       const key = storageKey && pendingInvitationCommand(storageKey, pending.current);
-      const result = await request<IssuedInvitation | GuestInvitationCard>(path + url, { method: 'POST', data: body, key });
+      const result = await request<IssuedInvitation | GuestInvitationCard>(path + url + scope, { method: 'POST', data: body, key });
       if (storageKey) completeInvitationCommand(storageKey, pending.current);
       if ('invitation' in result) onResult?.(result);
       setNotice('status' in result && result.status === 'CORRECTED' ? 'Прежняя отметка входа отменена.' : label);
-      setReload((value) => value + 1);
+      refresh();
     } catch (reason) {
       const status = errorStatus(reason);
       if (storageKey && (status === 400 || status === 409)) completeInvitationCommand(storageKey, pending.current);
@@ -82,7 +85,7 @@ export function GuestInvitationStaff({ clubId, credential }: { clubId: string; c
       actionLock.current = false;
       setBusy(false);
     }
-  }, [clubId, path, request, staffId]);
+  }, [clubId, path, refresh, request, scope, staffId]);
 
   function scan() {
     closeScanner.current?.();
@@ -127,7 +130,8 @@ export function GuestInvitationStaff({ clubId, credential }: { clubId: string; c
 
   return <section className="ob-card po-card">
     <h2>Персональные приглашения</h2>
-    {error && <p role="alert">{error}{' '}<button className="ob-button" onClick={() => setReload((value) => value + 1)}>Обновить</button></p>}
+    <RemoteState {...remote} />
+    {error && <p role="alert">{error}{' '}<button className="ob-button" onClick={refresh}>Обновить</button></p>}
     {notice && <p role="status">{notice}</p>}
     {created?.link && <div className="ob-card">
       <label className="ob-field">Персональная ссылка <input readOnly value={created.link} onFocus={(event) => event.currentTarget.select()} /></label>
@@ -159,7 +163,7 @@ export function GuestInvitationStaff({ clubId, credential }: { clubId: string; c
       </>}
       <button className="ob-button" disabled={busy} type="submit">Создать приглашение</button>
     </form> : <p>Приглашение можно создать после подготовки клубной ночи.</p>)}
-    {data && <form className="ob-fields" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); setReload((value) => value + 1); }}>
+    {data && <form className="ob-fields" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); refresh(); }}>
       <label className="ob-field">Поиск по ФИО <input maxLength={160} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <button className="ob-button" type="submit">Найти</button>
     </form>}

@@ -1,3 +1,4 @@
+import { PromoterCabinet, PROMOTER_BOOKING_PERMISSION } from './PromoterCabinet';
 import { ClubGuestProgramStaff } from './ClubGuestProgramStaff';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRemote } from './onboarding.hooks';
@@ -404,6 +405,7 @@ function Cabinet({
   };
   const [preparation, setPreparation] = useState<PreparationView>();
   const [profile, setProfile] = useState<ClubProfile>();
+  const [promoterOpen, setPromoterOpen] = useState(false);
   const [guestProgramOpen, setGuestProgramOpen] = useState(false);
   const [financeShiftOpen, setFinanceShiftOpen] = useState(false);
   const [showcaseOpen, setShowcaseOpen] = useState(false);
@@ -446,7 +448,7 @@ function Cabinet({
   const businessRole = profile?.businessRole;
   const clubManager = businessRole === 'CLUB_MANAGER';
   const floorManager = businessRole === 'FLOOR_MANAGER';
-  const limitedStaff = businessRole === 'PROMOTER' || businessRole === 'ENTRANCE_MANAGER' || businessRole === 'FINANCE_MANAGER';
+  const limitedStaff = businessRole === 'ENTRANCE_MANAGER' || businessRole === 'FINANCE_MANAGER';
   const permits = (permission: string) => profile?.permissions.includes('client.club.operations.' + permission);
   const floorSettings = profile?.permissions.some((permission) => [
     'client.club.profile.write', 'client.club.layout.write', 'client.club.calendar.write',
@@ -471,6 +473,14 @@ function Cabinet({
   const trackTableBack = useCallback((handler?: () => void) => { tableBack.current = handler; }, []);
   const managementEntry = clubManager || businessRole === 'BUSINESS_OWNER' || floorSettings;
   const programPermissions = profile?.guestProgramPermissions ?? [];
+  const promoterEntry = profile?.promoterAssigned && (mode === 'overview' || mode === 'choice');
+  const openPromoter = () => { if (canLeave()) setPromoterOpen(true); };
+  if (profile && (businessRole === 'PROMOTER' || (promoterEntry && promoterOpen))) {
+    return <PromoterCabinet key={id + ':' + profile.permissions.includes(PROMOTER_BOOKING_PERMISSION)} credential={credential} profile={profile}
+      leave={promoterOpen ? () => setPromoterOpen(false) : leaveClub ?? back}
+      backLabel={promoterOpen ? 'Назад к клубу' : undefined}
+      reportPending={trackPending} reportDirty={trackDirty} />;
+  }
   const managesFinanceShift = profile?.permissions.includes('client.club.finance.shift.manage');
   if (profile && (mode === 'overview' || mode === 'choice') && managesFinanceShift &&
       (businessRole === 'FINANCE_MANAGER' || financeShiftOpen || !permits('read'))) {
@@ -482,6 +492,7 @@ function Cabinet({
     const backLabel = financeShiftOpen ? 'Назад к клубу' : 'Другие кабинеты';
     return <Shell compact title="Финансовая смена" backDisabled={pending}
       back={leaveFinanceShift} backLabel={backLabel}>
+      {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
       <FinanceShiftWorkspace key={id} credential={credential} clubId={id} clubName={profile.name}
         back={leaveFinanceShift} backLabel={backLabel} backDisabled={pending}
         reportDirty={trackDirty} reportPending={trackPending} />
@@ -495,6 +506,7 @@ function Cabinet({
   }
   if (profile && (mode === 'overview' || mode === 'choice') && permits('read')) {
     const menu = [
+      ...(promoterEntry ? [{ label: 'Кабинет промоутера', run: openPromoter }] : []),
       ...(managesFinanceShift ? [{ label: 'Финансовая смена', run: () => { if (canLeave()) setFinanceShiftOpen(true); } }] : []),
       ...(!managementEntry && permits('team.manage') ? [{ label: 'Команда клуба', run: () => safeOpen('managers') }] : []),
       ...(!managementEntry && permits('analytics.read') ? [{ label: 'Операционные показатели', run: () => safeOpen('operational-reports') }] : []),
@@ -592,6 +604,7 @@ function Cabinet({
           </div>
           {(mode === 'overview' || mode === 'choice') && (
             <>
+              {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
               {mode === 'choice' && !businessRole && preparation?.canManage && (
                 <p className="po-notice">
                   {preparation.published

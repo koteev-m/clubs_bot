@@ -112,6 +112,11 @@ private fun Route.clientApplicationEndpoints(api: OnboardingHttp) {
 }
 
 private fun Route.clubOperationsEndpoints(api: OnboardingHttp) {
+    get("/clubs/{id}/promoter") { api.read(call, OnboardingRead.PROMOTER_WORKSPACE_GET, "id") }
+    get("/clubs/{id}/promoter/nights/{nightId}") {
+        api.read(call, OnboardingRead.PROMOTER_WORKSPACE_GET, "id", pathIds = listOf("nightId"))
+    }
+    post("/clubs/{id}/promoter/bookings") { api.mutate(call, OnboardingMutation.PROMOTER_BOOKING_CREATE, "id") }
     get("/clubs/{id}/operations") { api.read(call, OnboardingRead.CLUB_OPERATIONS_GET, "id") }
     get("/clubs/{id}/operations/nights/{nightId}") {
         api.read(call, OnboardingRead.CLUB_OPERATIONS_GET, "id", pathIds = listOf("nightId"))

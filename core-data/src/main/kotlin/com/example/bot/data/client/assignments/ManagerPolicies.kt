@@ -2,6 +2,7 @@ package com.example.bot.data.client.assignments
 
 import com.example.bot.data.client.onboarding.DbRow
 import com.example.bot.data.client.onboarding.OnboardingSession
+import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.client.onboarding.READ_CLUB
 import com.example.bot.data.client.onboarding.READ_FINANCE
 import com.example.bot.data.client.onboarding.READ_MODULES
@@ -26,6 +27,20 @@ internal val subordinateStaffRoles =
 internal val managerDelegationPolicies =
     setOf(WRITE_PROFILE, WRITE_LAYOUT, WRITE_CALENDAR, CREATE_OPERATIONAL_NIGHT, WRITE_BOOKING_RULES)
         .associateWith { DelegationPolicy(it, 1) }
+
+internal const val PROMOTER_BOOKING = "client.club.promoter.booking"
+internal val promoterBookingDelegation =
+    DelegationPolicy(PROMOTER_BOOKING, 1, readOverride = READ_CLUB, authorityOverride = MANAGE_OPERATIONS_TEAM)
+
+internal fun delegationPolicy(
+    role: String?,
+    permission: String?,
+): DelegationPolicy? =
+    when (role) {
+        StaffRole.PROMOTER.name -> promoterBookingDelegation.takeIf { it.permission == permission }
+        StaffRole.FLOOR_MANAGER.name -> managerDelegationPolicies[permission]
+        else -> null
+    }
 
 private val floorOperations =
     setOf(
@@ -185,10 +200,13 @@ internal fun OnboardingSession.managerPermissions(
         val sources = managerSources(clientId, clubId)
         buildSet {
             sources.forEach { addAll(managerSourcePermissions(it)) }
-            val floor = sources.singleOrNull { it["role_code"] == StaffRole.FLOOR_MANAGER.name }
-            if (floor != null) {
-                liveManagerDelegations(floor).forEach { delegation ->
-                    addAll(managerDelegationPolicies.getValue(checkNotNull(delegation["permission_code"])).permissions)
+            sources.filter { it["role_code"] in delegationRecipientRoles }.forEach { recipient ->
+                liveManagerDelegations(recipient).forEach { delegation ->
+                    addAll(
+                        checkNotNull(
+                            delegationPolicy(recipient["role_code"], delegation["permission_code"]),
+                        ).permissions,
+                    )
                 }
             }
         }
@@ -211,6 +229,11 @@ internal fun OnboardingSession.managerSourcePermissions(row: DbRow): Set<String>
     }
 }
 
+private val delegationRecipientRoles = setOf(StaffRole.FLOOR_MANAGER.name, StaffRole.PROMOTER.name)
+
+internal fun OnboardingSql.promoterBookingRegistered(): Boolean =
+    row("SELECT 1 AS present FROM permissions WHERE code=?", PROMOTER_BOOKING) != null
+
 internal fun OnboardingSession.liveManagerDelegations(floor: DbRow): List<DbRow> {
     if (!sql.clubManagerOperationsAmendmentPresent) return emptyList()
     val client = floor.long("client_id")
@@ -230,7 +253,7 @@ internal fun OnboardingSession.liveManagerDelegations(floor: DbRow): List<DbRow>
             floor.long("admission_epoch"),
             now,
         ).filter { row ->
-            val policy = managerDelegationPolicies[row["permission_code"]]
+            val policy = delegationPolicy(floor["role_code"], row["permission_code"])
             val issuer =
                 managerSources(client, club, row.long("issuer_user_id")).singleOrNull {
                     it["id"] == row["issuer_assignment_id"] &&
@@ -240,7 +263,14 @@ internal fun OnboardingSession.liveManagerDelegations(floor: DbRow): List<DbRow>
             policy != null &&
                 policy.reference == row.policy() &&
                 issuer != null &&
-                managerSourcePermissions(issuer).containsAll(policy.permissions + policy.authority)
+                managerSourcePermissions(issuer).let { permissions ->
+                    policy.authority in permissions &&
+                        if (policy == promoterBookingDelegation) {
+                            sql.promoterBookingRegistered()
+                        } else {
+                            permissions.containsAll(policy.permissions)
+                        }
+                }
         }
 }
 

@@ -27,7 +27,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.sql.DataSource
@@ -68,6 +67,7 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "99"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "100"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "101"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "102"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             clock.time = start.plusSeconds(30)
             val maintenance = ClientWorkingNightMaintenance(source, clock)
@@ -598,32 +598,6 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
         assertTrue(stalePreflight.listOpenNights(clientClub).isEmpty())
         assertTrue(stalePreflight.listFreeTables(clientClub, start).isEmpty())
     }
-
-    private fun calendarChange(
-        calendar: JsonObject,
-        start: Instant,
-        end: Instant,
-        zone: ZoneId,
-    ): JsonObject {
-        val from = start.atZone(zone)
-        val to = end.atZone(zone)
-        val format = DateTimeFormatter.ofPattern("HH:mm")
-        val exception =
-            JsonObject(
-                obj(
-                    "date" to from.toLocalDate().toString(),
-                    "mode" to "open",
-                    "open" to format.format(from),
-                    "close" to format.format(to),
-                ) + ("nextDay" to JsonPrimitive(from.toLocalDate() != to.toLocalDate())),
-            )
-        return JsonObject(
-            obj("expectedVersion" to calendar.string("version"), "timezone" to zone.id) +
-                ("weekly" to JsonArray(emptyList())) +
-                ("holidays" to JsonArray(emptyList())) +
-                ("exceptions" to JsonArray(listOf(exception))),
-        )
-    }
 }
 
 @Tag("it")
@@ -703,14 +677,4 @@ class ClubTableCapacityPostgresIT : ClubTableCapacityRoutesTest() {
         target: String?,
         block: (DataSource) -> Unit,
     ) = withClientManagerPostgres(target, block)
-}
-
-private class DeskClock : Clock() {
-    @Volatile var time: Instant = Instant.now().plusSeconds(30)
-
-    override fun instant() = time
-
-    override fun getZone(): ZoneId = ZoneOffset.UTC
-
-    override fun withZone(zone: ZoneId): Clock = Clock.fixed(time, zone)
 }
