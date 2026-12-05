@@ -56,6 +56,19 @@
 .cse-icon { display: inline-grid; place-items: center; min-width: 44px; }
 .cse-icon svg { width: 18px; height: 18px; }
 .cse-image-missing { display: grid; place-items: center; background: var(--nc-tint); color: var(--nc-muted); }
+.cse-upload-results { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.cse-upload-results li { display: grid; gap: 4px; border-inline-start: 2px solid var(--nc-line); padding-inline-start: 8px; min-width: 0; }
+.cse-upload-results p { overflow-wrap: anywhere; }
+.cse-upload-results li > button { justify-self: start; }
+.cse-recovery-bar {
+  position: sticky;
+  bottom: var(--tg-content-safe-area-inset-bottom, 0px);
+  z-index: 1;
+  padding: 6px;
+  background: var(--nc-card);
+  border: 1px solid var(--nc-line);
+  border-radius: var(--nc-control-radius);
+}
 
 .cse-dialog {
   width: min(100%, 500px); max-width: 100%; max-height: 92dvh;

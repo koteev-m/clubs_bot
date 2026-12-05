@@ -1,10 +1,10 @@
 import type { ClientAuthorityFailure } from './onboarding.api';
 import { invitationRole, invitationScope } from './InvitationDelivery';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useInitData } from '../auth/hooks/useInitData';
 import { FilePickerSession } from '../../shared/ui/FilePickerInput';
 import NewClub, { blankNewVenue } from './NewClub';
-import { authorityLost, endWorkingSession, trackWorkingActivity } from './onboarding.api';
+import { authorityLost, bindClientSession, endWorkingSession, trackWorkingActivity } from './onboarding.api';
 import ClubProfile from './ClubProfile';
 import ClubCabinet from './ClubCabinet';
 import type { WorkspaceLocation } from './ClubNightWorkspaceViews';
@@ -170,9 +170,9 @@ export default function ClientAccess({
   invitationKind?: InvitationKind | null;
   onTokenConsumed?: () => void;
 }) {
-  const { initData, restoring = false, isCredentialCurrent } = useInitData();
+  const { initData, restoring = false, recoverable, isCredentialCurrent, retryAuthorization, closeMiniApp } = useInitData({ clientRecovery: true });
   const lastCredential = useRef(initData);
-  if (initData || (!document.hidden && !restoring)) lastCredential.current = initData;
+  if (initData || (!document.hidden && !restoring && !recoverable)) lastCredential.current = initData;
   const [denied, setDenied] = useState<ClientAuthorityFailure>();
   useEffect(() => {
     const lost = (event: Event) => {
@@ -183,6 +183,16 @@ export default function ClientAccess({
     return () => window.removeEventListener('client-authority-lost', lost);
   }, []);
   const credential = initData || lastCredential.current;
+  const previousInitData = useRef(initData);
+  useLayoutEffect(() => {
+    if (credential && typeof isCredentialCurrent === 'function') {
+      return bindClientSession(credential, () => isCredentialCurrent(credential));
+    }
+  }, [credential, isCredentialCurrent]);
+  useEffect(() => {
+    if (!previousInitData.current && initData) window.dispatchEvent(new Event('client-session-resumed'));
+    previousInitData.current = initData;
+  }, [initData]);
   useEffect(() => trackWorkingActivity(credential), [credential]);
   useEffect(() => scrubClientLaunchUrl(), []);
   if (denied && denied.credential === credential) {
@@ -193,6 +203,7 @@ export default function ClientAccess({
         <p>{expired
           ? 'Откройте мини-приложение заново из Telegram.'
           : 'Рабочие назначения больше недоступны. Обратитесь к управляющему.'}</p>
+        <button className="ob-button" type="button" onClick={closeMiniApp}>Закрыть мини-приложение</button>
       </Shell>
     );
   }
@@ -200,11 +211,21 @@ export default function ClientAccess({
     return (
       <Shell title="Нужна авторизация в Telegram">
         <p>Откройте мини-приложение заново из Telegram.</p>
+        <button className="ob-button" type="button" onClick={retryAuthorization}>Проверить доступ снова</button>
+        <button className="ob-button" type="button" onClick={closeMiniApp}>Закрыть мини-приложение</button>
       </Shell>
     );
   return (
     <>
-      {!initData && restoring && <p role="status" aria-busy="true">Восстанавливаем доступ к кабинету…</p>}
+      {!initData && <div className="platform-owner client-cabinet" lang="ru">
+        <main className="po-main">
+          <p role="status" aria-busy={restoring}>{restoring
+            ? 'Восстанавливаем доступ к кабинету…'
+            : 'Telegram пока не вернул доступ. Несохранённые изменения остаются в этом окне.'}</p>
+          <button className="ob-button" type="button" onClick={retryAuthorization}>Проверить доступ снова</button>
+          <button className="ob-button" type="button" onClick={closeMiniApp}>Закрыть мини-приложение</button>
+        </main>
+      </div>}
       <div hidden={!initData}>
         <FilePickerSession.Provider value={{ ready: Boolean(initData), isCurrent: () => isCredentialCurrent(credential) }}>
           <ClientWorkspace

@@ -63,17 +63,17 @@ export async function resolveCabinet(
 }
 
 export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {}) {
-  const { initData, refreshEpoch = 0, restoring = false } = useInitData();
+  const { initData, refreshEpoch = 0, restoring = false, recoverable, retryAuthorization, closeMiniApp } = useInitData({ clientRecovery: true });
   const lastCredential = useRef("");
   const lastAuthorized = useRef<{
     subject: string;
     destination: Destination;
   }>();
-  if (initData || (!document.hidden && !restoring)) lastCredential.current = initData;
   const [attempt, setAttempt] = useState(0);
   const mountedCredential = useRef("");
   const workspaceMemory = useRef(new Map<string, WorkspaceLocation>());
   const [mounted, setMounted] = useState<CabinetDestination & { credential: string }>();
+  if (initData || (!document.hidden && !restoring && !(recoverable && mounted?.destination === "client"))) lastCredential.current = initData;
   const [access, setAccess] = useState({
     credential: "",
     epoch: -1,
@@ -193,8 +193,11 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
                   : "Не удалось проверить доступ"}
           </h1>
           {(status === "unauthorized" || status === "expired") && (
-            <p>Откройте мини-приложение заново из Telegram.</p>
+            <p>{status === "unauthorized" && current?.destination === "client"
+              ? "Telegram пока не вернул доступ. Несохранённые изменения остаются в этом окне."
+              : "Откройте мини-приложение заново из Telegram."}</p>
           )}
+          {status === "unauthorized" && <button type="button" onClick={retryAuthorization}>Проверить доступ снова</button>}
           {status === "revoked" && <p>В рабочем кабинете больше нет доступных назначений.</p>}
           {status === "error" && (
             <>
@@ -204,6 +207,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
               </button>
             </>
           )}
+          <button type="button" onClick={closeMiniApp}>Закрыть мини-приложение</button>
         </main>
       )}
     </>

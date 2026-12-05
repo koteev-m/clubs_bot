@@ -260,7 +260,7 @@ test('club image pickers survive foreground reads and retry the same file', asyn
     window.dispatchEvent(new Event('focus'));
   });
   await expect(page.getByRole('textbox', { name: /Описание изображения · Обложка/ })).toBeVisible();
-  const photo = page.getByLabel('Добавить фотографию', { exact: false });
+  const photo = page.getByLabel('Добавить фотографии');
   await photo.setInputFiles(file);
   await expect(page.getByRole('textbox', { name: /Описание изображения · Фото 1/ })).toBeVisible();
   releaseRead();
@@ -284,6 +284,193 @@ test('club image pickers survive foreground reads and retry the same file', asyn
   await expect(page.getByRole('textbox', { name: /Описание изображения · Афиша/ })).toBeVisible();
   expect(new Set(uploads).size).toBe(5);
   expect(errors).toEqual([]);
+});
+
+test('gallery reports every file and recovers a lost upload or save without duplicating writes', async ({ page }) => {
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch.bind(window);
+    const evidence: string[] = [];
+    Object.assign(window, { galleryUploadHashes: evidence });
+    window.fetch = async (input, init) => {
+      if (String(input).endsWith('/showcase/upload') && init?.body instanceof FormData) {
+        const file = init.body.get('file');
+        if (file instanceof File) {
+          const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+          evidence.push(Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join(''));
+        }
+      }
+      return originalFetch(input, init);
+    };
+  });
+  const root = '/api/client/clubs/9/showcase';
+  const club = { id: '9', clientId: '7', name: 'Контур', timezone: 'Europe/Moscow',
+    permissions: ['client.club.read', 'client.club.profile.write'] };
+  const source = await readFile(new URL('../prototypes/guest-showcase/media/room.webp', import.meta.url));
+  type Photo = { assetId: string; alt: string; focusX: number; focusY: number };
+  let saved: { photos: Photo[] } = { photos: [] };
+  let version = 1;
+  let saveRequests = 0;
+  let failPreview = true;
+  let showcaseUnavailable = false;
+  let holdConfirmation = false;
+  let waitingConfirmation = false;
+  let releaseConfirmation = () => {};
+  const confirmationGate = new Promise<void>((resolve) => { releaseConfirmation = resolve; });
+  const attempts: string[] = [];
+  const stored = new Map<string, ReturnType<typeof uploaded>>();
+  function uploaded(id: string) {
+    return {
+      assetId: id,
+      preview: { url: root + '/assets/' + id + '/preview', width: 800, height: 560 },
+      full: { url: root + '/assets/' + id + '/full', width: 800, height: 560 },
+    };
+  }
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith('/profile')) return route.fulfill({ json: club });
+    if (pathname === root) {
+      if (showcaseUnavailable) return route.fulfill({ status: 404, json: { code: 'not_found' } });
+      const snapshot = {
+        club, version: String(version), publishedVersion: null, draft: saved,
+        assets: Object.fromEntries(saved.photos.map((photo) => [photo.assetId, stored.get(photo.assetId)])),
+      };
+      if (holdConfirmation) {
+        holdConfirmation = false;
+        waitingConfirmation = true;
+        await confirmationGate;
+      }
+      return route.fulfill({ json: snapshot });
+    }
+    if (pathname === root + '/upload') {
+      const key = request.headers()['idempotency-key'];
+      attempts.push(key);
+      if (attempts.length === 4 || attempts.length === 8) return route.abort('connectionreset');
+      if (attempts.length === 9) return route.fulfill({ status: 409, json: { code: 'showcase_quota_exceeded' } });
+      const asset = stored.get(key) ?? uploaded(key);
+      stored.set(key, asset);
+      if (attempts.length === 2) return route.abort('connectionreset');
+      return route.fulfill({ json: asset });
+    }
+    if (pathname === root + '/draft') {
+      saveRequests++;
+      saved = request.postDataJSON().draft;
+      version++;
+      return route.abort('connectionreset');
+    }
+    if (pathname.includes('/assets/')) {
+      if (failPreview && pathname.includes(attempts[0])) return route.abort('connectionreset');
+      return route.fulfill({ contentType: 'image/png', body: png });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  const open = async () => {
+    await page.goto('/app?mode=client&screen=management&resource=9#' + launch);
+    await page.getByRole('button', { name: /Оформление клуба/ }).click();
+  };
+  await open();
+  const gallery = page.getByRole('region', { name: 'Фотографии клуба' });
+  const picker = gallery.locator('input[type=file]');
+  await expect(picker).toHaveAttribute('multiple', '');
+  const [jpgData, pngData] = await page.evaluate(async (raw) => {
+    const img = new Image();
+    img.src = 'data:image/webp;base64,' + raw;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 560;
+    canvas.getContext('2d')!.drawImage(img, 0, 0, 800, 560);
+    return [canvas.toDataURL('image/jpeg', .87), canvas.toDataURL('image/png')];
+  }, source.toString('base64'));
+  const jpeg = Buffer.from(jpgData.split(',')[1], 'base64');
+  const png = Buffer.from(pngData.split(',')[1], 'base64');
+  const jpg = (name: string) => ({ name: name + '.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+  await picker.setInputFiles(jpg('первое'));
+  await expect(gallery.getByText(/первое.jpg · Файл загружен/)).toBeVisible();
+  const retryThumbnail = gallery.getByRole('button', { name: 'Повторить загрузку миниатюры' });
+  await expect(retryThumbnail).toBeVisible();
+  failPreview = false;
+  await retryThumbnail.click();
+  await expect(gallery.locator('img.gs-photo')).toHaveCount(1);
+  expect(attempts).toHaveLength(1);
+
+  await picker.setInputFiles([
+    { name: 'зал.png', mimeType: 'image/png', buffer: png },
+    { name: 'повреждённый.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('test') },
+    jpg('танцпол'), jpg('стойка'), jpg('свет'), jpg('лишнее'),
+  ]);
+  const retry = gallery.getByRole('button', { name: 'Повторить ту же загрузку' });
+  await expect(retry).toBeVisible();
+  expect(stored.size).toBe(2);
+  await retry.click();
+  await expect(gallery.getByText(/танцпол.jpg · Ответ сервера не получен/)).toBeVisible();
+  expect(stored.size).toBe(2);
+  await retry.click();
+  await expect(gallery.getByText(/свет.jpg · Файл загружен/)).toBeVisible();
+  await expect(gallery.getByText(/повреждённый.jpg · Не удалось загрузить/)).toBeVisible();
+  await expect(gallery.getByText(/лишнее.jpg · Не отправлен/)).toBeVisible();
+  expect(attempts[1]).toBe(attempts[2]);
+  expect(attempts[3]).toBe(attempts[4]);
+  const payloads = await page.evaluate(() => (window as Window & { galleryUploadHashes?: string[] }).galleryUploadHashes);
+  expect(payloads).toHaveLength(attempts.length);
+  expect(payloads?.[1]).toBe(payloads?.[2]);
+  expect(payloads?.[3]).toBe(payloads?.[4]);
+  expect(stored.size).toBe(5);
+  const lastPhoto = attempts.at(-1);
+  await picker.setInputFiles(jpg('сверх квоты'));
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(gallery.getByText(/Хранилище клуба заполнено/)).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(attempts[7]).toBe(attempts[8]);
+  expect(stored.size).toBe(5);
+  await gallery.getByRole('textbox', { name: 'Описание изображения · Фото 5' }).fill('Последний кадр');
+  const nativeVisibility = (visible: boolean) => page.evaluate((active) => {
+    const telegram = window.Telegram as unknown as { WebView: { receiveEvent(type: string, data: object): void } };
+    telegram.WebView.receiveEvent('visibility_changed', { is_visible: active });
+  }, visible);
+  await nativeVisibility(false);
+  await expect(gallery).toBeHidden();
+  await nativeVisibility(true);
+  await expect(gallery.getByRole('textbox', { name: 'Описание изображения · Фото 5' })).toHaveValue('Последний кадр');
+  await gallery.getByRole('button', { name: 'Поднять: Фото 5' }).click();
+  await page.getByRole('button', { name: 'Сохранить черновик' }).click();
+  await page.getByRole('button', { name: 'Проверить состояние' }).click();
+  await expect(page.getByText('Черновик сохранён', { exact: true })).toBeVisible();
+  expect(saveRequests).toBe(1);
+  expect(saved.photos[3].assetId).toBe(lastPhoto);
+  await page.goto('about:blank');
+  await open();
+  await expect(gallery.locator('img.gs-photo')).toHaveCount(5);
+  await expect(gallery.getByRole('textbox', { name: 'Описание изображения · Фото 4' })).toHaveValue('Последний кадр');
+  expect(saveRequests).toBe(1);
+
+  await picker.setInputFiles(jpg('шестое'));
+  await expect(gallery.locator('img.gs-photo')).toHaveCount(6);
+  await page.getByRole('button', { name: 'Сохранить черновик' }).click();
+  holdConfirmation = true;
+  await page.getByRole('button', { name: 'Проверить состояние' }).click();
+  await expect.poll(() => waitingConfirmation).toBe(true);
+  expect(saved.photos).toHaveLength(6);
+  saved = { photos: saved.photos.slice(0, -1) };
+  version++;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Черновик изменён в другом сеансе.', { exact: true })).toBeVisible();
+  releaseConfirmation();
+  await expect(page.getByText('Черновик изменился в другом сеансе. Проверьте актуальную версию.')).toBeVisible();
+  await expect(page.getByText('Черновик сохранён', { exact: true })).toHaveCount(0);
+  await expect(gallery.locator('img.gs-photo')).toHaveCount(6);
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Открыть актуальную версию' }).click();
+  await page.getByLabel('Отображение логотипа').selectOption('WORDMARK');
+  await page.getByRole('button', { name: 'Сохранить черновик' }).click();
+  showcaseUnavailable = true;
+  await page.getByRole('button', { name: 'Проверить состояние' }).click();
+  await expect(page.getByText('Доступ утрачен или запись недоступна. Вернитесь в кабинет и обновите данные.')).toBeVisible();
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Оформление клуба/ })).toBeVisible();
+  expect(saveRequests).toBe(3);
 });
 
 for (const theme of ['light', 'dark'] as const) {

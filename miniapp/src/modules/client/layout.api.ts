@@ -1,4 +1,5 @@
 import type { DepositRule } from '../../shared/bookingDeposit';
+import { assertClientSession } from './onboarding.api';
 import { commandKey } from '../../shared/api/commandKey';
 import { AdminApiError } from '../admin/api/admin.api';
 import {
@@ -153,6 +154,7 @@ export function createClientLayoutApi(
     if (lifetime.signal.aborted || external?.aborted) controller.abort();
     const timeout = window.setTimeout(abort, 15000);
     try {
+      assertClientSession(credential);
       const response = await fetch(path, {
         ...options,
         headers: {

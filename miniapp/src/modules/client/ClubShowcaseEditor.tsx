@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Eye } from 'lucide-react';
-import { CommandState, Field, Shell, useUnsavedChanges } from './OnboardingShared';
+import { CommandState, Field, Shell, useTelegramClosingConfirmation, useUnsavedChanges } from './OnboardingShared';
 import { authorityLost, errorMessage, OnboardingError } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { dateLabel, nightTitle, validCalendarView, type CalendarView } from './calendar';
@@ -9,12 +9,11 @@ import ClubShowcasePreview, { showcaseNightInterval } from './ClubShowcasePrevie
 import ClubShowcaseExample from './ClubShowcaseExample';
 import {
   canonicalDraft, checkShowcaseSnapshot, maxShowcasePhotos, newShowcaseRef,
-  showcaseErrorMessage, validShowcaseUpload,
-  type ShowcaseAsset, type ShowcaseDraft, type ShowcaseRef, type ShowcaseSnapshot, type ShowcaseUpload,
+  showcaseErrorMessage,
+  type ShowcaseAsset, type ShowcaseDraft, type ShowcaseRef, type ShowcaseSnapshot,
 } from './clubShowcase.types';
-import { prepareShowcaseImage } from './showcaseImagePreparation';
-import { fileUploadPaused, useFileUploadReady } from '../../shared/ui/FilePickerInput';
-import { useClubRequestScope } from './clubRequestScope';
+import { useFileUploadReady } from '../../shared/ui/FilePickerInput';
+import { useShowcaseUploads, type UploadTarget } from './useShowcaseUploads';
 import './club-showcase-editor.css';
 
 interface Props {
@@ -46,6 +45,11 @@ function hasLocalChanges(state: EditorState, night: boolean): boolean {
   return JSON.stringify(canonicalDraft(state.base.draft, night)) !== JSON.stringify(canonicalDraft(state.draft, night));
 }
 
+function isOlderSnapshot(snapshot: ShowcaseSnapshot, latest: ShowcaseSnapshot) {
+  return BigInt(snapshot.version) < BigInt(latest.version) ||
+    BigInt(snapshot.publishedVersion ?? 0) < BigInt(latest.publishedVersion ?? 0);
+}
+
 function Editor({ credential, clubId, nightId, businessDate, back, openNight, reportDirty, reportPending }: Props & {
   nightId?: string;
   businessDate?: string;
@@ -55,31 +59,38 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   const night = Boolean(nightId);
   const [editor, setEditor] = useState<EditorState>();
   const [uploaded, setUploaded] = useState<Record<string, ShowcaseAsset>>({});
-  const [preparing, setPreparing] = useState(false);
-  const preparation = useRef<AbortController>();
-  useEffect(() => () => preparation.current?.abort(), []);
-  const [uploadError, setUploadError] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState(false);
   const [example, showExample] = useState(false);
   const [notice, setNotice] = useState('');
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
+  const editorSurface = useRef<HTMLDivElement>(null);
+  const latestSnapshot = useRef<ShowcaseSnapshot>();
+  const pendingDraft = useRef<{ version: string; draft: ShowcaseDraft }>();
   const uploadReady = useFileUploadReady();
-  const scope = useClubRequestScope();
-  const command = useCommand<ShowcaseSnapshot | ShowcaseUpload>(credential, {
-    canSend: (body) => !(body instanceof FormData) || uploadReady(),
+  const command = useCommand<ShowcaseSnapshot>(credential, {
+    canSend: uploadReady,
+    preserveUnknownOnRetryFailure: true,
+  });
+  const uploads = useShowcaseUploads(credential, path, command.blocked, (target, asset) => {
+    setUploaded((previous) => ({ ...previous, [asset.assetId]: asset }));
+    const reference = newShowcaseRef(asset.assetId);
+    update((draft) => target === 'photos'
+      ? { ...draft, photos: [...draft.photos, reference] }
+      : { ...draft, [target]: reference });
   });
 
   function receive(snapshot: ShowcaseSnapshot, replaceDraft: boolean) {
     checkShowcaseSnapshot(snapshot, nightId);
+    if (latestSnapshot.current && isOlderSnapshot(snapshot, latestSnapshot.current)) return false;
+    latestSnapshot.current = snapshot;
     setEditor((state) => {
-      if (state && (BigInt(snapshot.version) < BigInt(state.current.version) ||
-        BigInt(snapshot.publishedVersion ?? 0) < BigInt(state.current.publishedVersion ?? 0))) return state;
       if (state && !replaceDraft && hasLocalChanges(state, night)) {
         return { ...state, current: snapshot };
       }
       return { base: snapshot, current: snapshot, draft: canonicalDraft(snapshot.draft, night) };
     });
+    return true;
   }
 
   const remote = useRemote<ShowcaseSnapshot>(credential, path, undefined, {
@@ -87,8 +98,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
     onSuccess: (snapshot) => receive(snapshot, false),
     onError: (error) => {
       if (!authorityLost(error)) return;
-      preparation.current?.abort();
-      setPreparing(false);
+      latestSnapshot.current = undefined;
       setEditor(undefined);
       setUploaded({});
       setPreview(false);
@@ -96,8 +106,11 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   });
 
   const locallyDirty = editor ? hasLocalChanges(editor, night) : false;
-  const blocked = command.blocked || preparing;
-  const leave = useUnsavedChanges(locallyDirty || blocked, reportDirty);
+  const denied = authorityLost(command.error) || authorityLost(remote.error);
+  const blocked = !denied && (command.blocked || uploads.blocked);
+  const keepOpen = !denied && (locallyDirty || blocked);
+  const leave = useUnsavedChanges(keepOpen, reportDirty);
+  useTelegramClosingConfirmation(keepOpen);
   useEffect(() => {
     reportPending?.(blocked);
     return () => reportPending?.(false);
@@ -106,14 +119,13 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
     if (confirming) confirmationHeading.current?.focus();
   }, [confirming]);
 
-  const denied = authorityLost(command.error) || authorityLost(remote.error);
   const stale = Boolean(editor && editor.current.version !== editor.base.version);
   // iOS can focus the page before it delivers the file. Keep the native
   // inputs enabled while the background GET revalidates this same editor.
   const disabled = blocked || denied;
   const commandDisabled = disabled || remote.loading || remote.revalidating || Boolean(remote.error);
   const title = night ? 'Оформление ночи' : 'Оформление клуба';
-  const error = remote.error || (!command.unknown && command.error) || undefined;
+  const error = remote.error ?? (denied ? command.error : undefined);
   const backToPrevious = () => {
     if (blocked) return;
     if (confirming) setConfirming(false);
@@ -121,69 +133,92 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   };
 
   function update(change: (draft: ShowcaseDraft) => ShowcaseDraft) {
-    setUploadError('');
     setNotice('');
     setConfirming(false);
     setEditor((state) => state && ({ ...state, draft: change(state.draft) }));
   }
 
-  async function upload(file: File, place: (draft: ShowcaseDraft, reference: ShowcaseRef) => ShowcaseDraft) {
-    if (disabled || stale || preparation.current) return;
-    const controller = new AbortController();
-    const uploadPath = path + '/upload';
-    const ticket = scope?.capture(credential, uploadPath);
-    const untrack = scope?.track(ticket, () => controller.abort());
-    preparation.current = controller;
-    setPreparing(true);
-    setUploadError('');
-    setNotice('');
-    try {
-      const prepared = await prepareShowcaseImage(file, night);
-      if (controller.signal.aborted) return;
-      if (!uploadReady()) throw new Error(fileUploadPaused);
-      const body = new FormData();
-      body.set('file', prepared);
-      command.run(uploadPath, body, (response) => {
-        const asset = response as ShowcaseUpload;
-        if (!validShowcaseUpload(asset, path)) throw new OnboardingError(502, 'invalid_response');
-        setUploaded((previous) => ({ ...previous, [asset.assetId]: asset }));
-        update((draft) => place(draft, newShowcaseRef(asset.assetId)));
-        if (prepared !== file) setNotice('Изображение подготовлено и загружено');
-      });
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setUploadError(error instanceof Error ? error.message : 'Не удалось подготовить изображение. Выберите другой файл.');
-      }
-    } finally {
-      untrack?.();
-      if (preparation.current === controller) {
-        preparation.current = undefined;
-        setPreparing(false);
-      }
-    }
-  }
-
   function save() {
-    if (!editor || commandDisabled || stale || !locallyDirty) return;
+    if (!editor || commandDisabled || stale || !locallyDirty || !uploadReady()) return;
     setNotice('');
+    const intent = { version: editor.base.version, draft: canonicalDraft(editor.draft, night) };
+    pendingDraft.current = intent;
     command.run(path + '/draft', {
-      expectedVersion: editor.base.version,
-      draft: canonicalDraft(editor.draft, night),
+      expectedVersion: intent.version,
+      draft: intent.draft,
     }, (response) => {
-      receive(response as ShowcaseSnapshot, true);
+      const accepted = receive(response, true);
+      pendingDraft.current = undefined;
+      if (!accepted) {
+        setNotice('Черновик изменился в другом сеансе. Проверьте актуальную версию.');
+        return;
+      }
       setUploaded({});
       setNotice('Черновик сохранён');
     });
   }
 
   function publish() {
-    if (!editor || commandDisabled || stale || locallyDirty || !confirming) return;
+    if (!editor || commandDisabled || stale || locallyDirty || !confirming || !uploadReady()) return;
     setConfirming(false);
     setNotice('');
+    pendingDraft.current = undefined;
     command.run(path + '/publish', { expectedVersion: editor.base.version }, (response) => {
-      receive(response as ShowcaseSnapshot, true);
+      receive(response, true);
       setNotice('Оформление опубликовано');
     });
+  }
+
+  function checkDraft() {
+    const intent = pendingDraft.current;
+    if (!intent) return;
+    void command.resolve<ShowcaseSnapshot>(path, (response) => {
+      checkShowcaseSnapshot(response, nightId);
+      const latest = latestSnapshot.current;
+      const snapshot = latest && isOlderSnapshot(response, latest) ? latest : response;
+      if (BigInt(snapshot.version) <= BigInt(intent.version)) {
+        setNotice('Черновик на сервере пока не изменился. Можно повторить ту же операцию.');
+        return false;
+      }
+      pendingDraft.current = undefined;
+      if (JSON.stringify(canonicalDraft(snapshot.draft, night)) !== JSON.stringify(intent.draft)) {
+        receive(snapshot, false);
+        setNotice('Черновик изменился в другом сеансе. Проверьте актуальную версию.');
+        return 'obsolete';
+      }
+      receive(snapshot, true);
+      setUploaded({});
+      setNotice('Черновик сохранён');
+      return true;
+    }, 'GET');
+  }
+
+  function feedback(target: UploadTarget) {
+    const results = uploads.items.filter((item) => item.target === target);
+    if (!results.length) return null;
+    const labels = {
+      queued: 'В очереди', preparing: 'Подготавливаем изображение…', uploading: 'Загружаем файл…',
+      paused: 'Загрузка приостановлена', unknown: 'Ответ сервера не получен. Результат загрузки пока неизвестен.',
+      error: 'Не удалось загрузить', success: 'Файл загружен', skipped: 'Не отправлен: нет свободного места в галерее',
+    };
+    return <ul className="cse-upload-results" aria-label="Результаты загрузки">
+      {results.map((item) => <li key={item.id} tabIndex={-1}
+        data-recovery={['preparing', 'uploading', 'paused', 'unknown'].includes(item.status) || undefined}>
+        <p role={item.status === 'error' || item.status === 'unknown' ? 'alert' : 'status'}>
+          <strong>{item.name}</strong> · {item.status === 'skipped' && item.detail ? item.detail : labels[item.status]}
+          {item.status !== 'skipped' && item.detail && <>. {item.detail}</>}
+        </p>
+        {item.status === 'unknown' && <button type="button" className="ob-button" disabled={uploads.active}
+          onClick={() => void uploads.resume(true)}>Повторить ту же загрузку</button>}
+        {item.status === 'uploading' && <button type="button" className="ob-button"
+          onClick={() => uploads.stopWaiting(item.id)}>Остановить ожидание ответа</button>}
+        {item.status === 'paused' && <div className="cse-actions">
+          <button type="button" className="ob-button" disabled={uploads.active || command.blocked}
+            onClick={() => void uploads.resume()}>Продолжить загрузку</button>
+          <button type="button" className="ob-button" onClick={uploads.cancelWaiting}>Отменить неотправленные файлы</button>
+        </div>}
+      </li>)}
+    </ul>;
   }
 
   function resetToCurrent() {
@@ -196,15 +231,12 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   }
 
   return <Shell title={title} subtitle={editor?.current.club.name} back={backToPrevious} backDisabled={blocked}>
-    <div className="cse-editor">
+    <div className="cse-editor" ref={editorSurface}>
       {remote.loading && <p role="status" aria-busy="true">Загружаем черновик…</p>}
-      {error && <div className="po-notice" role="alert">
+      {Boolean(error) && <div className="po-notice" role="alert">
         <p>{showcaseErrorMessage(error) ?? errorMessage(error)}</p>
-        {!command.blocked && <button type="button" className="ob-button" onClick={remote.refresh}>Обновить данные</button>}
+        {!denied && !command.blocked && <button type="button" className="ob-button" onClick={remote.refresh}>Обновить данные</button>}
       </div>}
-      {preparing && <p role="status" aria-busy="true">Подготавливаем изображение…</p>}
-      {uploadError && <p className="po-notice" role="alert">{uploadError}</p>}
-      {(command.saving || command.unknown) && <CommandState command={command} />}
       {notice && <p className="po-notice" role="status">{notice}</p>}
       {editor && !denied && (() => {
         const { draft, current } = editor;
@@ -215,8 +247,10 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
           asset: draft[key] ? assets[draft[key].assetId] : undefined,
           access,
           update: (reference: ShowcaseRef) => update((state) => ({ ...state, [key]: reference })),
-          upload: (file: File) => upload(file, (state, reference) => ({ ...state, [key]: reference })),
+          upload: (files: File[]) => uploads.enqueue(key, files, 1),
           remove: () => update((state) => ({ ...state, [key]: null })),
+          disabled: disabled || stale,
+          feedback: feedback(key),
         });
         const swap = (from: number, to: number) => update((state) => {
           const photos = [...state.photos];
@@ -241,15 +275,15 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
               <p>Черновик изменён в другом сеансе.</p>
               <button className="ob-button" type="button" disabled={disabled} onClick={resetToCurrent}>Открыть актуальную версию</button>
             </div>}
-            <fieldset disabled={disabled || stale}>
+            <fieldset>
               {night ? <>
                 <Field label="Название ночи">
-                  <input type="text" maxLength={120} value={draft.title ?? ''}
+                  <input type="text" disabled={disabled || stale} maxLength={120} value={draft.title ?? ''}
                     placeholder={current.night?.title || 'Клубная ночь'}
                     onChange={(e) => update((state) => ({ ...state, title: e.target.value }))} />
                 </Field>
                 <Field label="Описание ночи">
-                  <textarea rows={3} maxLength={1000} value={draft.description ?? ''}
+                  <textarea disabled={disabled || stale} rows={3} maxLength={1000} value={draft.description ?? ''}
                     onChange={(e) => update((state) => ({ ...state, description: e.target.value }))} />
                 </Field>
                 <ClubShowcaseAsset label="Афиша" imageClass="gs-preview" crop {...references('poster')} />
@@ -258,7 +292,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                   <ClubShowcaseAsset label="Логотип" imageClass={draft.logoPresentation === 'WORDMARK' ? 'gs-wordmark' : 'gs-logo'}
                     {...references('logo')} />
                   <Field label="Отображение логотипа">
-                    <select value={draft.logoPresentation ?? 'MARK_AND_NAME'} onChange={(event) => {
+                    <select disabled={disabled || stale} value={draft.logoPresentation ?? 'MARK_AND_NAME'} onChange={(event) => {
                       const mode = event.currentTarget.value === 'WORDMARK' ? 'WORDMARK' : 'MARK_AND_NAME';
                       update((state) => ({ ...state, logoPresentation: mode }));
                     }}>
@@ -279,14 +313,19 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                   <p className="po-muted">Постоянная подборка фотографий интерьера и атмосферы. Снимки отдельной вечеринки относятся к фотоотчёту.</p>
                   {draft.photos.map((photo, index) => <ClubShowcaseAsset key={photo.assetId + '-' + index}
                     label={'Фото ' + (index + 1)} imageClass="gs-photo" crop reference={photo} asset={assets[photo.assetId]}
-                    access={access} update={(reference) => update((state) => ({
+                    access={access} disabled={disabled || stale} update={(reference) => update((state) => ({
                       ...state, photos: state.photos.map((item, i) => i === index ? reference : item),
                     }))}
                     up={index > 0 ? () => swap(index, index - 1) : undefined}
                     down={index < draft.photos.length - 1 ? () => swap(index, index + 1) : undefined}
                     remove={() => update((state) => ({ ...state, photos: state.photos.filter((_, i) => i !== index) }))} />)}
-                  {draft.photos.length < maxShowcasePhotos && <ShowcaseUploadField label="Добавить фотографию"
-                    choose={(file) => upload(file, (state, reference) => ({ ...state, photos: [...state.photos, reference] }))} />}
+                  <ShowcaseUploadField label="Добавить фотографии" multiple
+                    disabled={disabled || stale || draft.photos.length >= maxShowcasePhotos}
+                    choose={(files) => uploads.enqueue('photos', files, maxShowcasePhotos - draft.photos.length)} />
+                  {feedback('photos')}
+                  <p role="status" className="po-muted">{locallyDirty
+                    ? 'Изменения оформления ещё не сохранены. Нажмите «Сохранить черновик».'
+                    : 'Галерея соответствует сохранённому черновику.'}</p>
                 </section>
               </>}
             </fieldset>
@@ -296,6 +335,10 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
               </button>
               <button type="button" className="po-primary" disabled={commandDisabled || stale || !locallyDirty} onClick={save}>Сохранить черновик</button>
             </div>
+            {(command.blocked || Boolean(command.error)) && <div data-recovery={command.blocked || undefined} tabIndex={-1}>
+              {command.resolving ? <p role="status" aria-busy="true">Проверяем сохранённый черновик…</p>
+                : <CommandState command={command} refresh={command.unknown && pendingDraft.current ? checkDraft : undefined} />}
+            </div>}
           </section>
           <section className="po-card ob-card cse-section" aria-label="Публикация">
             {confirming ? <>
@@ -321,6 +364,13 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
           }} disabled={disabled} />}
         </>;
       })()}
+      {blocked && !denied && <div className="cse-recovery-bar">
+        <button type="button" className="ob-button" onClick={() => {
+          const status = editorSurface.current?.querySelector<HTMLElement>('[data-recovery]');
+          status?.focus();
+          status?.scrollIntoView({ block: 'center' });
+        }}>{uploads.blocked ? 'К состоянию загрузки' : 'К состоянию операции'}</button>
+      </div>}
     </div>
   </Shell>;
 }
