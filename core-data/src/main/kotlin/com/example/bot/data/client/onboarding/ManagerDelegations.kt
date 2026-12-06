@@ -6,11 +6,12 @@ import com.example.bot.data.client.assignments.AssignmentSnapshot
 import com.example.bot.data.client.assignments.MANAGE_OPERATIONS_TEAM
 import com.example.bot.data.client.assignments.StaffRole
 import com.example.bot.data.client.assignments.admissionVersion
+import com.example.bot.data.client.assignments.delegationPolicy
 import com.example.bot.data.client.assignments.liveManagerDelegations
-import com.example.bot.data.client.assignments.managerDelegationPolicies
 import com.example.bot.data.client.assignments.managerSourcePermissions
 import com.example.bot.data.client.assignments.managerSourceRef
 import com.example.bot.data.client.assignments.managerSources
+import com.example.bot.data.client.assignments.promoterBookingDelegation
 import com.example.bot.data.client.assignments.scope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -47,16 +48,24 @@ internal class ManagerDelegations(
         )
         if (body["confirmed"] != JsonPrimitive(true)) fail("validation_error")
         val permission = body.string("permission") ?: fail("validation_error")
-        val policy = managerDelegationPolicies[permission] ?: fail("validation_error")
+        val floor = recipient(client, club, body)
+        val policy = delegationPolicy(floor["role_code"], permission) ?: fail("validation_error")
         val issuer = issuer(client, club)
         if (!session
                 .managerSourcePermissions(
                     issuer,
-                ).containsAll(policy.permissions + policy.authority)
+                ).containsAll(
+                    if (policy ==
+                        promoterBookingDelegation
+                    ) {
+                        setOf(policy.authority)
+                    } else {
+                        policy.permissions + policy.authority
+                    },
+                )
         ) {
             fail("forbidden")
         }
-        val floor = recipient(client, club, body)
         if (session
                 .liveManagerDelegations(
                     floor,
@@ -68,7 +77,14 @@ internal class ManagerDelegations(
         if (!snapshot.registered(policy.permissions)) fail("invalid_transition")
         val scope = floor.scope()
         val id = UUID.randomUUID()
-        val reason = "Configuration section delegated"
+        val reason =
+            if (policy ==
+                promoterBookingDelegation
+            ) {
+                "Own promoter booking delegated"
+            } else {
+                "Configuration section delegated"
+            }
         val audit = writer.auditId(scope, "client.manager.delegation.issue", id, reason)
         writer.writer(snapshot, audit, issuer.managerSourceRef()).issue(
             AssignmentCommand.IssueDelegation(
@@ -113,7 +129,7 @@ internal class ManagerDelegations(
                 ?: fail("not_found")
         if (delegation.long("version") != body.id("expectedDelegationVersion")) fail("version_conflict")
         val snapshot = AssignmentSnapshot(session.sql, client, AssignmentPolicyCatalog(), session.now)
-        val reason = "Configuration delegation revoked"
+        val reason = "Club permission delegation revoked"
         val audit =
             writer.auditId(
                 floor.scope(),
@@ -142,7 +158,8 @@ internal class ManagerDelegations(
         val assignmentId = body.string("assignmentId")
         val row =
             writer.list(client, club).singleOrNull {
-                it["id"] == assignmentId && it["role_code"] == StaffRole.FLOOR_MANAGER.name
+                it["id"] == assignmentId &&
+                    it["role_code"] in setOf(StaffRole.FLOOR_MANAGER.name, StaffRole.PROMOTER.name)
             } ?: fail("not_found")
         if (row.long("version") != body.id("expectedAssignmentVersion")) fail("version_conflict")
         if (!writer.canRevoke(client, row)) fail("forbidden")

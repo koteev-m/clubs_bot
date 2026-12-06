@@ -1,8 +1,14 @@
 package com.example.bot.routes
 
 import io.ktor.server.testing.ApplicationTestBuilder
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
@@ -121,8 +127,44 @@ open class ClientManagerRoutesFixture : ClientOnboardingRoutesTestBase(legacyCli
             "expectedVersion" to profile.string("version"),
         )
 
+    protected fun calendarChange(
+        calendar: JsonObject,
+        start: Instant,
+        end: Instant,
+        zone: ZoneId,
+    ): JsonObject {
+        val from = start.atZone(zone)
+        val to = end.atZone(zone)
+        val format = DateTimeFormatter.ofPattern("HH:mm")
+        val exception =
+            JsonObject(
+                obj(
+                    "date" to from.toLocalDate().toString(),
+                    "mode" to "open",
+                    "open" to format.format(from),
+                    "close" to format.format(to),
+                ) + ("nextDay" to JsonPrimitive(from.toLocalDate() != to.toLocalDate())),
+            )
+        return JsonObject(
+            obj("expectedVersion" to calendar.string("version"), "timezone" to zone.id) +
+                ("weekly" to JsonArray(emptyList())) +
+                ("holidays" to JsonArray(emptyList())) +
+                ("exceptions" to JsonArray(listOf(exception))),
+        )
+    }
+
     protected companion object {
         const val SECOND_MANAGER = 998105L
         const val THIRD_MANAGER = 998106L
     }
+}
+
+internal class DeskClock : Clock() {
+    @Volatile var time: Instant = Instant.now().plusSeconds(30)
+
+    override fun instant() = time
+
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+
+    override fun withZone(zone: ZoneId): Clock = Clock.fixed(time, zone)
 }

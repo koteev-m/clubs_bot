@@ -1,7 +1,6 @@
 package com.example.bot.data.client.onboarding
 
 import com.example.bot.data.booking.core.lockBookingAdmission
-import com.example.bot.policy.CabinetBookingRules
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -39,8 +38,12 @@ internal class ClubNightDesk(
         return ClubNightDeskView(session, client, clubId).build(nights, upcoming, history)
     }
 
-    fun mutate(body: JsonObject): MutationResult {
+    fun mutate(
+        body: JsonObject,
+        promoter: Boolean = false,
+    ): MutationResult {
         val action = body.string("action") ?: fail("validation_error")
+        if (promoter != (action == PROMOTER_CREATE_BOOKING)) fail("validation_error")
         val client = authorize(action)
         if (!sql.lockBookingAdmission(clubId)) fail("not_found")
         val club = session.calendarClub(clubId, lock = true)
@@ -73,19 +76,7 @@ internal class ClubNightDesk(
         val acquiresTable =
             action in BOOKING_ACQUISITION &&
                 (action != "move_booking" || body.string("destinationTableId") != null)
-        val deadline =
-            if (automatic && acquiresTable) {
-                val rules =
-                    sql.row(
-                        "SELECT cutoff_minutes FROM client_club_booking_rules WHERE client_id=? AND club_id=?",
-                        client,
-                        clubId,
-                    )
-                val cutoff = rules?.long("cutoff_minutes") ?: CabinetBookingRules().cutoffMinutes.toLong()
-                night.end.minusSeconds(cutoff * 60)
-            } else {
-                night.end
-            }
+        val deadline = if (automatic && acquiresTable) state.bookingCutoff(client) else night.end
         if (now >= deadline) fail("booking_cutoff_passed")
         sql.workingNightDeadline = deadline
         val table = state.table(body.id("tableId"))
@@ -94,6 +85,7 @@ internal class ClubNightDesk(
                 "seat" -> seat(client, state, table, body)
                 "release" -> release(state, table, body)
                 "top_up" -> topUp(client, state, table, body)
+                PROMOTER_CREATE_BOOKING -> state.bookings.createForPromoter(table, body)
                 else -> ClubDeskReservations(state).apply(action, table, body)
             }
         return saveReceipt(client, night.id, table.physicalId, action, result)
@@ -139,6 +131,19 @@ internal class ClubNightDesk(
                 ?: fail("not_found")
         val action = checkNotNull(row["action"])
         if (authorize(action) != client) fail("not_found")
+        if (action == PROMOTER_CREATE_BOOKING) {
+            val bookingId = row["booking_id"]?.let(UUID::fromString) ?: fail("not_found")
+            if (sql.row(
+                    "SELECT id FROM bookings WHERE club_id=? AND id=? " +
+                        "AND booking_channel='PROMOTER' AND promoter_user_id=?",
+                    clubId,
+                    bookingId,
+                    actor,
+                ) == null
+            ) {
+                fail("not_found")
+            }
+        }
         val operation =
             row["operation_id"]?.toLong()?.let {
                 val capability = if (action == "seat") RECORD_TABLE_DEPOSIT else RECORD_TABLE_TOP_UP
@@ -173,6 +178,7 @@ internal class ClubNightDesk(
     }
 
     private fun authorize(action: String): Long {
+        if (action == PROMOTER_CREATE_BOOKING) return session.requirePromoter(clubId, booking = true)
         val capability =
             when (action) {
                 "seat", "correct_seating" -> SEAT_TABLE
@@ -391,7 +397,7 @@ internal class ClubNightDesk(
     }
 
     private companion object {
-        val BOOKING_ACQUISITION = setOf("create_booking", "move_booking")
+        val BOOKING_ACQUISITION = setOf("create_booking", "move_booking", PROMOTER_CREATE_BOOKING)
         val FUTURE_ACTIONS =
             BOOKING_ACQUISITION + setOf("update_booking", "cancel_booking", "stop_sales", "resume_sales")
         const val NIGHT_SELECT =

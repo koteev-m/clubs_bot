@@ -68,6 +68,7 @@ type Managers = ConfigurationView & {
   roles: ManagerRole[];
   rolePermissions?: Partial<Record<ManagerRole, string[]>>;
   delegablePermissions?: string[];
+  canDelegatePromoterBooking?: boolean;
   assignableClubs?: { id: string; name: string }[];
   assignments: Manager[];
   legacyAssignments?: LegacyAssignment[];
@@ -629,6 +630,21 @@ export default function ClubManagers({
                         })}
                       </fieldset>
                     )}
+                    {currentManager.role === 'PROMOTER' && currentManager.canRevoke && view.canDelegatePromoterBooking && (() => {
+                      const permission = 'client.club.promoter.booking';
+                      const grant = currentManager.delegations?.find((value) => value.permission === permission);
+                      return <button className="ob-button" type="button" disabled={blocked}
+                        onClick={() => run({
+                          action: grant ? 'revoke_delegation' : 'delegate',
+                          expectedVersion: view.version,
+                          assignmentId: currentManager.id,
+                          expectedAssignmentVersion: currentManager.version,
+                          confirmed: true,
+                          ...(grant ? { delegationId: grant.id, expectedDelegationVersion: grant.version } : { permission }),
+                        }, () => undefined)}>
+                        {grant ? 'Отозвать право бронирования' : 'Разрешить бронирование'}
+                      </button>;
+                    })()}
                     {currentManager.supportPermissions && (
                       <fieldset disabled={blocked || Boolean(intent)}>
                         <legend>Поддержка гостей</legend>

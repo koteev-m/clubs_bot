@@ -1,5 +1,6 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.assignments.managerRoleCodes
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -142,6 +143,7 @@ internal class ClubOnboardingOperations(
             val guestProgram = session.guestProgramCapabilities(clientId, clubId)
             if (guestProgram.isNotEmpty()) put("guestProgramPermissions", strings(guestProgram.sorted()))
             session.businessRole(clientId, clubId)?.let { put("businessRole", it) }
+            if ("PROMOTER" in session.managerRoleCodes(clientId, clubId)) put("promoterAssigned", true)
             put(
                 "canPreviewBooking",
                 !club.active() &&

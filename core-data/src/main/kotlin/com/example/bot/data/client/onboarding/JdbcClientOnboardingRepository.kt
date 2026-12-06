@@ -137,6 +137,7 @@ class JdbcClientOnboardingRepository(
                     OnboardingRead.PLATFORM_CLUB_SEARCH -> clients.searchClubs(body)
                     OnboardingRead.PLATFORM_SUMMARY -> clients.platformSummary()
                     OnboardingRead.CLUB_BUSINESS_OVERVIEW -> BusinessOverview(session).get(required(resourceId))
+                    OnboardingRead.PROMOTER_WORKSPACE_GET -> PromoterWorkspace(session, required(resourceId)).get(body)
                     OnboardingRead.CLUB_OPERATIONS_GET -> ClubNightDesk(session, required(resourceId)).read(body)
                     OnboardingRead.CLUB_DEPOSIT_CONFIG_GET ->
                         ClubDepositConfiguration(session, required(resourceId)).get(includeInactive = true)
@@ -419,6 +420,11 @@ class JdbcClientOnboardingRepository(
                     session,
                 ).update(required(resourceId), body)
             OnboardingMutation.CLUB_MANAGERS_UPDATE -> ClubManagers(session).update(required(resourceId), body)
+            OnboardingMutation.PROMOTER_BOOKING_CREATE ->
+                ClubNightDesk(
+                    session,
+                    required(resourceId),
+                ).mutate(body, promoter = true)
             OnboardingMutation.CLUB_OPERATIONS_UPDATE -> ClubNightDesk(session, required(resourceId)).mutate(body)
             OnboardingMutation.CLUB_DEPOSIT_CONFIG_UPDATE ->
                 ClubDepositConfiguration(

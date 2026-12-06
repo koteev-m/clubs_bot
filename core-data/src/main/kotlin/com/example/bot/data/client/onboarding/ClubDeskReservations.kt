@@ -2,6 +2,7 @@ package com.example.bot.data.client.onboarding
 
 import com.example.bot.policy.CabinetBookingRules
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.DateTimeException
@@ -305,9 +306,19 @@ internal class ClubDeskReservations(
                 .row("SELECT retention_minutes FROM client_club_booking_rules WHERE club_id=?", club)
                 ?.long("retention_minutes") ?: CabinetBookingRules().retentionMinutes.toLong()
 
+    fun createForPromoter(
+        table: DeskTable,
+        body: JsonObject,
+    ): DeskResult {
+        body.only(setOf("action", "nightId", "tableId", "guestName", "guests", "confirmed"))
+        if (body["confirmed"] != JsonPrimitive(true) || plannedGuests(body) == null) fail("validation_error")
+        return create(table, body, DeskBookingSource("PROMOTER", checkNotNull(session.userId)))
+    }
+
     private fun create(
         table: DeskTable,
         body: JsonObject,
+        promoterSource: DeskBookingSource? = null,
     ): DeskResult {
         state.requireAvailable(table)
         val name = body.text("guestName", MAX_GUEST_NAME, required = true)
@@ -316,9 +327,9 @@ internal class ClubDeskReservations(
         table.limits.checkStaff(count, body)
         val deposit = state.deposit(table)
         val minimum = deposit.rule.minimum(count)
-        val agreed = body.bookingDepositMinor()
+        val agreed = if (promoterSource == null) body.bookingDepositMinor() else minimum
         if (agreed < minimum) fail("validation_error")
-        val source = session.bookingSource(body, club)
+        val source = promoterSource ?: session.bookingSource(body, club)
         val id = UUID.randomUUID()
         sql.update(
             "INSERT INTO bookings(id,event_id,club_id,table_id,table_number,guest_name,phone_e164,guests_count," +

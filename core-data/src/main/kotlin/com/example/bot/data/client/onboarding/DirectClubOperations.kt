@@ -1,6 +1,7 @@
 package com.example.bot.data.client.onboarding
 
 import com.example.bot.data.booking.core.lockBookingAdmission
+import com.example.bot.data.client.assignments.managerRoleCodes
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -128,6 +129,7 @@ internal class DirectClubOperations(
             val guestProgram = session.guestProgramCapabilities(clientId, clubId)
             if (guestProgram.isNotEmpty()) put("guestProgramPermissions", strings(guestProgram.sorted()))
             session.businessRole(clientId, clubId)?.let { put("businessRole", it) }
+            if ("PROMOTER" in session.managerRoleCodes(clientId, clubId)) put("promoterAssigned", true)
             put(
                 "canPreviewBooking",
                 !club.active() && session.canPreviewClub(clientId, clubId, profile.long("owner_user_id")),
