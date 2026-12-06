@@ -219,6 +219,62 @@ test('platform and client navigation group existing actions on mobile', async ({
   }
 });
 
+test('invitation retains its client parent and recovers from temporary failures', async ({ page }) => {
+  let invitationUnavailable = true;
+  let accessUnavailable = false;
+  const invitation = {
+    id: '9', clientId: client.id, clientName: client.name, recipientLabel: 'Получатель',
+    status: 'issued', version: '1', availableActions: ['revoke'],
+    expiresAt: '2027-01-01T00:00:00Z',
+  };
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const unavailable = () => route.fulfill({ status: 503, json: { code: 'temporarily_unavailable' } });
+    if (path.endsWith('/access')) {
+      return accessUnavailable ? unavailable() : route.fulfill({ json: { platformOwner: true } });
+    }
+    if (path.endsWith('/clients/search')) return route.fulfill({ json: { items: [client], nextCursor: null } });
+    if (path.endsWith('/clients/' + client.id)) return route.fulfill({ json: { ...client, invitations: [invitation] } });
+    if (path.endsWith('/invitations/' + invitation.id)) {
+      return invitationUnavailable ? unavailable() : route.fulfill({ json: invitation });
+    }
+    return route.fulfill({ json: { clients: 1, archivedClients: 0, clubs: 0, activeMembers: 0, openInvitations: 1 } });
+  });
+  await page.goto('/app?mode=platform-owner' + telegramHash);
+  const navigation = page.getByRole('navigation', { name: 'Навигация платформы' });
+  const sections = page.getByRole('navigation', { name: 'Разделы карточки клиента' });
+  await navigation.getByRole('button', { name: 'Клиенты' }).click();
+  await page.getByRole('button', { name: /Организация A/ }).click();
+  await expect(page.getByRole('button', { name: 'Архивировать организацию' })).toBeVisible();
+  await sections.getByRole('button', { name: 'Приглашения' }).click();
+  const open = page.getByRole('button', { name: /Получатель/ });
+  await open.click();
+  await expect(page.getByRole('button', { name: 'Повторить загрузку' })).toBeVisible();
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await expect(page).toHaveURL(/screen=client&resource=20&section=invitations/);
+  await open.click();
+  await expect(page.getByRole('button', { name: 'Повторить загрузку' })).toBeVisible();
+  invitationUnavailable = false;
+  await page.getByRole('button', { name: 'Повторить загрузку' }).click();
+  const revoke = page.getByRole('button', { name: 'Отозвать приглашение' });
+  await expect(revoke).toBeVisible();
+
+  accessUnavailable = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await expect(page.getByRole('heading', { name: 'Не удалось проверить доступ' })).toBeVisible();
+  await expect(revoke).toHaveCount(0);
+  accessUnavailable = false;
+  await page.getByRole('button', { name: 'Повторить проверку' }).click();
+  await expect(revoke).toBeVisible();
+  await expect(page).toHaveURL(/screen=invitation&resource=9/);
+  await telegramEvent(page, 'back_button_pressed');
+  await expect(open).toBeVisible();
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]screen=clients(?:#|$)/);
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Пригласить клиента' })).toBeVisible();
+});
+
 test('archive is reversible, filtered and explains revoked access', async ({
   page,
 }) => {
@@ -430,12 +486,17 @@ test('manager keeps roster access on mobile when a single revocation is forbidde
         userId:'50',displayName:'Собственное назначение',canRevoke:false}]}});
   });
   await page.goto('/app?mode=client&screen=managers&resource=100' + telegramHash);
-  await expect(page.getByRole('article').filter({hasText:'Собственное назначение'}).getByRole('button')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Собственное назначение / }).click();
+  await expect(page.getByRole('region', { name: 'Карточка сотрудника' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Отозвать назначение' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await page.getByRole('button', { name: /^Сотрудник / }).click();
   await page.getByRole('button', {name:'Отозвать назначение'}).click();
   await page.getByLabel('Причина отзыва').fill('Проверено');
   await page.getByRole('button', {name:'Подтвердить отзыв'}).click();
   await expect(page.getByText('Это действие недоступно.', {exact:false})).toBeVisible();
   await expect(page.getByRole('button', {name:'Пригласить управляющего'})).toBeVisible();
+  await page.getByRole('button', { name: /^Сотрудник / }).click();
   await expect(page.getByRole('button', {name:'Отозвать назначение'})).toHaveCount(0);
   expect(writes).toBe(1);
 });

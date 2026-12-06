@@ -64,6 +64,17 @@ function currentScreen(): OwnerScreen {
   return { type: 'overview' };
 }
 
+function invitationParent(trail: string[]): OwnerScreen {
+  try {
+    const parent = JSON.parse(trail.at(-1) ?? 'null') as OwnerScreen | null;
+    if (parent?.type === 'client' && parent.section === 'invitations' && /^[1-9][0-9]*$/.test(parent.id))
+      return parent;
+  } catch {
+    // An invalid history entry is treated as a direct launch.
+  }
+  return { type: 'clients' };
+}
+
 // Commands owned by a detail screen must survive until the server gives a
 // definite result. Session-owned commands already survive Back and Forward.
 const NavigationGuards = createContext<{ pending: Set<symbol>; drafts: Set<symbol> } | null>(null);
@@ -190,7 +201,7 @@ function PlatformNavigation({
       const clients = trail.lastIndexOf(JSON.stringify({ type: 'clients' }));
       const clubs = trail.lastIndexOf(JSON.stringify({ type: 'clubs' }));
       returnTo({ type: clubs > clients ? 'clubs' : 'clients' });
-    } else if (screen.type === 'invitation') returnTo({ type: 'clients' });
+    } else if (screen.type === 'invitation') returnTo(invitationParent(window.history.state?.ownerTrail ?? []));
     else if (screen.type === 'application') returnTo({ type: 'applications' });
     else home();
   };
