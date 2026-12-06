@@ -1,3 +1,13 @@
+.platform-owner-frame:not([hidden]) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: min(100dvh, var(--tg-viewport-height, 100dvh));
+}
+.platform-owner-frame > .platform-owner {
+  grid-row: 2;
+  height: 100%;
+}
 .platform-owner {
   --po-bg: var(--nc-bg);
   --po-card: var(--nc-card);

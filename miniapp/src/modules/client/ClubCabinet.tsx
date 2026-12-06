@@ -545,9 +545,10 @@ function Cabinet({
       canEditNights={profile?.permissions.includes('client.club.calendar.write')}
       back={() => setShowcaseOpen(false)} reportDirty={trackDirty} reportPending={trackPending} />;
     const close = () => { if (canLeave()) back(profile?.clientId); };
+    const backgroundRefresh = profile && remote.stale && !remote.error;
     return <Shell title={profile?.name ?? 'Кабинет клуба'} minimal={Boolean(profile)} compact
       back={() => { if (mode === 'table-conditions' && tableBack.current) tableBack.current(); else close(); }} backDisabled={pending}>
-      <RemoteState {...remote} />
+      {!backgroundRefresh && <RemoteState {...remote} />}
       {profile && (mode === 'table-conditions'
         ? profile.permissions.includes('client.club.layout.write')
           ? <TableDepositSettings credential={credential} club={id} clubName={profile.name} browse back={close}
@@ -557,6 +558,7 @@ function Cabinet({
             showcase={canEditShowcase ? () => { if (canLeave()) setShowcaseOpen(true); } : undefined}
             photoReports={canEditShowcase ? () => { if (canLeave()) setPhotoReportsOpen(true); } : undefined}
             guestProgram={programPermissions.length ? () => setGuestProgramOpen(true) : undefined} />)}
+      {backgroundRefresh && <RemoteState {...remote} />}
     </Shell>;
   }
   return (

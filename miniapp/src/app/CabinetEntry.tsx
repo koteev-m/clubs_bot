@@ -176,7 +176,7 @@ export default function CabinetEntry({ onGuest }: { onGuest?: () => void } = {})
   const showWorkspace = status === "allowed" || status === "checking" || status === "degraded";
   return (
     <>
-      {status === "checking" && <p className="po-notice" role="status">Перепроверяем доступ к кабинету…</p>}
+      {status === "checking" && <p className="po-notice pointer-events-none fixed inset-x-0 top-0 z-50" role="status">Перепроверяем доступ к кабинету…</p>}
       {status === "degraded" && <div className="po-notice" role="alert">
         <p>Не удалось перепроверить доступ. Проверьте соединение.</p>
         <button className="ob-button" type="button" onClick={() => setAttempt((value) => value + 1)}>Повторить проверку</button>

@@ -106,7 +106,7 @@ export default function PlatformOwnerAccess({ onGuest }: { onGuest?: () => void 
   const screens =
     mountedCredential.current &&
     mountedCredential.current === lastCredential.current ? (
-      <div hidden={status !== 'allowed'}>
+      <div className="platform-owner-frame" hidden={status !== 'allowed'}>
         {onGuest && <WorkingModeSwitch current="owner" change={onGuest} />}
         <Suspense fallback={loading}>
           <Screens
