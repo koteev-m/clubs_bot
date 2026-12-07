@@ -87,6 +87,71 @@ class GuestInvitationRepository(
                 .also { sql.requireWorkingIdentity(actor, now, lock = true, afterLock = { now }) }
         }
 
+    suspend fun entrance(
+        actor: OnboardingActor,
+        club: Long,
+    ): JsonObject = entranceTransaction(actor, club) { overview() }
+
+    suspend fun entranceSearch(
+        actor: OnboardingActor,
+        club: Long,
+        night: Long,
+        query: String,
+    ): JsonObject = entranceTransaction(actor, club) { search(night, query) }
+
+    suspend fun entranceScan(
+        actor: OnboardingActor,
+        club: Long,
+        night: Long,
+        qr: UUID,
+    ): JsonObject = entranceTransaction(actor, club) { scan(night, qr) }
+
+    suspend fun entranceInviteArrival(
+        actor: OnboardingActor,
+        club: Long,
+        night: Long,
+        id: UUID,
+        version: Long?,
+        expectedUpdatedAt: Instant,
+        expectedAttendanceVersion: Long?,
+    ): JsonObject =
+        entranceTransaction(actor, club) {
+            admitInvitation(night, id, version, expectedUpdatedAt, expectedAttendanceVersion)
+        }
+
+    suspend fun entranceGuestArrival(
+        actor: OnboardingActor,
+        club: Long,
+        night: Long,
+        id: Long,
+        expectedUpdatedAt: Instant,
+        expectedAttendanceVersion: Long?,
+        expectedInvitationUpdatedAt: Instant?,
+    ): JsonObject =
+        entranceTransaction(actor, club) {
+            admitGuest(night, id, expectedUpdatedAt, expectedAttendanceVersion, expectedInvitationUpdatedAt)
+        }
+
+    suspend fun entranceBookingArrival(
+        actor: OnboardingActor,
+        club: Long,
+        night: Long,
+        id: UUID,
+        expectedUpdatedAt: Instant,
+        expectedAttendanceVersion: Long?,
+    ): JsonObject =
+        entranceTransaction(actor, club) { admitBooking(night, id, expectedUpdatedAt, expectedAttendanceVersion) }
+
+    private suspend fun entranceTransaction(
+        actor: OnboardingActor,
+        club: Long,
+        block: EntranceWorkspace.() -> JsonObject,
+    ): JsonObject =
+        transaction(club) {
+            val user = sql.user(actor.telegramUserId)?.long("id") ?: fail("not_found")
+            EntranceWorkspace(this, actor, OnboardingSession(sql, actor, user, null, clock)).block()
+        }
+
     suspend fun recordDelivery(
         club: Long,
         receipt: GuestInvitationReceipt,
@@ -141,6 +206,8 @@ class GuestInvitationRepository(
                     val scope = GuestInvitationScope(sql, club, client, checkNotNull(current["name"]), clock)
                     val result = scope.block()
                     currentCoroutineContext().ensureActive()
+                    sql.invitationDeadline?.let { if (clock.instant() >= it) fail("invalid_transition") }
+                    sql.workingNightDeadline?.let { if (clock.instant() >= it) fail("invalid_transition") }
                     connection.commit()
                     result
                 } finally {

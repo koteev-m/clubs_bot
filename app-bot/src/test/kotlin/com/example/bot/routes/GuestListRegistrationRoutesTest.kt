@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -113,6 +114,88 @@ open class GuestListRegistrationRoutesTest : GuestCabinetRoutesFixture() {
                 assertEquals("1", source.scalar("SELECT COUNT(*) FROM club_visits WHERE first_checkin_at IS NOT NULL"))
             }
         }
+
+    @Test
+    fun `entrance converges manual and QR arrivals and promoter sees the selected records`() =
+        database { source ->
+            val fixture = prepare(source, currentNight = true)
+            withGuestApp(source, fixture, guestTime = Instant.now().plusSeconds(90)) {
+                val list = establish(fixture, A, "First list")
+                val roster = "$C/clubs/${fixture.club}/managers"
+                claim(invite(roster, SECOND_MANAGER, "ENTRANCE_MANAGER"), ENTRANCE)
+                val invitations = "/api/guest-cabinet-invitations/staff/clubs"
+                val entrance = "$invitations/${fixture.club}/entrance"
+                val other = "$invitations/${fixture.other}/entrance"
+                val token = open(list, A)
+                val root = registrationRoot(fixture.club)
+                val accepted = confirm(root, CABINET_GUEST, token)
+                val revoked = confirm(root, NEW_GUEST, token)
+                val version = ok("${list.path}/${list.id}", A).string("version")
+                val add = obj("action" to "add", "listId" to list.id, "expectedVersion" to version)
+                val sameName = "names" to JsonArray(listOf(JsonPrimitive(NAME), JsonPrimitive(NAME)))
+                ok(list.path, A, JsonObject(add + sameName + ("allowDuplicates" to JsonPrimitive(true))))
+                ok("$invitations/${fixture.club}/${revoked.string("id")}/revoke", SECOND_MANAGER, obj())
+                val lookup = obj("nightId" to fixture.night, "query" to NAME)
+                val found = ok("$entrance/search", ENTRANCE, lookup)
+                assertTrue(found.getValue("invitations").jsonArray.isEmpty())
+                val results = guestMatches(found)
+                assertEquals(4, results.size)
+                assertEquals(4, results.map { it.string("id") }.distinct().size)
+                assertTrue(results.all { it.string("list") == "First list" })
+                val validId = entryId(source, accepted)
+                val revokedId = entryId(source, revoked)
+                val electronic = results.single { it.string("id") == validId }
+                val blocked = results.single { it.string("id") == revokedId }
+                assertEquals("false", blocked.string("canAdmit"))
+                assertEquals(
+                    HttpStatusCode.Conflict,
+                    requestAs("$entrance/guests/$revokedId/arrive", ENTRANCE, arrival(fixture, blocked)).status,
+                )
+                val unknown = results.first { it.string("id") !in setOf(validId, revokedId) }
+                val unknownPath = "$entrance/guests/${unknown.string("id")}/arrive"
+                assertEquals("true", ok(unknownPath, ENTRANCE, arrival(fixture, unknown)).string("arrived"))
+                assertEquals(HttpStatusCode.NotFound, requestAs("$other/search", ENTRANCE, lookup).status)
+                val qr = obj("nightId" to fixture.night, "token" to accepted.string("qr"))
+                val (manual, scanned) =
+                    coroutineScope {
+                        val fromList =
+                            async { ok("$entrance/guests/$validId/arrive", ENTRANCE, arrival(fixture, electronic)) }
+                        val fromQr = async { ok("$entrance/scan", ENTRANCE, qr) }
+                        fromList.await() to fromQr.await()
+                    }
+                assertEquals(manual.string("arrivedAt"), scanned.getValue("invitation").jsonObject.string("arrivedAt"))
+                assertEquals("true", ok("$entrance/scan", ENTRANCE, qr).string("already"))
+                val detail = ok("${list.path}/${list.id}", A).getValue("entries").jsonArray.map { it.jsonObject }
+                assertEquals(
+                    setOf(validId, unknown.string("id")),
+                    detail.filter { it.string("status") == "ARRIVED" }.map { it.string("id") }.toSet(),
+                )
+                assertEquals("1", source.scalar("SELECT COUNT(*) FROM club_visits WHERE first_checkin_at IS NOT NULL"))
+                assertEquals("1", source.scalar("SELECT COUNT(*) FROM checkins WHERE subject_type='GUEST_LIST_ENTRY'"))
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM table_sessions"))
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM payments"))
+            }
+        }
+
+    private fun guestMatches(result: JsonObject): List<JsonObject> =
+        result.getValue("guests").jsonArray.map { it.jsonObject }
+
+    private fun arrival(
+        fixture: Fixture,
+        entry: JsonObject,
+    ): JsonObject =
+        JsonObject(
+            obj("nightId" to fixture.night, "expectedUpdatedAt" to entry.string("updatedAt")) +
+                ("expectedInvitationUpdatedAt" to entry.getValue("invitationUpdatedAt")),
+        )
+
+    private fun entryId(
+        source: DataSource,
+        invitation: JsonObject,
+    ): String {
+        val id = invitation.getValue("id").jsonPrimitive.content
+        return source.scalar("SELECT entry_id FROM guest_invitation_attributions WHERE invitation_id='$id'")
+    }
 
     @Test
     fun `closing or revoking prevents new entries and different nights and clubs are independent`() =
@@ -362,6 +445,7 @@ open class GuestListRegistrationRoutesTest : GuestCabinetRoutesFixture() {
         const val B = 998121L
         const val OTHER_OWNER = 998122L
         const val NEW_GUEST = 998123L
+        const val ENTRANCE = 998124L
         const val NAME = "Анна Иванова"
     }
 }

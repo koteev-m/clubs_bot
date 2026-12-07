@@ -88,7 +88,10 @@ fun Application.guestInvitationRoutes(
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = botTokenProvider)
             route("/clubs/{club}") { invitationGuestEndpoints(repository, guestCabinet) }
-            route("/staff/clubs/{club}") { invitationStaffEndpoints(repository, links) }
+            route("/staff/clubs/{club}") {
+                invitationStaffEndpoints(repository, links)
+                route("/entrance") { entranceEndpoints(repository) }
+            }
         }
     }
 }
@@ -184,11 +187,85 @@ private fun Route.invitationStaffEndpoints(
     post("/scan") {
         call.invitationReply {
             requireInvitationAdmissionScope()
-            val qr = invitationBody<InvitationToken>().token
-            if (!qr.startsWith(QR_PREFIX)) invalidInvitation()
-            respond(repository.admit(guestActor(), invitationClub(), invitationUuid(qr.removePrefix(QR_PREFIX)), true))
+            val qr = invitationQr(invitationBody<InvitationToken>().token)
+            respond(repository.admit(guestActor(), invitationClub(), qr, true))
         }
     }
+}
+
+private fun Route.entranceEndpoints(repository: GuestInvitationRepository) {
+    get { call.invitationReply { respond(repository.entrance(guestActor(), invitationClub())) } }
+    post("/search") {
+        call.invitationReply {
+            val body = invitationBody<EntranceSearch>()
+            respond(repository.entranceSearch(guestActor(), invitationClub(), invitationId(body.nightId), body.query))
+        }
+    }
+    post("/scan") {
+        call.invitationReply {
+            val body = invitationBody<EntranceScan>()
+            respond(
+                repository.entranceScan(
+                    guestActor(),
+                    invitationClub(),
+                    invitationId(body.nightId),
+                    invitationQr(body.token),
+                ),
+            )
+        }
+    }
+    post("/invitations/{id}/arrive") {
+        call.invitationReply {
+            val body = invitationBody<EntranceInvitationArrival>()
+            respond(
+                repository.entranceInviteArrival(
+                    guestActor(),
+                    invitationClub(),
+                    invitationId(body.nightId),
+                    invitationUuid(parameters["id"]),
+                    body.expectedVersion?.let(::invitationId),
+                    invitationInstant(body.expectedUpdatedAt),
+                    body.expectedAttendanceVersion?.let(::invitationId),
+                ),
+            )
+        }
+    }
+    post("/guests/{id}/arrive") {
+        call.invitationReply {
+            val body = invitationBody<EntranceGuestArrival>()
+            respond(
+                repository.entranceGuestArrival(
+                    guestActor(),
+                    invitationClub(),
+                    invitationId(body.nightId),
+                    invitationId(parameters["id"]),
+                    invitationInstant(body.expectedUpdatedAt),
+                    body.expectedAttendanceVersion?.let(::invitationId),
+                    body.expectedInvitationUpdatedAt?.let(::invitationInstant),
+                ),
+            )
+        }
+    }
+    post("/bookings/{id}/arrive") {
+        call.invitationReply {
+            val body = invitationBody<EntranceArrival>()
+            respond(
+                repository.entranceBookingArrival(
+                    guestActor(),
+                    invitationClub(),
+                    invitationId(body.nightId),
+                    invitationUuid(parameters["id"]),
+                    invitationInstant(body.expectedUpdatedAt),
+                    body.expectedAttendanceVersion?.let(::invitationId),
+                ),
+            )
+        }
+    }
+}
+
+private fun invitationQr(token: String): UUID {
+    if (!token.startsWith(QR_PREFIX)) invalidInvitation()
+    return invitationUuid(token.removePrefix(QR_PREFIX))
 }
 
 private fun ApplicationCall.requireInvitationAdmissionScope() {
@@ -307,6 +384,41 @@ private data class InvitationToken(
 @Serializable
 private data class InvitationSearch(
     val query: String,
+)
+
+@Serializable
+private data class EntranceSearch(
+    val nightId: String,
+    val query: String,
+)
+
+@Serializable
+private data class EntranceScan(
+    val nightId: String,
+    val token: String,
+)
+
+@Serializable
+private data class EntranceInvitationArrival(
+    val nightId: String,
+    val expectedUpdatedAt: String,
+    val expectedAttendanceVersion: String? = null,
+    val expectedVersion: String? = null,
+)
+
+@Serializable
+private data class EntranceGuestArrival(
+    val nightId: String,
+    val expectedUpdatedAt: String,
+    val expectedAttendanceVersion: String? = null,
+    val expectedInvitationUpdatedAt: String? = null,
+)
+
+@Serializable
+private data class EntranceArrival(
+    val nightId: String,
+    val expectedUpdatedAt: String,
+    val expectedAttendanceVersion: String? = null,
 )
 
 @Serializable

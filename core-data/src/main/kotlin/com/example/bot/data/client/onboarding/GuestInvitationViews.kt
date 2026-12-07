@@ -44,12 +44,78 @@ internal class GuestInvitationViews(
     fun byId(
         id: UUID,
         byQr: Boolean = false,
-    ): DbRow =
-        sql.row("$SELECT WHERE i.club_id=? AND i.${if (byQr) "qr_id" else "id"}=? FOR UPDATE", scope.club, id)
-            ?: fail("not_found")
+    ): DbRow = findById(id, byQr) ?: fail("not_found")
+
+    fun findById(
+        id: UUID,
+        byQr: Boolean,
+        lock: Boolean = true,
+    ): DbRow? {
+        val column = if (byQr) "qr_id" else "id"
+        val suffix = if (lock) " FOR UPDATE" else ""
+        return sql.row("$SELECT WHERE i.club_id=? AND i.$column=?$suffix", scope.club, id)
+    }
 
     fun byHash(hash: String): DbRow =
         sql.row("$SELECT WHERE i.club_id=? AND i.token_hash=? FOR UPDATE", scope.club, hash) ?: fail("not_found")
+
+    fun forEntrance(
+        staff: GuestInvitationStaff,
+        nightId: Long,
+        search: String,
+    ): List<JsonObject> =
+        sql
+            .rows(
+                "$SELECT WHERE i.club_id=? AND i.night_id=? AND POSITION(LOWER(?) IN LOWER(i.guest_name))>0 " +
+                    "ORDER BY i.guest_name,i.id LIMIT 50",
+                scope.club,
+                nightId,
+                search,
+            ).map { entranceCard(it, staff) }
+
+    fun entranceCard(
+        row: DbRow,
+        staff: GuestInvitationStaff,
+    ): JsonObject =
+        buildJsonObject {
+            card(row, staff).forEach { (key, value) -> put(key, value) }
+            put("updatedAt", row.instant("updated_at").toString())
+            put("attendanceVersion", row["visit_version"])
+            val arrival = entranceArrival(row)
+            put("arrived", arrival != null)
+            put("arrivedAt", arrival)
+            put("issuedAt", row.instant("created_at").toString())
+            val issuer = sql.row("SELECT display_name FROM users WHERE id=?", row.long("creator_id"))
+            put("issuer", issuer?.get("display_name"))
+            if (sql.registrationAttributionPresent()) {
+                val attribution =
+                    sql.row(
+                        "SELECT a.invitation_id,p.display_name,l.canonical_title " +
+                            "FROM guest_invitation_attributions a " +
+                            "LEFT JOIN users p ON p.id=a.promoter_id " +
+                            "LEFT JOIN guest_list_entries e ON e.id=a.entry_id " +
+                            "LEFT JOIN guest_lists l ON l.id=e.guest_list_id " +
+                            "WHERE a.club_id=? AND a.night_id=? AND a.user_id=?",
+                        scope.club,
+                        row.long("night_id"),
+                        row["accepted_by"]?.toLong(),
+                    )
+                put("promoter", attribution?.get("display_name"))
+                val original = attribution?.takeIf { it["invitation_id"] == row["id"] }
+                put("list", original?.get("canonical_title"))
+            }
+        }
+
+    fun entranceArrived(row: DbRow): Boolean = entranceArrival(row) != null
+
+    private fun entranceArrival(row: DbRow): String? {
+        val canonical = row["visit_arrived_at"]?.let { row.instant("visit_arrived_at").toString() }
+        return when (state(row)) {
+            "USED" -> canonical ?: row.instant("admitted_at").toString()
+            "ISSUED", "ACCEPTED", "CORRECTED" -> canonical
+            else -> null
+        }
+    }
 
     fun eligibleNight(id: Long): DbRow =
         sql.row(
@@ -165,9 +231,14 @@ internal class GuestInvitationViews(
         const val VISIT =
             " FROM club_visits v WHERE v.club_id=i.club_id AND " +
                 "v.night_start_utc=l.legacy_start_at AND v.user_id=i.accepted_by"
+        const val CONFIRMED_VISIT =
+            " AND v.guest_admission_voided_at IS NULL AND v.entry_type IN ('BOOKING','GUEST_LIST_ENTRY')"
         const val SELECT =
             "SELECT i.*,$CONTEXT,(SELECT v.guest_admission_void_generation $VISIT) AS visit_generation," +
-                "(SELECT v.guest_admission_version $VISIT) AS visit_version FROM guest_personal_invitations i " +
+                "(SELECT v.guest_admission_version $VISIT) AS visit_version," +
+                "(SELECT v.guest_admission_voided_at $VISIT) AS visit_voided_at," +
+                "(SELECT v.first_checkin_at $VISIT$CONFIRMED_VISIT) AS visit_arrived_at " +
+                "FROM guest_personal_invitations i " +
                 "JOIN club_operational_nights n ON n.club_id=i.club_id AND n.id=i.night_id $JOIN"
     }
 }

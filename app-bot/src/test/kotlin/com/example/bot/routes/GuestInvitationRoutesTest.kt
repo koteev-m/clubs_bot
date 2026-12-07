@@ -13,6 +13,8 @@ import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,7 +33,197 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-open class GuestInvitationRoutesTest : ClientManagerRoutesFixture() {
+open class GuestInvitationRoutesTest : ClubNightDeskFixture() {
+    @Test
+    fun `entrance manager searches current club and concurrent arrival records attendance only`() =
+        database { source ->
+            lateinit var desk: DeskFixture
+            lateinit var booking: String
+            withApp(source) {
+                desk = setup(source, openShift = false)
+                claim(invite("$C/clubs/${desk.club}/managers", SECOND_MANAGER, "ENTRANCE_MANAGER"), ENTRANCE_MANAGER)
+                assertEquals(
+                    "ENTRANCE_MANAGER",
+                    ok("$C/clubs/${desk.club}/profile", ENTRANCE_MANAGER).string("businessRole"),
+                )
+                val created =
+                    ok(
+                        desk.path,
+                        THIRD_MANAGER,
+                        JsonObject(
+                            obj("action" to "create_booking", "nightId" to desk.night, "tableId" to desk.table) +
+                                obj("guestName" to "Анна Иванова", "bookingDepositMinor" to "0") +
+                                ("guests" to JsonPrimitive(2)),
+                        ),
+                    )
+                booking = created.string("bookingId")
+            }
+            val fixture = Fixture(desk.club, desk.other, Instant.now().plusSeconds(3600))
+            source.exec(
+                "INSERT INTO client_working_night_events(club_id,night_id,event_id) VALUES (${desk.club},8802,8801)",
+            )
+            withInvites(source, fixture) { routes ->
+                val issued = create(routes.staff, SECOND_MANAGER)
+                val accepted = ok(routes.guest + "/accept", GUEST, issued.link())
+                val guest = source.scalar("SELECT id FROM users WHERE telegram_user_id=$GUEST")
+                source.exec("UPDATE bookings SET guest_user_id=$guest WHERE id='$booking'")
+                val entrance = routes.staff + "/entrance"
+                val other = routes.staff.substringBeforeLast('/') + "/${desk.other}/entrance"
+                assertEquals(desk.night, ok(entrance, ENTRANCE_MANAGER).getValue("night").jsonObject.string("id"))
+                for (user in listOf(SECOND_MANAGER, THIRD_MANAGER, FOREIGN)) {
+                    assertEquals(HttpStatusCode.NotFound, requestAs(entrance, user).status)
+                }
+                assertEquals(HttpStatusCode.NotFound, requestAs(other, ENTRANCE_MANAGER).status)
+                val search = obj("nightId" to desk.night, "query" to "№ 1")
+                val hit = ok(entrance + "/search", ENTRANCE_MANAGER, search).bookings().single()
+                assertEquals(booking, hit.string("id"))
+                assertEquals(
+                    hit,
+                    ok(
+                        entrance + "/search",
+                        ENTRANCE_MANAGER,
+                        obj(
+                            "nightId" to desk.night,
+                            "query" to "иванова",
+                        ),
+                    ).bookings().single(),
+                )
+                val entranceFields = setOf("id", "name", "table", "hall", "promoter", "updatedAt", "attendanceVersion")
+                assertEquals(entranceFields + setOf("arrived", "canAdmit"), hit.keys)
+                val promoter = source.scalar("SELECT id FROM users WHERE telegram_user_id=$THIRD_MANAGER")
+                source.exec(
+                    "UPDATE bookings SET booking_channel='PROMOTER',promoter_user_id=$promoter WHERE id='$booking'",
+                )
+                val arrival = obj("nightId" to desk.night, "expectedUpdatedAt" to hit.string("updatedAt"))
+                val path = "$entrance/bookings/$booking/arrive"
+                assertEquals(
+                    HttpStatusCode.Conflict,
+                    requestAs(
+                        path,
+                        ENTRANCE_MANAGER,
+                        JsonObject(
+                            arrival + obj("nightId" to "99999"),
+                        ),
+                    ).status,
+                )
+                val (first, replay) =
+                    coroutineScope {
+                        val one = async { ok(path, ENTRANCE_MANAGER, arrival) }
+                        val two = async { ok(path, ENTRANCE_MANAGER, arrival) }
+                        one.await() to two.await()
+                    }
+                assertEquals(first, replay)
+                assertEquals("true", first.string("arrived"))
+                assertEquals(first, ok(entrance + "/search", ENTRANCE_MANAGER, search).bookings().single())
+                assertEquals("1", source.scalar("SELECT COUNT(*) FROM checkins WHERE subject_type='BOOKING'"))
+                assertEquals("BOOKED", source.scalar("SELECT status FROM bookings WHERE id='$booking'"))
+                assertEquals("PROMOTER", source.scalar("SELECT booking_channel FROM bookings WHERE id='$booking'"))
+                assertEquals(promoter, source.scalar("SELECT promoter_user_id FROM bookings WHERE id='$booking'"))
+                assertTrue(first.string("arrivedAt").isNotBlank())
+                val qr = obj("nightId" to desk.night, "token" to accepted.string("qr"))
+                val linked = ok(entrance + "/scan", ENTRANCE_MANAGER, qr)
+                assertEquals("true", linked.string("already"))
+                assertEquals(first.string("arrivedAt"), linked.card().string("arrivedAt"))
+                assertEquals("1", source.scalar("SELECT COUNT(*) FROM club_visits WHERE entry_type='BOOKING'"))
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM table_sessions"))
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM payments"))
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM table_deposit_operations"))
+                source.exec(
+                    "UPDATE client_role_assignments SET expires_at=CURRENT_TIMESTAMP WHERE role_code='ENTRANCE_MANAGER'",
+                )
+                assertEquals(HttpStatusCode.NotFound, requestAs(path, ENTRANCE_MANAGER, arrival).status)
+            }
+        }
+
+    @Test
+    fun `entrance scan validates and registers once while same names remain distinct`() =
+        database { source ->
+            val fixture = prepare(source)
+            withApp(source) {
+                claim(invite("$C/clubs/${fixture.club}/managers", SECOND_MANAGER, "ENTRANCE_MANAGER"), ENTRANCE_MANAGER)
+            }
+            withInvites(source, fixture) { routes ->
+                val entrance = routes.staff + "/entrance"
+                val original = create(routes.staff, SECOND_MANAGER)
+                val id = original.card().string("id")
+                val initial =
+                    ok(entrance + "/search", ENTRANCE_MANAGER, obj("nightId" to "8802", "query" to "Иванова"))
+                        .invitations()
+                        .single()
+                val command = obj("nightId" to "8802", "expectedUpdatedAt" to initial.string("updatedAt"))
+                val path = "$entrance/invitations/$id/arrive"
+                val rotated = ok(routes.staff + "/$id/reissue", SECOND_MANAGER, obj())
+                assertEquals(HttpStatusCode.Conflict, requestAs(path, ENTRANCE_MANAGER, command).status)
+                val accepted = ok(routes.guest + "/accept", GUEST, rotated.link())
+                val qr = obj("nightId" to "8802", "token" to accepted.string("qr"))
+                val namesake = create(routes.staff, SECOND_MANAGER)
+                val namesakeId = namesake.card().string("id")
+                val lookup = obj("nightId" to "8802", "query" to "Анна Иванова")
+                val matches = ok(entrance + "/search", ENTRANCE_MANAGER, lookup).invitations()
+                assertEquals(setOf(id, namesakeId), matches.map { it.string("id") }.toSet())
+                val scan = "$entrance/scan"
+                val differentNight = JsonObject(qr + obj("nightId" to "8803"))
+                assertEquals(HttpStatusCode.Conflict, requestAs(scan, ENTRANCE_MANAGER, differentNight).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs(scan, THIRD_MANAGER, qr).status)
+                val other = routes.staff.substringBeforeLast('/') + "/${fixture.other}/entrance/scan"
+                assertEquals(HttpStatusCode.NotFound, requestAs(other, ENTRANCE_MANAGER, qr).status)
+                val expired = create(routes.staff, SECOND_MANAGER)
+                val expiredId = expired.card().string("id")
+                val expiredQr = ok(routes.guest + "/accept", FOREIGN, expired.link()).string("qr")
+                source.exec("UPDATE guest_personal_invitations SET expires_at=CURRENT_TIMESTAMP WHERE id='$expiredId'")
+                val expiredScan = obj("nightId" to "8802", "token" to expiredQr)
+                assertEquals(HttpStatusCode.Conflict, requestAs(scan, ENTRANCE_MANAGER, expiredScan).status)
+                val namesakeQr = ok(routes.guest + "/accept", FOREIGN, namesake.link()).string("qr")
+                val invalid = obj("nightId" to "8802", "token" to namesakeQr)
+                ok(routes.staff + "/$namesakeId/revoke", SECOND_MANAGER, obj())
+                assertEquals(HttpStatusCode.Conflict, requestAs(scan, ENTRANCE_MANAGER, invalid).status)
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM club_visits"))
+                val responses =
+                    coroutineScope {
+                        val a = async { ok(scan, ENTRANCE_MANAGER, qr) }
+                        val b = async { ok(scan, ENTRANCE_MANAGER, qr) }
+                        listOf(a.await(), b.await())
+                    }
+                assertEquals(setOf("true", "false"), responses.map { it.string("already") }.toSet())
+                val arrival = responses.map { it.card() }.distinct().single()
+                assertEquals(id, arrival.string("id"))
+                assertEquals("USED", arrival.string("status"))
+                assertTrue(arrival.string("arrivedAt").isNotBlank())
+                assertEquals(arrival, ok(scan, ENTRANCE_MANAGER, qr).card())
+                assertEquals("1", source.scalar("SELECT COUNT(*) FROM club_visits WHERE entry_type='GUEST_LIST_ENTRY'"))
+                assertEquals(
+                    "1",
+                    source.scalar("SELECT COUNT(*) FROM guest_personal_invitation_audit WHERE action='admit'"),
+                )
+                assertEquals(
+                    "QR",
+                    source.scalar("SELECT admission_method FROM guest_personal_invitations WHERE id='$id'"),
+                )
+                val visitId = source.scalar("SELECT id FROM club_visits")
+                ok(
+                    "/api/guest-program/staff/clubs/${fixture.club}/visits/$visitId/correction",
+                    SECOND_MANAGER,
+                    obj("version" to "1", "action" to "void", "reason" to "Duplicate attendance"),
+                )
+                assertEquals(HttpStatusCode.Conflict, requestAs(scan, ENTRANCE_MANAGER, qr).status)
+                val search = obj("nightId" to "8802", "query" to "Иванова")
+                val corrected =
+                    ok(entrance + "/search", ENTRANCE_MANAGER, search).invitations().single { it.string("id") == id }
+                assertEquals("CORRECTED", corrected.string("status"))
+                val correctedArrival =
+                    obj(
+                        "nightId" to "8802",
+                        "expectedUpdatedAt" to corrected.string("updatedAt"),
+                        "expectedAttendanceVersion" to corrected.string("attendanceVersion"),
+                        "expectedVersion" to corrected.string("readmitVersion"),
+                    )
+                assertEquals("USED", ok(path, ENTRANCE_MANAGER, correctedArrival).string("status"))
+                val activeVisits =
+                    source.scalar("SELECT COUNT(*) FROM club_visits WHERE guest_admission_voided_at IS NULL")
+                assertEquals("1", activeVisits)
+            }
+        }
+
     @Test
     fun `rotated link binds once and name or QR admission creates one visit`() =
         database { source ->
@@ -305,6 +497,8 @@ open class GuestInvitationRoutesTest : ClientManagerRoutesFixture() {
 
     private fun JsonObject.invitations() = getValue("invitations").jsonArray.map { it.jsonObject }
 
+    private fun JsonObject.bookings() = getValue("bookings").jsonArray.map { it.jsonObject }
+
     private fun prepare(source: DataSource): Fixture {
         lateinit var result: Fixture
         withApp(source) {
@@ -385,6 +579,7 @@ open class GuestInvitationRoutesTest : ClientManagerRoutesFixture() {
 
     private companion object {
         const val GUEST = 998112L
+        const val ENTRANCE_MANAGER = 998113L
     }
 }
 

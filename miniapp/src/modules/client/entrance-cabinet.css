@@ -1,0 +1,88 @@
+.entrance-workspace,
+.entrance-results {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.entrance-workspace {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  padding: max(12px, var(--tg-safe-area-inset-top, 0px)) 14px max(16px, env(safe-area-inset-bottom, 0px));
+}
+
+.entrance-workspace :is(h1, h2, h3, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.entrance-heading h1 { font-size: 1.5rem; line-height: 1.2; }
+.entrance-workspace > .po-back { margin: 0; justify-self: start; min-height: 44px; }
+.entrance-workspace :is(h2, h3) { font-size: 1rem; }
+.entrance-workspace p { margin-block-start: 4px; }
+
+.entrance-context,
+.entrance-result {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+
+.entrance-context > svg,
+.entrance-result > svg {
+  color: var(--po-accent);
+  margin-block-start: 2px;
+}
+
+.entrance-context > button,
+.entrance-result > button { grid-column: 2; justify-self: start; }
+.entrance-result p,
+.entrance-context p { color: var(--po-muted); }
+.entrance-result .entrance-arrived { color: var(--nc-success); font-weight: 650; }
+.entrance-workspace .ob-card { margin: 0; padding: 12px; }
+.entrance-workspace .ob-button { min-height: 44px; margin: 0; }
+
+.entrance-workspace .ob-field { margin: 0; }
+.entrance-workspace .ob-field input { min-width: 0; width: 100%; font-size: 1rem; }
+.entrance-workspace :is(.entrance-search, .entrance-confirm) { padding: 12px; }
+.entrance-search .ob-fields { gap: 0; }
+.entrance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+.entrance-actions .ob-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1 1 auto;
+}
+
+.entrance-actions svg { flex: none; }
+.entrance-actions .entrance-primary {
+  background: var(--po-accent);
+  border-color: var(--po-accent);
+  color: var(--nc-on-accent);
+}
+.entrance-session { justify-self: start; }
+
+.entrance-workspace .entrance-scan {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  margin-block-start: 10px;
+}
+
+.entrance-workspace .entrance-primary {
+  background: var(--po-accent);
+  border-color: var(--po-accent);
+  color: var(--nc-on-accent);
+}
+
+.entrance-result .entrance-reference { font-size: .82rem; }

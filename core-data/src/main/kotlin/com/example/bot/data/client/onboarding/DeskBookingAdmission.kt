@@ -23,16 +23,7 @@ internal class DeskBookingAdmission(
         val now = session.now
         val guest = booking["guest_user_id"]?.toLong()
         val staff = checkNotNull(session.userId)
-        if (isVoided(booking) &&
-            sql.row(
-                "SELECT 1 FROM checkins WHERE club_id=? AND event_id=? AND subject_type='BOOKING' AND subject_id=?",
-                club,
-                state.eventId,
-                bookingId.toString(),
-            ) != null
-        ) {
-            fail("arrival_correction_required")
-        }
+        if (requiresCorrection(booking)) fail("arrival_correction_required")
         val result = if (deadline != null && now > deadline) "LATE" else "ARRIVED"
         sql.update(
             "INSERT INTO checkins(club_id,event_id,subject_type,subject_id,checked_by,method," +
@@ -47,6 +38,15 @@ internal class DeskBookingAdmission(
         )
         if (guest != null) saveVisit(bookingId, guest, now, staff)
     }
+
+    fun requiresCorrection(booking: DbRow): Boolean =
+        isVoided(booking) &&
+            sql.row(
+                "SELECT 1 FROM checkins WHERE club_id=? AND event_id=? AND subject_type='BOOKING' AND subject_id=?",
+                club,
+                state.eventId,
+                booking.getValue("id"),
+            ) != null
 
     private fun saveVisit(
         bookingId: UUID,
@@ -140,15 +140,17 @@ internal class DeskBookingAdmission(
             bookingId,
         ) != null
 
-    fun alreadyVisited(booking: DbRow): Boolean =
+    fun alreadyVisited(booking: DbRow): Boolean = confirmedVisit(booking) != null
+
+    fun confirmedVisit(booking: DbRow): DbRow? =
         booking["guest_user_id"]?.toLong()?.let { guest ->
             sql.row(
-                "SELECT 1 FROM club_visits WHERE club_id=? AND night_start_utc=? AND user_id=? " +
+                "SELECT first_checkin_at FROM club_visits WHERE club_id=? AND night_start_utc=? AND user_id=? " +
                     "AND entry_type IN ('BOOKING','GUEST_LIST_ENTRY')" +
                     if (sql.guestProgramPresent) " AND guest_admission_voided_at IS NULL" else "",
                 club,
                 start,
                 guest,
-            ) != null
-        } == true
+            )
+        }
 }
