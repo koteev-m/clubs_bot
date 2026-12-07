@@ -185,6 +185,12 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                 cabinet,
                 "synthetic_bot",
             ) { TEST_BOT_TOKEN }
+            guestListRegistrationRoutes(
+                com.example.bot.data.client.onboarding
+                    .GuestListRegistrationRepository(source, clock),
+                cabinet,
+                "synthetic_bot",
+            ) { TEST_BOT_TOKEN }
             guestMusicRoutes(
                 GuestMusicRepository(
                     source,

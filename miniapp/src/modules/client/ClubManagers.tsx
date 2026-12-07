@@ -69,6 +69,7 @@ type Managers = ConfigurationView & {
   rolePermissions?: Partial<Record<ManagerRole, string[]>>;
   delegablePermissions?: string[];
   canDelegatePromoterBooking?: boolean;
+  canDelegatePromoterGuestLists?: boolean;
   assignableClubs?: { id: string; name: string }[];
   assignments: Manager[];
   legacyAssignments?: LegacyAssignment[];
@@ -630,10 +631,12 @@ export default function ClubManagers({
                         })}
                       </fieldset>
                     )}
-                    {currentManager.role === 'PROMOTER' && currentManager.canRevoke && view.canDelegatePromoterBooking && (() => {
-                      const permission = 'client.club.promoter.booking';
+                    {currentManager.role === 'PROMOTER' && currentManager.canRevoke && [
+                      { enabled: view.canDelegatePromoterBooking, permission: 'client.club.promoter.booking', issue: 'Разрешить бронирование', revoke: 'Отозвать право бронирования' },
+                      { enabled: view.canDelegatePromoterGuestLists, permission: 'client.club.promoter.guest_lists', issue: 'Разрешить гостевые списки', revoke: 'Отозвать право на гостевые списки' },
+                    ].filter(({ enabled }) => enabled).map(({ permission, issue, revoke }) => {
                       const grant = currentManager.delegations?.find((value) => value.permission === permission);
-                      return <button className="ob-button" type="button" disabled={blocked}
+                      return <button key={permission} className="ob-button" type="button" disabled={blocked}
                         onClick={() => run({
                           action: grant ? 'revoke_delegation' : 'delegate',
                           expectedVersion: view.version,
@@ -642,9 +645,9 @@ export default function ClubManagers({
                           confirmed: true,
                           ...(grant ? { delegationId: grant.id, expectedDelegationVersion: grant.version } : { permission }),
                         }, () => undefined)}>
-                        {grant ? 'Отозвать право бронирования' : 'Разрешить бронирование'}
+                        {grant ? revoke : issue}
                       </button>;
-                    })()}
+                    })}
                     {currentManager.supportPermissions && (
                       <fieldset disabled={blocked || Boolean(intent)}>
                         <legend>Поддержка гостей</legend>

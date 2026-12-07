@@ -29,15 +29,23 @@ internal val managerDelegationPolicies =
         .associateWith { DelegationPolicy(it, 1) }
 
 internal const val PROMOTER_BOOKING = "client.club.promoter.booking"
-internal val promoterBookingDelegation =
+private val promoterBookingDelegation =
     DelegationPolicy(PROMOTER_BOOKING, 1, readOverride = READ_CLUB, authorityOverride = MANAGE_OPERATIONS_TEAM)
+
+internal const val PROMOTER_GUEST_LISTS = "client.club.promoter.guest_lists"
+private val promoterGuestListsDelegation =
+    DelegationPolicy(PROMOTER_GUEST_LISTS, 1, readOverride = READ_CLUB, authorityOverride = MANAGE_OPERATIONS_TEAM)
+private val promoterDelegations =
+    listOf(promoterBookingDelegation, promoterGuestListsDelegation).associateBy {
+        it.permission
+    }
 
 internal fun delegationPolicy(
     role: String?,
     permission: String?,
 ): DelegationPolicy? =
     when (role) {
-        StaffRole.PROMOTER.name -> promoterBookingDelegation.takeIf { it.permission == permission }
+        StaffRole.PROMOTER.name -> promoterDelegations[permission]
         StaffRole.FLOOR_MANAGER.name -> managerDelegationPolicies[permission]
         else -> null
     }
@@ -231,8 +239,11 @@ internal fun OnboardingSession.managerSourcePermissions(row: DbRow): Set<String>
 
 private val delegationRecipientRoles = setOf(StaffRole.FLOOR_MANAGER.name, StaffRole.PROMOTER.name)
 
-internal fun OnboardingSql.promoterBookingRegistered(): Boolean =
-    row("SELECT 1 AS present FROM permissions WHERE code=?", PROMOTER_BOOKING) != null
+internal fun OnboardingSql.promoterPermissionRegistered(permission: String): Boolean =
+    permission in promoterDelegations && row("SELECT 1 AS present FROM permissions WHERE code=?", permission) != null
+
+internal fun DelegationPolicy.issuerPermissions(): Set<String> =
+    if (permission in promoterDelegations) setOf(authority) else permissions + authority
 
 internal fun OnboardingSession.liveManagerDelegations(floor: DbRow): List<DbRow> {
     if (!sql.clubManagerOperationsAmendmentPresent) return emptyList()
@@ -263,14 +274,8 @@ internal fun OnboardingSession.liveManagerDelegations(floor: DbRow): List<DbRow>
             policy != null &&
                 policy.reference == row.policy() &&
                 issuer != null &&
-                managerSourcePermissions(issuer).let { permissions ->
-                    policy.authority in permissions &&
-                        if (policy == promoterBookingDelegation) {
-                            sql.promoterBookingRegistered()
-                        } else {
-                            permissions.containsAll(policy.permissions)
-                        }
-                }
+                managerSourcePermissions(issuer).containsAll(policy.issuerPermissions()) &&
+                (policy.permission !in promoterDelegations || sql.promoterPermissionRegistered(policy.permission))
         }
 }
 

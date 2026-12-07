@@ -4,14 +4,16 @@ import com.example.bot.data.client.assignments.AssignmentCommand
 import com.example.bot.data.client.assignments.AssignmentPolicyCatalog
 import com.example.bot.data.client.assignments.AssignmentSnapshot
 import com.example.bot.data.client.assignments.MANAGE_OPERATIONS_TEAM
+import com.example.bot.data.client.assignments.PROMOTER_BOOKING
+import com.example.bot.data.client.assignments.PROMOTER_GUEST_LISTS
 import com.example.bot.data.client.assignments.StaffRole
 import com.example.bot.data.client.assignments.admissionVersion
 import com.example.bot.data.client.assignments.delegationPolicy
+import com.example.bot.data.client.assignments.issuerPermissions
 import com.example.bot.data.client.assignments.liveManagerDelegations
 import com.example.bot.data.client.assignments.managerSourcePermissions
 import com.example.bot.data.client.assignments.managerSourceRef
 import com.example.bot.data.client.assignments.managerSources
-import com.example.bot.data.client.assignments.promoterBookingDelegation
 import com.example.bot.data.client.assignments.scope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -54,15 +56,7 @@ internal class ManagerDelegations(
         if (!session
                 .managerSourcePermissions(
                     issuer,
-                ).containsAll(
-                    if (policy ==
-                        promoterBookingDelegation
-                    ) {
-                        setOf(policy.authority)
-                    } else {
-                        policy.permissions + policy.authority
-                    },
-                )
+                ).containsAll(policy.issuerPermissions())
         ) {
             fail("forbidden")
         }
@@ -78,12 +72,10 @@ internal class ManagerDelegations(
         val scope = floor.scope()
         val id = UUID.randomUUID()
         val reason =
-            if (policy ==
-                promoterBookingDelegation
-            ) {
-                "Own promoter booking delegated"
-            } else {
-                "Configuration section delegated"
+            when (permission) {
+                PROMOTER_BOOKING -> "Own promoter booking delegated"
+                PROMOTER_GUEST_LISTS -> "Own promoter guest lists delegated"
+                else -> "Configuration section delegated"
             }
         val audit = writer.auditId(scope, "client.manager.delegation.issue", id, reason)
         writer.writer(snapshot, audit, issuer.managerSourceRef()).issue(

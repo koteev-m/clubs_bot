@@ -63,7 +63,7 @@ private suspend fun ApplicationCall.respondMiniAppIndex(classLoader: ClassLoader
 }
 
 private val GUEST_LAUNCH =
-    Regex("gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_i_[0-9a-f]{32})?")
+    Regex("gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_[is]_[0-9a-f]{32})?")
 private val CLIENT_LAUNCH = Regex("c[im]_[A-Za-z0-9_-]{43}|client")
 
 private suspend fun ApplicationCall.respondMiniAppResource(

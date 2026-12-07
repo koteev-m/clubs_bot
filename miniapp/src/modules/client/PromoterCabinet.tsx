@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, ClipboardList, Ticket } from 'lucide-react';
+import { CalendarDays, ClipboardList, Ticket, Users } from 'lucide-react';
 import { GuestInvitationStaff } from '../guest-cabinet/GuestInvitationStaff';
 import { nightHours } from '../guest-cabinet/guest-format';
+import { PROMOTER_GUEST_LISTS_PERMISSION, PromoterGuestLists } from './PromoterGuestLists';
 import { CommandState, RemoteState, Shell } from './OnboardingShared';
 import { endWorkingSession } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
@@ -19,7 +20,7 @@ type Table = { id: string; number: string; capacity: number; hall: string; avail
 type Booking = { id: string; status: string; date: string; guestName: string; tableNumber: string };
 type Workspace = { canBook: boolean; timezone: string; nights: Night[]; bookings?: Booking[] };
 type NightView = { night: Night; bookable: boolean; tables: Table[] };
-type Section = 'home' | 'calendar' | 'bookings' | 'invitations';
+type Section = 'home' | 'calendar' | 'bookings' | 'invitations' | 'guest-lists';
 
 export function PromoterCabinet({ credential, profile, leave, reportPending, reportDirty, backLabel = 'Другие кабинеты' }: {
   credential: string;
@@ -37,6 +38,7 @@ export function PromoterCabinet({ credential, profile, leave, reportPending, rep
   const [notice, setNotice] = useState('');
   const [sessionError, setSessionError] = useState('');
   const canBook = profile.permissions.includes(PROMOTER_BOOKING_PERMISSION);
+  const canManageLists = profile.permissions.includes(PROMOTER_GUEST_LISTS_PERMISSION);
   const canInvite = profile.guestProgramPermissions?.includes('invitations.issue');
   const path = '/api/client/clubs/' + profile.id + '/promoter';
   const overview = useRemote<Workspace>(credential, section === 'calendar' || section === 'bookings' ? path : null,
@@ -81,6 +83,15 @@ export function PromoterCabinet({ credential, profile, leave, reportPending, rep
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
   }).format(new Date(day + 'T00:00:00Z'));
 
+  useEffect(() => {
+    if (!canManageLists && section === 'guest-lists') setSection('home');
+  }, [canManageLists, section]);
+
+  if (section === 'guest-lists' && canManageLists) {
+    return <PromoterGuestLists credential={credential} club={profile.id} clubName={profile.name}
+      leave={() => select('home')} reportPending={reportPending} reportDirty={reportDirty} />;
+  }
+
   return <Shell title={section === 'home' ? profile.name : section === 'invitations' ? 'Приглашения' :
     section === 'bookings' ? 'Мои бронирования' : table ? 'Подтверждение брони' : night ? 'Доступные столы' : 'Календарь ночей'}
     subtitle={section === 'home' ? 'Промоутер' : profile.name} back={back} backDisabled={command.blocked}
@@ -90,6 +101,7 @@ export function PromoterCabinet({ credential, profile, leave, reportPending, rep
         <nav className="promoter-menu" aria-label="Кабинет промоутера">
           <button className="ob-button" onClick={() => select('calendar')}><CalendarDays size={20} aria-hidden />Календарь ночей</button>
           {canBook && <button className="ob-button" onClick={() => select('bookings')}><ClipboardList size={20} aria-hidden />Мои бронирования</button>}
+          {canManageLists && <button className="ob-button" onClick={() => select('guest-lists')}><Users size={20} aria-hidden />Гостевые списки</button>}
           {canInvite && <button className="ob-button" onClick={() => select('invitations')}><Ticket size={20} aria-hidden />Приглашения</button>}
         </nav>
         {!canBook && <p className="po-notice">Бронирование доступно после выдачи отдельного права управляющим клуба.</p>}

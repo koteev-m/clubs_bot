@@ -143,7 +143,13 @@ private fun ApplicationCall.apiReferences(segments: List<String>): List<LegacyRe
 private const val RESOURCE_PREFIX_SIZE = 3
 
 private val canonicalGuestCabinetRoots =
-    setOf("guest-cabinet", "guest-cabinet-invitations", "guest-cabinet-support", "guest-club-support")
+    setOf(
+        "guest-cabinet",
+        "guest-cabinet-invitations",
+        "guest-cabinet-support",
+        "guest-club-support",
+        "guest-list-registration",
+    )
 
 private val staffGuestProgramPath = listOf("api", "guest-program", "staff", "clubs")
 

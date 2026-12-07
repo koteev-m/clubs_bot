@@ -1,6 +1,8 @@
 package com.example.bot.data.client.onboarding
 
 import com.example.bot.data.client.assignments.MANAGE_OPERATIONS_TEAM
+import com.example.bot.data.client.assignments.PROMOTER_BOOKING
+import com.example.bot.data.client.assignments.PROMOTER_GUEST_LISTS
 import com.example.bot.data.client.assignments.StaffRole
 import com.example.bot.data.client.assignments.managerDelegationPolicies
 import com.example.bot.data.client.assignments.managerPolicy
@@ -8,7 +10,7 @@ import com.example.bot.data.client.assignments.managerSourcePermissions
 import com.example.bot.data.client.assignments.managerSourceRef
 import com.example.bot.data.client.assignments.managerSources
 import com.example.bot.data.client.assignments.pinnedManagerPolicy
-import com.example.bot.data.client.assignments.promoterBookingRegistered
+import com.example.bot.data.client.assignments.promoterPermissionRegistered
 import com.example.bot.data.client.assignments.subordinateStaffRoles
 import com.example.bot.data.client.readWorkSessionExpiry
 import kotlinx.serialization.json.JsonArray
@@ -136,8 +138,9 @@ internal class ClubManagers(
                     it["role_code"] == StaffRole.CLUB_MANAGER.name &&
                         MANAGE_OPERATIONS_TEAM in session.managerSourcePermissions(it)
                 }
-            if (StaffRole.PROMOTER in roles && clubManagerGrant && sql.promoterBookingRegistered()) {
-                put("canDelegatePromoterBooking", true)
+            if (StaffRole.PROMOTER in roles && clubManagerGrant) {
+                if (sql.promoterPermissionRegistered(PROMOTER_BOOKING)) put("canDelegatePromoterBooking", true)
+                if (sql.promoterPermissionRegistered(PROMOTER_GUEST_LISTS)) put("canDelegatePromoterGuestLists", true)
             }
             put("assignableClubs", scopes.choices(client, club, StaffRole.NETWORK_MANAGER in roles))
             val invitations =

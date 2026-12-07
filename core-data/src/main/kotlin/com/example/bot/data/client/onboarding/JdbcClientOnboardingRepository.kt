@@ -137,6 +137,11 @@ class JdbcClientOnboardingRepository(
                     OnboardingRead.PLATFORM_CLUB_SEARCH -> clients.searchClubs(body)
                     OnboardingRead.PLATFORM_SUMMARY -> clients.platformSummary()
                     OnboardingRead.CLUB_BUSINESS_OVERVIEW -> BusinessOverview(session).get(required(resourceId))
+                    OnboardingRead.PROMOTER_GUEST_LIST_GET ->
+                        PromoterGuestLists(
+                            session,
+                            required(resourceId),
+                        ).read(body)
                     OnboardingRead.PROMOTER_WORKSPACE_GET -> PromoterWorkspace(session, required(resourceId)).get(body)
                     OnboardingRead.CLUB_OPERATIONS_GET -> ClubNightDesk(session, required(resourceId)).read(body)
                     OnboardingRead.CLUB_DEPOSIT_CONFIG_GET ->
@@ -420,6 +425,11 @@ class JdbcClientOnboardingRepository(
                     session,
                 ).update(required(resourceId), body)
             OnboardingMutation.CLUB_MANAGERS_UPDATE -> ClubManagers(session).update(required(resourceId), body)
+            OnboardingMutation.PROMOTER_GUEST_LIST_CHANGE ->
+                PromoterGuestLists(
+                    session,
+                    required(resourceId),
+                ).mutate(body)
             OnboardingMutation.PROMOTER_BOOKING_CREATE ->
                 ClubNightDesk(
                     session,
@@ -469,6 +479,11 @@ class JdbcClientOnboardingRepository(
             "manager_issue" -> ClubManagers(session).issueReceipt(command.long("result_id"))
             "manager_roster" -> ClubManagers(session).roster(command.long("result_id"))
             "staff_invitation" -> ClubTeamOperations(session).receipt(command.long("result_id"))
+            "promoter_guest_list" -> {
+                val id = command.long("result_id")
+                val club = session.sql.row("SELECT club_id FROM guest_lists WHERE id=?", id) ?: fail("not_found")
+                PromoterGuestLists(session, club.long("club_id")).receipt(command.long("client_id"), id)
+            }
             "club_operations" -> {
                 val id = command.long("result_id")
                 val client = command.long("client_id")

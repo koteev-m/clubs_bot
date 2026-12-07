@@ -112,6 +112,11 @@ private fun Route.clientApplicationEndpoints(api: OnboardingHttp) {
 }
 
 private fun Route.clubOperationsEndpoints(api: OnboardingHttp) {
+    get("/clubs/{id}/promoter/guest-lists") { api.read(call, OnboardingRead.PROMOTER_GUEST_LIST_GET, "id") }
+    get("/clubs/{id}/promoter/guest-lists/{listId}") {
+        api.read(call, OnboardingRead.PROMOTER_GUEST_LIST_GET, "id", pathIds = listOf("listId"))
+    }
+    post("/clubs/{id}/promoter/guest-lists") { api.mutate(call, OnboardingMutation.PROMOTER_GUEST_LIST_CHANGE, "id") }
     get("/clubs/{id}/promoter") { api.read(call, OnboardingRead.PROMOTER_WORKSPACE_GET, "id") }
     get("/clubs/{id}/promoter/nights/{nightId}") {
         api.read(call, OnboardingRead.PROMOTER_WORKSPACE_GET, "id", pathIds = listOf("nightId"))
@@ -390,6 +395,8 @@ private val conflictCodes =
         "client_not_empty",
         "finance_group_in_use",
         "calendar_timezone_locked",
+        "guest_list_duplicate_names",
+        "guest_list_full",
         "calendar_night_dependencies",
         "calendar_night_started",
         "calendar_night_invalid",
