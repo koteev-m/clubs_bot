@@ -33,7 +33,7 @@ legacy OWNER/GLOBAL не переименовываются. Предыдущи�
 | Управляющий сети | Просмотр, отчётность и настройка явно назначенных клубов. Назначает и отзывает управляющих этих клубов |
 | Управляющий клуба | Конфигурация конкретного клуба; залы/столы/ночи/календарь/booking rules/разрешённые настройки; назначает Менеджеров, Менеджеров входа, Финансовых менеджеров, Промоутеров; делегирует разделы Менеджеру |
 | Менеджер | Столы/брони/посадка/зал в назначенном клубе; отдельное делегирование профиля, залов, ночей и правил не даёт staff/ownership/смену |
-| Менеджер входа | Назначенный club/night, QR/списки/поиск/приход/отказ; прежние Night Pass/outcome decisions сохраняются |
+| Менеджер входа | Назначенный club/night, QR, списки, поиск и регистрация прихода по DEC-021 |
 | Финансовый менеджер | Финансовые данные явно назначенного club/shift и отдельные permissions; не сеть по умолчанию |
 | Промоутер | Явные назначения в нескольких клубах той же сети + booking permission; создание своих броней и допустимые статусы; без чужих броней/списков/входа/посадки/денег/staff |
 | Гость | Разрешённая витрина и собственные объекты; canonical guest enablement отдельно |
@@ -370,9 +370,11 @@ Preparation return сохраняет причину; owner accept не публ
 для no-show; для stop-sales/Undo — выбранные стол/ночь, срок, явное действие и audit.
 Дополнительное подтверждение free/no-show и policy stop-sales/Undo пока не приняты
 в generic critical-action register; этот проект их не закрывает.
-Arrival/denial требуют явного действия оператора; автоматическое признание QR
-за проход, исправление ошибочного outcome и обязательность denial reason —
-часть ещё не принятого DEC-021 contract.
+Менеджер входа вручную отмечает приход выбранного допущенного гостя. Намеренное
+сканирование действующего персонального QR регистрирует приход после серверной
+проверки. По принятому DEC-021 фейс-контроль проходит вне Clubs Bot. Кабинет
+входа фиксирует приход допущенного гостя; отказ, его причина и ошибки проверки
+приглашения не становятся отметками прихода.
 
 Закрытую смену нельзя исправить одной из девяти ролей по названию. Будущее super-right
 не является десятой ролью и требует отдельного решения о выдающем, получателе,
@@ -538,7 +540,7 @@ telemetry или optional browser storage. Back/history/account/club switch за
 | Каноническая ночь/бронь | DEC-008/C, DEC-018/B: persistent night и DB/PostgreSQL HOLD/confirm; DEC-009/C: NONE | V070 night/event и V072 plan/physical-table mapping; V073 admission изначально пуст, activation helper только TEST_ONLY. Перед guest write/cutover — доказать quiescence конфликтующих legacy writers и guards во всём fleet; preview не write. Night Pass/check-in сохраняют отдельные решения |
 | Guest lists | GL-001/002/006: ввод, поиск, arrival и attribution target | DEC-010 names/links/dedup identity; DEC-020 внутренние/внешние invitations; DEC-006 scope промоутера |
 | Night Pass | PASS-001–004: один user/night pass, один QR/context | DEC-011 subject/format/rotation/revoke/forward policy; cross-source identity; существующие QR codecs не объявляются единым pass |
-| Check-in | CHK-001/002/007: once-per-night, dedup, entrance-first visits | DEC-021 outcomes/причина/коррекция; manual journal reconciliation; no seating→visit bypass; exact operation permissions |
+| Check-in | CHK-001/002/007: once-per-night, dedup, entrance-first visits | DEC-021: подтверждённый приход допущенного гостя; manual journal reconciliation; no seating→visit bypass; exact operation permissions |
 | Столы/посадка | TOPS и принятый DEC-029 walk-in: без фиктивной брони/прихода; bill/club/deposit modes | Будущая permission matrix, DEC-012/021, ledger/shift prerequisite, no-show/free/stop-sales controls; DEP/DEC-031 allocations только после своего принятого каталога |
 | Финансовые смены | FIN target: auto-open, finance-only close, сверка/freeze | DEC-012 и exact monetary contract; super-right correction отдельно; legacy GET/close не переносить |
 | Network | Девять ролей и ограничение assigned clubs приняты | Verified network composition/owner authority, точные scopes/metrics и delegation; legacy GLOBAL не источник нового допуска |
@@ -582,7 +584,7 @@ gates, не обход блокеров staff-кабинетов и не зак�
 | 3. После explicit admission contract и grant-writer gate §4 | Один club/user перевод на явно подтверждённый target package в disposable среде | Before/after preview; reason/confirmation; атомарность/audit/receipt; no tombstone restore; старые назначения сохранены; прежний writer не стирает target grants; rollout реальных scopes отдельно разрешается |
 | 4. Booking dependency | Canonical guest booking NONE как отдельный E2E outcome | V070/V072 ownership, one active HOLD, durable confirm/cancel/no-show policy; минимум депозита ≠ оплата; старые routes сохраняются до разрешённого cutover |
 | 5. DEC-010/011/020 accepted; перед list authoring также DEC-006 и exact create/import authority | Canonical user/night pass + list/entry identity; затем свой list create/import outcome | Booking/list/invitation сходятся к одному субъекту и pass; однозначный dedup; scope/owner checks; один QR; отсутствие разрешений входа у автора списка. Пока DEC-006 не принят — только synthetic list fixtures, без promoter authoring |
-| 6. Полный production list/pass outcome 5, DEC-021 + entrance permissions accepted | Полный кабинет входа: scan/search → accepted outcome → журнал | Один durable outcome/visit при повторных/разных source scans; denial policy; камера/fallback; fresh revoke; cross-client/club/night denial; seating не создаёт visit |
+| 6. Полный production list/pass outcome 5, DEC-021 + entrance permissions accepted | Полный кабинет входа: scan/search → accepted outcome → журнал | Один durable outcome/visit при повторных/разных source scans; ошибки проверки приглашения; камера/fallback; fresh revoke; cross-client/club/night denial; seating не создаёт visit |
 | 7. DEC-012 minimum lifecycle + table contract accepted | Auto-created night shift/semantic ledger foundation, затем Менеджер: столы/seat/free/stop-sales | Auto-open exactly once; table session без fictitious booking/check-in; режимы bill/club; race seat/free/stop-sales; существующая shift freeze boundary; депозитная capability пока выключена |
 | 8. Monetary/allocations contract accepted | Отдельные deposit/top-up/security → финансовая сверка → finance-only close | Separate append-only effects, exact allocation totals; retry dedup; concurrent close/write сериализованы; frozen mutations denied; correction/refund отсутствуют |
 | 9. DEC-006 + attribution foundation | Полный promoter кабинет поверх уже проверенного list/pass flow | Только свои данные назначенных клубов; attribution invited/arrived/seated фактическое; нет собственных check-in или финансовых итогов всех гостей |

@@ -381,15 +381,17 @@ it('shows verified owner metrics and closed reports only under the reports capab
           ],
           availableActions: [],
         });
-      if (String(path).endsWith('/business-overview'))
+      if (String(path).endsWith('/operations/reports'))
         return reply({
-          clubId: '42',
+          clubId: '42', clubName: profile.name, timezone: 'Europe/Moscow',
+          configuredTables: 4, configuredPlaces: 24, comparisonClubs: [],
+          summary: { from: '2026-11-23', to: '2026-11-25', nights: 3,
+            verifiedNights: 2, preliminary: false, metrics: { bookings: 3, entrants: 7 } },
           nights: [
-            { businessDate: '2026-11-25', bookings: 3, checkins: 7 },
-            { businessDate: '2026-11-24', bookings: null, checkins: null },
-            { businessDate: '2026-11-23', bookings: 0, checkins: 0 },
+            { id: '1', businessDate: '2026-11-25', metrics: { bookings: 3, entrants: 7 } },
+            { id: '2', businessDate: '2026-11-24', metrics: null },
+            { id: '3', businessDate: '2026-11-23', metrics: { bookings: 0, entrants: 0 } },
           ],
-          reports: [],
         });
       if (String(path).endsWith('/operations/financial-reports')) {
         const amounts = {
@@ -411,9 +413,9 @@ it('shows verified owner metrics and closed reports only under the reports capab
       return reply({}, 404);
     });
   render(<ClubCabinet {...props} />);
-  expect(await screen.findByText('Отметки о входе: 7')).toBeTruthy();
-  expect(screen.getByText('Данные о бронях и посещениях недоступны.')).toBeTruthy();
-  expect(screen.getAllByText('Отметки о входе: 0')).toHaveLength(1);
+  expect(await screen.findByText('25.11.2026 · приходов 7')).toBeTruthy();
+  expect(screen.getByText('24.11.2026 · нет данных')).toBeTruthy();
+  expect(screen.getAllByText('23.11.2026 · приходов 0')).toHaveLength(1);
   expect(
     screen.getAllByRole('region', { name: 'Финансовые показатели' }),
   ).toHaveLength(1);

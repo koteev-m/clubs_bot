@@ -407,19 +407,24 @@ analytics/quotas или готовая миграция. Следующие opti
 - **Depends on:** `DEC-010`, `DEC-011`.
 - **Status:** `ACCEPTED_DECISION`.
 
-## `DEC-021` — entrance outcome taxonomy and denial reason
+<a id="dec-021--entrance-outcome-taxonomy-and-denial-reason"></a>
+## `DEC-021` — границы учёта прихода и фейс-контроля
 
-- **Context:** source uses “пришёл”, ARRIVED/SEATED quality and denied flags, but does not define a complete state machine or mandatory denial reason.
-- **Source tension:** finance and anti-fraud need distinct outcomes; operational status vocabulary remains underspecified.
-- **Code tension:** current check-in supports ARRIVED/LATE/DENIED, a nullable denial reason and downstream SEATED/NO_SHOW mappings.
-- **Options:** (A) ARRIVED/LATE/DENIED at entrance, mandatory reason for DENIED, SEATED only as table outcome; (B) minimum ARRIVED/DENIED, derive late/no-show elsewhere; (C) configurable taxonomy.
-- **Recommendation:** A because it reuses current primitives while separating entrance from table state.
-- **Consequences:** A requires validation/migration of nullable reasons; B loses operational detail; C complicates analytics and integrations.
+- **Status:** `ACCEPTED_DECISION`, решение пользователя от 07.12.2026.
+- **Decision:** фейс-контроль выполняется вне Clubs Bot. Менеджер входа
+  регистрирует только приход уже допущенных гостей. Кабинет входа не фиксирует
+  отказ фейс-контроля или его причину. Отсутствие отметки прихода не означает
+  отказ. Недействительное приглашение или QR отображается как ошибка проверки
+  приглашения.
+- **Scope:** новая таксономия отказов, санкции и рейтинг не вводятся. Исторические
+  записи, существующие финансовые поля (включая `FIN-003`) и другие операционные
+  правила сохраняются. История посещений и штампы используют подтверждённый вход
+  и действующие аудируемые корректировки.
+- **Source and code:** исходная концепция отдельно описывает отказы, а прежний
+  журнал допускает `ARRIVED`, `LATE`, `DENIED` и сохранённую причину. Решение
+  уточняет рабочий процесс кабинета входа и заменяет ранее предложенные варианты
+  этой карточки.
 - **Depends on:** `DEC-004`, `DEC-005`, `DEC-011`.
-- **Blocks:** `DEC-022`. Утверждённый первый выпуск истории и штампов
-  использует подтверждённый вход и аудируемую корректировку. Таксономия
-  отказов остаётся отдельным решением.
-- **Status:** `DECISION_REQUIRED`.
 
 ## `DEC-022` — raffle condition catalogue
 
@@ -1167,7 +1172,7 @@ Existing preparation/packages и результаты прошлого этап�
 - **AMEND целевого catalogue:** Владелец сети, Владелец клуба, Управляющий сети,
   Управляющий клуба, Менеджер, Менеджер входа, Финансовый менеджер, Промоутер, Гость.
   Отдельного Host нет; обязанности по столам входят в Менеджера. Менеджер входа
-  отдельно отвечает за QR/списки/поиск/приход/отказ. DJ, Администратор клуба,
+  отдельно отвечает за QR, списки, поиск и регистрацию прихода по DEC-021. DJ, Администратор клуба,
   Менеджер зала и прежние сетевые административные должности не входят в актуальный
   основной target catalogue. Старые формулировки DEC-004/005 остаются историей.
 - **KEEP технической совместимости:** существующие ENTRY_MANAGER/MANAGER/CLUB_ADMIN

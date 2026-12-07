@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import PlatformOwnerAccess from './PlatformOwnerAccess';
 import { http } from '../../shared/api/http';
 
@@ -27,6 +27,11 @@ vi.mock('../../app/providers/TelegramProvider', () => ({
 }));
 
 describe('platform owner server access gate', () => {
+  beforeAll(async () => {
+    // Resolve the real lazy module before timing the authorization assertions.
+    await import('./PlatformOwnerScreens');
+  });
+
   beforeEach(() => {
     auth.initData = 'synthetic-signed-init-data';
     auth.refreshEpoch = 0;

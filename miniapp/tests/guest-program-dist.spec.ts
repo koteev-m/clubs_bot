@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { telegramTheme } from './telegram-theme';
+import { contrast, telegramTheme } from './telegram-theme';
 
 const club = 'Клуб на набережной';
 const token = randomBytes(16).toString('hex');
@@ -776,6 +776,107 @@ test.describe('registration by promoter link', () => {
       await expect(page.locator('canvas')).toBeVisible();
       if (target) await page.screenshot({ path: join(target, `${info.project.name}-${width}-${theme}-invitation.png`), fullPage: true });
       expect(confirms).toBe(2);
+    });
+  }
+});
+
+test.describe('promoter outcome analytics', () => {
+  const path = '/api/client/clubs/1/promoter/analytics';
+  const metrics = {
+    manual: 12, registrations: 8, personal: 4, arrivals: 15,
+    bookings: { BOOKED: 2, CONFIRMED: 1, SEATED: 3, CANCELLED: 1, NO_SHOW: 1 },
+  };
+  const night = {
+    id: '19', date: '2026-12-12', start: '2026-12-12T20:00:00Z', end: '2026-12-13T04:00:00Z',
+    preliminary: true, metrics,
+  };
+
+  for (const { width, theme } of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'light' }] as const) {
+    test(`promoter reads results by operational period at ${width} px in ${theme}`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 850 });
+      let attempts = 0;
+      let denyMonth = true;
+      await page.route('**/api/**', (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        switch (url.pathname) {
+          case '/api/platform/access': return route.fulfill({ status: 403 });
+          case '/api/client/context': return route.fulfill({ json: {
+            clients: [{ id: '11', name: 'Группа клубов', clubs: [{ id: '1', name: 'Клуб на набережной' }] }],
+          } });
+          case '/api/client/clubs/1/profile': return route.fulfill({ json: {
+            id: '1', clientId: '11', name: 'Клуб на набережной', timezone: 'Europe/Moscow',
+            businessRole: 'PROMOTER', permissions: ['client.club.read', 'client.club.promoter.booking',
+              'client.club.promoter.guest_lists'],
+          } });
+          case path: {
+            const { period, from, to } = request.postDataJSON();
+            const data = { timezone: 'Europe/Moscow', partial: false, from: null, to: null, totals: metrics, nights: [night] };
+            expect(request.method()).toBe('POST');
+            if (period === 'previous') return route.fulfill({ json: { ...data, totals: null, nights: [] } });
+            if (period === 'week' && ++attempts === 1) return route.fulfill({ status: 503 });
+            if (period === 'month' && denyMonth) return route.fulfill({ status: 404, json: { code: 'not_found' } });
+            if (period === 'range') {
+              expect(from).toBe('2026-12-01');
+              expect(to).toBe('2026-12-07');
+              return route.fulfill({ json: { ...data, from: '2026-12-01', to: '2026-12-07', partial: true,
+                totals: null, nights: [{ ...night, metrics: null, preliminary: false }],
+              } });
+            }
+            return route.fulfill({ json: data });
+          }
+          default: return route.fulfill({ status: 404 });
+        }
+      });
+      await page.goto('/app?mode=cabinet#' + new URLSearchParams({
+        tgWebAppData: 'fake-promoter-analytics', tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+      }));
+      const menu = page.getByRole('button', { name: 'Моя статистика' });
+      await expect(menu).toBeVisible();
+      await telegramTheme(page, theme);
+      await menu.click();
+      await expect(page.getByRole('heading', { name: 'Моя статистика' })).toBeVisible();
+      const total = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Итого', exact: true }) });
+      await expect(total.getByText('Приходы гостей')).toBeVisible();
+      await expect(total.locator('div').filter({ has: page.getByText('Брони с посадкой', { exact: true }) })
+        .filter({ has: page.getByText('3', { exact: true }) })).toBeVisible();
+      await expect(page.getByText('Включает предварительные данные.')).toBeVisible();
+      const folder = process.env.CLB_PROMOTER_ANALYTICS_SCREENS;
+      const screenshot = async (name: string) => {
+        expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(width);
+        if (folder) await page.screenshot({ path: join(folder, `${info.project.name}-${width}-${theme}-${name}.png`), fullPage: true });
+      };
+      await screenshot('summary');
+      await page.getByText('12 декабря 2026 г.').click();
+      const nightHours = page.getByText('12 дек., 23:00 — 13 дек., 07:00');
+      await expect(nightHours).toBeVisible();
+      await expect(page.locator('details[open] dl').getByText('Брони с посадкой', { exact: true })).toBeVisible();
+      await nightHours.scrollIntoViewIfNeeded();
+      await screenshot('night');
+      const filter = page.getByLabel('Период');
+      await filter.selectOption('previous');
+      await expect(page.getByText('За выбранный период нет операционных ночей.')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Итого' })).toHaveCount(0);
+      await filter.selectOption('week');
+      await expect(page.getByRole('heading', { name: 'Итого' })).toBeVisible();
+      expect(attempts).toBe(2);
+      await filter.selectOption('month');
+      await expect(page.getByRole('alert')).toBeVisible();
+      await expect(filter).toBeVisible();
+      denyMonth = false;
+      await page.getByRole('button', { name: 'Повторить' }).click();
+      await expect(page.getByRole('heading', { name: 'Итого' })).toBeVisible();
+      await filter.selectOption('range');
+      await page.getByLabel('С даты').fill('2026-12-01');
+      await page.getByLabel('По дату').fill('2026-12-07');
+      const show = page.getByRole('button', { name: 'Показать' });
+      expect(await contrast(show)).toBeGreaterThanOrEqual(4.5);
+      await show.click();
+      await expect(page.getByText('Данные по выбранным ночам недоступны.')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Итого' })).toHaveCount(0);
+      await screenshot('range');
+      await page.getByRole('button', { name: 'Назад' }).click();
+      await expect(menu).toBeVisible();
     });
   }
 });

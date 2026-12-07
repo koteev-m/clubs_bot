@@ -88,9 +88,13 @@ for (const [scheme, width, role] of [
           },
         });
       }
-      if (path.endsWith('/business-overview')) {
+      if (path.endsWith('/operations/reports')) {
         return route.fulfill({
-          json: { clubId: '42', nights: [], reports: [] },
+          json: {
+            clubId: '42', clubName: 'Клуб МИКС', timezone: 'Europe/Moscow', nights: [],
+            configuredTables: 0, configuredPlaces: 0, comparisonClubs: [],
+            summary: { from: null, to: null, nights: 0, verifiedNights: 0, preliminary: false, metrics: null },
+          },
         });
       }
       if (path === listPath) {
