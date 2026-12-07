@@ -23,6 +23,7 @@ export default defineConfig({
     'guest-showcase-media.spec.ts',
     'financial-period-reports.spec.ts',
     'financial-shift.spec.ts',
+    'entrance-cabinet.spec.ts',
     'guest-program-dist.spec.ts',
   ],
   outputDir: join(tmpdir(), `clubs-owner-ux-${randomUUID()}`),

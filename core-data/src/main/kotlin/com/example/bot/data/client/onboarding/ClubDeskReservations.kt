@@ -34,20 +34,24 @@ internal class ClubDeskReservations(
     }
 
     fun entry(booking: DbRow): String? =
-        checkinStatus(booking, arrivedOnly = false)
+        checkin(booking, arrivedOnly = false)?.get("result_status")
             ?: "ARRIVED".takeIf { DeskBookingAdmission(state).alreadyVisited(booking) }
 
-    private fun hasArrived(booking: DbRow): Boolean =
-        DeskBookingAdmission(state).alreadyVisited(booking) || checkinStatus(booking, arrivedOnly = true) != null
+    fun arrivedAt(booking: DbRow): Instant? =
+        DeskBookingAdmission(state).confirmedVisit(booking)?.instant("first_checkin_at")
+            ?: checkin(booking, arrivedOnly = true)?.instant("occurred_at")
 
-    private fun checkinStatus(
+    private fun hasArrived(booking: DbRow): Boolean =
+        DeskBookingAdmission(state).alreadyVisited(booking) || checkin(booking, arrivedOnly = true) != null
+
+    private fun checkin(
         booking: DbRow,
         arrivedOnly: Boolean,
-    ): String? =
+    ): DbRow? =
         sql
             .row(
                 """
-                SELECT c.result_status FROM checkins c WHERE c.club_id=? AND c.event_id=?
+                SELECT c.result_status,c.occurred_at FROM checkins c WHERE c.club_id=? AND c.event_id=?
                 AND (?=FALSE OR c.result_status='DENIED')
                 AND (?=FALSE OR c.result_status IN ('ARRIVED','LATE'))
                 AND ((c.subject_type='BOOKING' AND (c.subject_id=? OR EXISTS (
@@ -65,7 +69,7 @@ internal class ClubDeskReservations(
                 booking["id"],
                 booking["guest_user_id"]?.toLong(),
                 booking["guest_user_id"]?.toLong(),
-            )?.get("result_status")
+            )
 
     fun apply(
         action: String,
@@ -284,13 +288,7 @@ internal class ClubDeskReservations(
         booking: DbRow,
         checkedAt: Instant,
     ): Boolean {
-        val until =
-            deadline(booking)
-                ?: night.end.takeIf { booking.active("staff_created") || booking["booking_channel"] == "MINI_APP" }
-        val due = until != null && checkedAt >= until
-        if (!due || hasArrived(booking) || state.hasBookingObligations(booking)) {
-            return false
-        }
+        if (!isOverdue(booking, checkedAt)) return false
         return sql.update(
             "UPDATE bookings SET status='NO_SHOW',updated_at=? WHERE id=? AND club_id=? AND status='BOOKED' " +
                 "AND staff_closed_session_id IS NULL",
@@ -298,6 +296,16 @@ internal class ClubDeskReservations(
             UUID.fromString(booking.getValue("id")),
             club,
         ) == 1
+    }
+
+    fun isOverdue(
+        booking: DbRow,
+        checkedAt: Instant,
+    ): Boolean {
+        val until =
+            deadline(booking)
+                ?: night.end.takeIf { booking.active("staff_created") || booking["booking_channel"] == "MINI_APP" }
+        return until != null && checkedAt >= until && !hasArrived(booking) && !state.hasBookingObligations(booking)
     }
 
     fun retentionMinutes(booking: DbRow): Long =

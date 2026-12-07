@@ -1,4 +1,5 @@
 import { PromoterCabinet, PROMOTER_BOOKING_PERMISSION } from './PromoterCabinet';
+import { EntranceCabinet } from './EntranceCabinet';
 import { ClubGuestProgramStaff } from './ClubGuestProgramStaff';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRemote } from './onboarding.hooks';
@@ -406,6 +407,7 @@ function Cabinet({
   const [preparation, setPreparation] = useState<PreparationView>();
   const [profile, setProfile] = useState<ClubProfile>();
   const [promoterOpen, setPromoterOpen] = useState(false);
+  const [entranceOpen, setEntranceOpen] = useState(false);
   const [guestProgramOpen, setGuestProgramOpen] = useState(false);
   const [financeShiftOpen, setFinanceShiftOpen] = useState(false);
   const [showcaseOpen, setShowcaseOpen] = useState(false);
@@ -474,14 +476,29 @@ function Cabinet({
   const managementEntry = clubManager || businessRole === 'BUSINESS_OWNER' || floorSettings;
   const programPermissions = profile?.guestProgramPermissions ?? [];
   const promoterEntry = profile?.promoterAssigned && (mode === 'overview' || mode === 'choice');
+  const entranceEntry = (businessRole === 'ENTRANCE_MANAGER' || profile?.entranceAssigned) &&
+    (mode === 'overview' || mode === 'choice');
+  const managesFinanceShift = profile?.permissions.includes('client.club.finance.shift.manage');
+  const openFinanceShift = () => { if (canLeave()) setFinanceShiftOpen(true); };
   const openPromoter = () => { if (canLeave()) setPromoterOpen(true); };
+  const openEntrance = () => { if (canLeave()) setEntranceOpen(true); };
+  if (profile && entranceEntry && (entranceOpen ||
+      (businessRole === 'ENTRANCE_MANAGER' && !promoterOpen && !financeShiftOpen))) {
+    return <EntranceCabinet key={id} credential={credential} profile={profile}
+      leave={entranceOpen ? () => setEntranceOpen(false) : leaveClub ?? back}
+      backLabel={entranceOpen ? 'Назад к клубу' : 'Другие кабинеты'}
+      reportPending={trackPending}
+      otherWorkspaces={!entranceOpen && <>
+        {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
+        {managesFinanceShift && <button className="ob-button" type="button" onClick={openFinanceShift}>Финансовая смена</button>}
+      </>} />;
+  }
   if (profile && (businessRole === 'PROMOTER' || (promoterEntry && promoterOpen))) {
     return <PromoterCabinet key={id + ':' + profile.permissions.includes(PROMOTER_BOOKING_PERMISSION)} credential={credential} profile={profile}
       leave={promoterOpen ? () => setPromoterOpen(false) : leaveClub ?? back}
       backLabel={promoterOpen ? 'Назад к клубу' : undefined}
       reportPending={trackPending} reportDirty={trackDirty} />;
   }
-  const managesFinanceShift = profile?.permissions.includes('client.club.finance.shift.manage');
   if (profile && (mode === 'overview' || mode === 'choice') && managesFinanceShift &&
       (businessRole === 'FINANCE_MANAGER' || financeShiftOpen || !permits('read'))) {
     const leaveFinanceShift = () => {
@@ -493,6 +510,8 @@ function Cabinet({
     return <Shell compact title="Финансовая смена" backDisabled={pending}
       back={leaveFinanceShift} backLabel={backLabel}>
       {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
+      {entranceEntry && businessRole !== 'ENTRANCE_MANAGER' &&
+        <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}
       <FinanceShiftWorkspace key={id} credential={credential} clubId={id} clubName={profile.name}
         back={leaveFinanceShift} backLabel={backLabel} backDisabled={pending}
         reportDirty={trackDirty} reportPending={trackPending} />
@@ -506,6 +525,7 @@ function Cabinet({
   }
   if (profile && (mode === 'overview' || mode === 'choice') && permits('read')) {
     const menu = [
+      ...(entranceEntry ? [{ label: 'Кабинет входа', run: openEntrance }] : []),
       ...(promoterEntry ? [{ label: 'Кабинет промоутера', run: openPromoter }] : []),
       ...(managesFinanceShift ? [{ label: 'Финансовая смена', run: () => { if (canLeave()) setFinanceShiftOpen(true); } }] : []),
       ...(!managementEntry && permits('team.manage') ? [{ label: 'Команда клуба', run: () => safeOpen('managers') }] : []),
@@ -607,6 +627,7 @@ function Cabinet({
           {(mode === 'overview' || mode === 'choice') && (
             <>
               {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
+              {entranceEntry && <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}
               {mode === 'choice' && !businessRole && preparation?.canManage && (
                 <p className="po-notice">
                   {preparation.published

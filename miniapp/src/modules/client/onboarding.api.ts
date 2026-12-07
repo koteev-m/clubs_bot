@@ -42,8 +42,9 @@ export function recoverableClientRead(error: unknown) {
 }
 
 export function repeatableClientRead(path: string, hasBody: boolean) {
-  // These POST routes only read reports or search invitations.
+  // These POST routes only read reports, search records.
   return !hasBody || /^\/api\/guest-cabinet-invitations\/staff\/clubs\/[1-9][0-9]*\/search(?:\?scope=promoter)?$/.test(path) ||
+    /^\/api\/guest-cabinet-invitations\/staff\/clubs\/[1-9][0-9]*\/entrance\/search$/.test(path) ||
     /^\/api\/client\/clubs\/[1-9][0-9]*\/operations\/(reports|financial-reports)$/.test(path);
 }
 
@@ -196,7 +197,8 @@ export async function onboardingRequest<T>(
         !controller.signal.aborted &&
         (options.isCurrent?.() ?? true) &&
         (response.status === 401 || (response.status === 403 && path === '/api/client/context')) &&
-        path.startsWith('/api/client/')
+        (path.startsWith('/api/client/') ||
+          /^\/api\/guest-cabinet-invitations\/staff\/clubs\/[1-9][0-9]*\/entrance(?:\/|$)/.test(path))
       )
         window.dispatchEvent(
           new CustomEvent<ClientAuthorityFailure>('client-authority-lost', { detail: { credential, error: failure } }),
