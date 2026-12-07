@@ -18,7 +18,7 @@ import CabinetEntry from './CabinetEntry';
 import { FilePickerSession } from '../shared/ui/FilePickerInput';
 
 const GuestCabinet = lazy(() => import('../modules/guest-cabinet/GuestCabinet'));
-const guestStart = /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_i_[0-9a-f]{32})?)$/;
+const guestStart = /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_[is]_[0-9a-f]{32})?)$/;
 
 function guestQueryStart(params: URLSearchParams) {
   return [params.get('tgWebAppStartParam'), params.get('startapp')].find((value) => value && guestStart.test(value)) ?? undefined;

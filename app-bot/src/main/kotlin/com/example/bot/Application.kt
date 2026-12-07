@@ -114,6 +114,7 @@ import com.example.bot.routes.guestCabinetRoutes
 import com.example.bot.routes.guestGamificationRoutes
 import com.example.bot.routes.guestInvitationRoutes
 import com.example.bot.routes.guestListInviteRoutes
+import com.example.bot.routes.guestListRegistrationRoutes
 import com.example.bot.routes.guestListRoutes
 import com.example.bot.routes.guestMusicRoutes
 import com.example.bot.routes.guestProgramRoutes
@@ -411,6 +412,14 @@ fun Application.module() {
         guestCabinet,
         config.bot.username,
         telegramGuestInvitationDelivery(guestInvitationGateway),
+    ) { config.bot.token }
+    guestListRegistrationRoutes(
+        com.example.bot.data.client.onboarding.GuestListRegistrationRepository(
+            checkNotNull(DataSourceHolder.dataSource),
+            appClock,
+        ),
+        guestCabinet,
+        config.bot.username,
     ) { config.bot.token }
     guestMusicRoutes(
         GuestMusicRepository(

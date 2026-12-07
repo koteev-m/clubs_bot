@@ -34,3 +34,31 @@
 .promoter-form .ob-field {
   margin: 0;
 }
+
+.promoter-form .promoter-night-select {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.promoter-night-interval {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.promoter-guest {
+  overflow-wrap: anywhere;
+}
+
+.promoter-guest-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.promoter-duplicate-confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}

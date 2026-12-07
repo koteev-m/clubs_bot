@@ -44,7 +44,7 @@ export function invitationError(reason: unknown, link = false) {
   return guestError(reason);
 }
 
-export function InvitationDetails({ invite }: { invite: GuestInvitationCard }) {
+export function InvitationDetails({ invite, guest = false }: { invite: GuestInvitationCard; guest?: boolean }) {
   return <>
     <h2>{invite.night.title || 'Клубная ночь'}</h2>
     <p className="gc-muted">{invite.club} · {nightHours(invite.night)}</p>
@@ -52,6 +52,7 @@ export function InvitationDetails({ invite }: { invite: GuestInvitationCard }) {
     {invite.conditions && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{invite.conditions}</p>}
     {(invite.status === 'ACCEPTED' || invite.status === 'ISSUED') &&
       <p className="gc-muted">До {dates(invite.expiresAt, invite.night.timezone)}</p>}
+    {guest && invite.status === 'ACCEPTED' && <p className="gc-muted">На входе покажите QR-код или назовите имя из приглашения.</p>}
   </>;
 }
 
@@ -127,8 +128,7 @@ export function GuestInvitations({ clubId, credential, token, enabled = true }: 
     {Boolean(items?.length) && <button className="gc-back"
       onClick={() => { setShownQr(''); setRefresh((value) => value + 1); }}>Обновить статус</button>}
     {items?.map((invite) => <section className="gc-card" key={invite.id}>
-      <InvitationDetails invite={invite} />
-      {invite.status === 'ACCEPTED' && <p className="gc-muted">На входе назовите имя из приглашения.</p>}
+      <InvitationDetails invite={invite} guest />
       {invite.qr && <>
         <button className="gc-secondary" aria-expanded={shownQr === invite.id}
           onClick={() => setShownQr((id) => id === invite.id ? '' : invite.id)}>

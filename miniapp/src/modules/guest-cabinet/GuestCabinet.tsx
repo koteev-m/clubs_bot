@@ -16,6 +16,7 @@ import {
 import { GuestQuestions } from './GuestQuestions';
 import { GuestMusic } from './GuestMusic';
 import { GuestInvitations, guestInvitationRoot, type GuestInvitationCard } from './GuestInvitations';
+import { GuestRegistration } from './GuestRegistration';
 import { GuestLoyalty, GuestVisits } from './GuestVisits';
 import PhotoReports from './PhotoReports';
 import { errorCode, errorStatus, guestApi, guestError, guestRoot, type Booking, type Floor, type GuestDirectory, type Hold, type Home } from './guest-api';
@@ -29,13 +30,16 @@ const launchPattern = new RegExp(`^gc_(${id})(?:_(n|b|q)_([0-9a-f-]+))?$`);
 const networkLaunchPattern = new RegExp(`^gn_(${id})$`);
 const clubIdPattern = new RegExp(`^${id}$`);
 const invitationLaunchPattern = new RegExp(`^gc_(${id})_i_([0-9a-f]{32})$`);
+const signupLaunchPattern = new RegExp(`^gc_(${id})_s_([0-9a-f]{32})$`);
 const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|music|visits|loyalty|invitations|q|r|[enq]/${id}|(?:b|confirmed|r)/${uuid})$`);
 
-function guestLaunch(start?: string): { club?: string; route?: string; token?: string; network?: string } {
+function guestLaunch(start?: string): { club?: string; route?: string; token?: string; registrationToken?: string; network?: string } {
   const network = start?.match(networkLaunchPattern);
   if (network) return { network: network[1] };
   const invitation = start?.match(invitationLaunchPattern);
   if (invitation) return { club: invitation[1], route: 'invitations', token: invitation[2] };
+  const signup = start?.match(signupLaunchPattern);
+  if (signup) return { club: signup[1], route: 'signup', registrationToken: signup[2] };
   const match = start?.match(launchPattern);
   if (!match) return {};
   return { club: match[1], route: match[2] ? `${match[2]}/${match[3]}` : 'home' };
@@ -192,7 +196,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
       <GuestSession key={matchingSnapshot.home.clubId} credential={credential} request={sessionRequest} home={matchingSnapshot.home}
         enabled={Boolean(ready)} initialRoute={original ? launch.route : undefined}
         explicitRoute={original && Boolean(start)}
-        invitationToken={original ? launch.token : undefined} refresh={refresh}
+        invitationToken={original ? launch.token : undefined} registrationToken={original ? launch.registrationToken : undefined} refresh={refresh}
         owner={owner ? onOwner : undefined} changeClub={back}
         openCatalogue={openCatalogue} openNetwork={openNetwork} onTheme={setGuestTheme}
       />
@@ -224,7 +228,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
 }
 
 function initialRoute(value?: string, explicit = false) {
-  if (explicit) return value && routePattern.test(value) ? value : 'home';
+  if (explicit) return value && (value === 'signup' || routePattern.test(value)) ? value : 'home';
   const hash = location.hash.slice(1).split('?')[0];
   if (routePattern.test(hash)) return hash;
   const ticket = new URLSearchParams(location.search).get('ticket');
@@ -233,13 +237,14 @@ function initialRoute(value?: string, explicit = false) {
 }
 
 export function GuestSession({
-  credential, request, home, initialRoute: first, invitationToken, refresh, owner, changeClub, showcase, openCatalogue, openNetwork, onTheme, explicitRoute, enabled = true,
+  credential, request, home, initialRoute: first, invitationToken, registrationToken, refresh, owner, changeClub, showcase, openCatalogue, openNetwork, onTheme, explicitRoute, enabled = true,
 }: {
   credential: string;
   request: ReturnType<typeof guestApi>;
   home: Home;
   initialRoute?: string;
   invitationToken?: string;
+  registrationToken?: string;
   refresh: () => Promise<Home | void>;
   owner?: () => void;
   changeClub?: () => void;
@@ -344,7 +349,7 @@ export function GuestSession({
 
   useEffect(() => {
     if (!enabled) return;
-    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'r'].includes(page)) return;
+    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'signup', 'r'].includes(page)) return;
     webApp.BackButton?.show();
     webApp.BackButton?.onClick(back);
     return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
@@ -548,7 +553,7 @@ export function GuestSession({
   const eventDetails = page === 'e' || Boolean(showcase && page === 'n');
   const pageTitles: Record<string, string> = {
     profile: 'Профиль', bookings: 'Мои брони', calendar: 'Календарь', music: 'Музыка',
-    invitations: 'Приглашения', visits: 'Мои ночи', loyalty: 'Лояльность и достижения', r: 'Фотоотчёты',
+    invitations: 'Приглашения', signup: 'Запись на вечеринку', visits: 'Мои ночи', loyalty: 'Лояльность и достижения', r: 'Фотоотчёты',
   };
   const title = pageTitles[page] ?? (
     page === 'q' ? (selected ? 'Обращение' : 'Вопросы клубу') :
@@ -664,6 +669,9 @@ export function GuestSession({
         })} /> : <section className="gc-card"><h1>Бронь недоступна</h1></section>}
     </>}
     {page === 'music' && <GuestMusic clubId={home.clubId} credential={credential} request={request} enabled={enabled} />}
+    {page === 'signup' && registrationToken && <GuestRegistration key={registrationToken} request={request}
+      club={home.clubId} credential={credential} token={registrationToken} name={home.guestName ?? ''} enabled={enabled}
+      invitations={() => go('invitations')} />}
     {page === 'invitations' && <>
       <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />На главную</button></div>
       <GuestInvitations clubId={home.clubId} credential={credential} token={pendingInvitationToken} enabled={enabled} />

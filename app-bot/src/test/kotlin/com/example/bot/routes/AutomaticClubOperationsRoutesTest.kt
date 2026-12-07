@@ -68,6 +68,8 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "100"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "101"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "102"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "103"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "104"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             clock.time = start.plusSeconds(30)
             val maintenance = ClientWorkingNightMaintenance(source, clock)

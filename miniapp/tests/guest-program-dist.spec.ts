@@ -561,3 +561,221 @@ for (const { width, theme } of [{ width: 320, theme: 'dark' }, { width: 390, the
     expect(forbidden).toEqual([]);
   });
 }
+
+test.describe('promoter guest lists', () => {
+  const root = '/api/client/clubs/1';
+  const path = root + '/promoter/guest-lists';
+  const permission = 'client.club.promoter.guest_lists';
+  const night = { id: '19', date: '2026-12-12', start: '2026-12-12T20:00:00Z', end: '2026-12-13T04:00:00Z' };
+  const newList = { id: '5', nightId: '19', title: 'Суббота · друзья клуба', date: night.date, editable: true, version: '1', entries: [] };
+
+  for (const { width, theme } of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'light' }] as const) {
+    test(`promoter creates and reviews a mass list (${width}px, ${theme})`, async ({ page }, info) => {
+      let created = false;
+      let denied = false;
+      let registration: { id?: string; link?: string; conditions?: string } = {};
+      let details = newList as Omit<typeof newList, 'entries'> & {
+        entries: { id: string; name: string; status: string; editable: boolean }[];
+      };
+      const commits: { key: string; body: unknown }[] = [];
+      const screens = process.env.CLB_GUEST_LIST_SCREENS;
+      const shot = async (screen: string) => {
+        expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(width);
+        if (screens) await page.screenshot({ path: join(screens, `${info.project.name}-${width}-${theme}-${screen}.png`) });
+      };
+
+      await page.setViewportSize({ width, height: 844 });
+      await page.route('**/api/**', (route) => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (url.pathname === '/api/platform/access') return route.fulfill({ status: 403 });
+        if (url.pathname === '/api/client/context') return route.fulfill({ json: {
+          clients: [{ id: '11', name: 'Группа клубов', clubs: [{ id: '1', name: 'Клуб на набережной' }] }],
+        } });
+        if (url.pathname === root + '/profile') return route.fulfill({ json: {
+          id: '1', clientId: '11', name: 'Клуб на набережной', timezone: 'Europe/Moscow',
+          businessRole: 'PROMOTER', permissions: ['client.club.read', ...(denied ? [] : [permission])],
+        } });
+        if (url.pathname === path && req.method() === 'GET') return route.fulfill({ json: {
+          timezone: 'Europe/Moscow', nights: [night], lists: created ? [details] : [],
+        } });
+        if (url.pathname === path + '/5') return route.fulfill({ json: details });
+        if (url.pathname === path + '/5/registration') {
+          if (req.method() === 'POST') {
+            const body = req.postDataJSON();
+            registration = body.action === 'open' ? {
+              id: '241401cc-e2e4-4f8d-9e54-e7557c4e0ed1',
+              link: 'https://t.me/synthetic_bot?startapp=gc_1_s_' + '7'.repeat(32),
+              conditions: body.conditions,
+            } : {};
+          }
+          return route.fulfill({ json: registration });
+        }
+        if (url.pathname === path && req.method() === 'POST') {
+          const body = req.postDataJSON();
+          if (body.action === 'create') {
+            created = true;
+            return route.fulfill({ json: details });
+          }
+          commits.push({ key: req.headers()['idempotency-key'], body });
+          if (commits.length === 1) {
+            details = {
+              ...newList, version: '2', entries: [
+                { id: '4', name: 'Анна Смирнова', status: 'ARRIVED', editable: false },
+                { id: '5', name: 'Анна Смирнова', status: 'ADDED', editable: true },
+              ],
+            };
+            return route.abort('connectionreset');
+          }
+          return route.fulfill({ json: details });
+        }
+        return route.fulfill({ status: 404, json: { code: 'not_found' } });
+      });
+      await page.goto('/app?mode=cabinet#' + new URLSearchParams({
+        tgWebAppData: 'fake-promoter-guest-lists', tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+      }));
+      await expect(page.getByRole('button', { name: 'Гостевые списки' })).toBeVisible();
+      await telegramTheme(page, theme);
+      await page.getByRole('button', { name: 'Гостевые списки' }).click();
+      const nightSelect = page.getByRole('combobox', { name: 'Операционная ночь' });
+      await expect(nightSelect.locator('option[value="19"]')).toHaveText('12.12 23:00–13.12 07:00');
+      await nightSelect.selectOption('19');
+      await expect(nightSelect).toHaveAccessibleDescription('12 дек., 23:00 — 13 дек., 07:00');
+      await expect(page.getByText('12 дек., 23:00 — 13 дек., 07:00', { exact: true })).toBeVisible();
+      await page.getByLabel('Название списка').fill(newList.title);
+      await shot('create');
+      await page.getByRole('button', { name: 'Создать список' }).click();
+      await expect(page.getByRole('heading', { name: newList.title })).toBeVisible();
+      await page.getByRole('button', { name: 'Вставить список ФИО' }).click();
+      const input = page.getByRole('textbox', { name: 'Одно ФИО на строку' });
+      await input.fill('А'.repeat(5001));
+      await page.getByRole('button', { name: 'Проверить ФИО' }).click();
+      await expect(page.getByText('Текст слишком длинный.', { exact: false })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Подтвердить добавление' })).toBeDisabled();
+      await expect(input).toHaveValue('А'.repeat(5001));
+      await input.fill('Анна Смирнова\nАнна  Смирнова');
+      await page.getByRole('button', { name: 'Проверить ФИО' }).click();
+      await expect(page.getByText('возможно, имя уже есть в списке')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Подтвердить добавление' })).toBeDisabled();
+      expect(commits).toHaveLength(0);
+      await page.getByLabel('Сохранить совпадающие имена отдельными записями').check();
+      await page.getByRole('button', { name: 'Подтвердить добавление' }).scrollIntoViewIfNeeded();
+      await shot('preview');
+      await page.getByRole('button', { name: 'Подтвердить добавление' }).click();
+      const outcome = page.getByText('Результат операции пока неизвестен');
+      await expect(outcome).toBeVisible();
+      await expect(outcome.locator('xpath=ancestor::div[@tabindex=-1]')).toBeFocused();
+      await page.getByRole('button', { name: 'Повторить ту же операцию' }).click();
+      await expect(page.getByText('Гости добавлены.')).toBeVisible();
+      expect(commits).toHaveLength(2);
+      expect(commits[1]).toEqual(commits[0]);
+      expect(commits[0].body).toMatchObject({ names: ['Анна Смирнова', 'Анна Смирнова'], allowDuplicates: true });
+      await expect(page.getByText('Пришёл', { exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Изменить Анна Смирнова' })).toHaveCount(1);
+      await shot('entries');
+      await page.getByLabel('Условия приглашения').fill('Вход по имени после 23:00');
+      await page.getByRole('button', { name: 'Создать ссылку' }).click();
+      await expect(page.getByLabel('Ссылка для гостей')).toHaveValue(registration.link!);
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: { writeText: async (value: string) => sessionStorage.setItem('copied-link', value) },
+      }));
+      await page.getByRole('button', { name: 'Скопировать ссылку' }).click();
+      await expect(page.getByText('Ссылка скопирована.')).toBeVisible();
+      expect(await page.evaluate(() => sessionStorage.getItem('copied-link'))).toBe(registration.link);
+      const registrationScreen = process.env.CLB_REGISTRATION_SCREENS;
+      if (registrationScreen) {
+        await page.getByRole('heading', { name: 'Самостоятельная запись' }).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(registrationScreen, `${info.project.name}-${width}-${theme}-promoter.png`) });
+      }
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.getByRole('button', { name: 'Закрыть запись' }).click();
+      await expect(page.getByRole('button', { name: 'Создать ссылку' })).toBeVisible();
+      denied = true;
+      await page.getByRole('button', { name: 'Назад', exact: true }).click();
+      await page.getByRole('button', { name: 'Назад', exact: true }).click();
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await expect(page.getByRole('button', { name: 'Гостевые списки' })).toHaveCount(0);
+    });
+  }
+});
+
+test.describe('registration by promoter link', () => {
+  const signupToken = '7'.repeat(32);
+  const launch = 'gc_1_s_' + signupToken;
+  const publicRoot = '/api/guest-list-registration/clubs/1';
+  const fixtureNight = {
+    id: '19', title: 'Суббота у воды', businessDate: '2026-12-12', timezone: 'Europe/Moscow',
+    startsAt: '2026-12-12T20:00:00Z', endsAt: '2026-12-13T04:00:00Z', cutoffAt: '2026-12-13T03:00:00Z',
+  };
+  const invitation = {
+    id: '0cd17021-23a5-4cbd-8f4c-fcf6a5231b95', name: 'Анна Иванова', club: 'Клуб на набережной',
+    status: 'ACCEPTED', conditions: 'Вход по имени после 23:00', expiresAt: fixtureNight.endsAt,
+    qr: 'gc-invite:3fc9342b-118a-4f27-b76d-d2931b31d7b3',
+    night: { ...fixtureNight, date: fixtureNight.businessDate },
+  };
+
+  for (const { width, theme } of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'light' }] as const) {
+    test(`guest confirms through Telegram launch at ${width} px in ${theme}`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 850 });
+      await page.clock.setFixedTime(new Date('2026-12-07T12:00:00Z'));
+      await page.emulateMedia({ colorScheme: theme });
+      const posterUrl = '/api/guest-cabinet/clubs/1/showcase/19/43afb3fe-56a1-4c03-8d43-cf7c77703592/full';
+      const cover = await sampleCover(page);
+      const initData = new URLSearchParams({ start_param: launch, hash: 'fixture' }).toString();
+      const poster = { url: posterUrl, width: 320, height: 240, alt: 'Афиша вечеринки' };
+      let confirms = 0;
+      await page.route('**/api/**', (route) => {
+        const req = route.request();
+        const pathname = new URL(req.url()).pathname;
+        if (pathname === '/api/guest-cabinet/entry') return route.fulfill({ json: { clubs: [{ id: '1', name: invitation.club }], canBrowseCatalogue: true } });
+        if (pathname === '/api/guest-cabinet') return route.fulfill({ json: {
+          clubId: '1', name: invitation.club, guestId: '22', guestName: 'Анна Иванова',
+          timezone: fixtureNight.timezone, nights: [], bookings: [], holdMinutes: 10, retentionMinutes: 0,
+        } });
+        if (pathname === '/api/platform/access') return route.fulfill({ status: 403 });
+        if (pathname === publicRoot + '/preview') {
+          expect(req.postDataJSON()).toEqual({ token: signupToken });
+          return route.fulfill({ json: { club: invitation.club, promoter: 'Мария Светлова', conditions: invitation.conditions,
+            registered: false, night: { ...fixtureNight, poster: { preview: poster, full: poster } },
+          } });
+        }
+        if (pathname === posterUrl) return route.fulfill({ contentType: 'image/png', body: cover });
+        if (pathname === publicRoot + '/confirm') {
+          confirms++;
+          expect(req.postDataJSON()).toEqual({ token: signupToken, name: invitation.name });
+          return confirms === 1 ? route.abort('connectionreset') : route.fulfill({ json: invitation });
+        }
+        if (pathname === '/api/guest-cabinet-invitations/clubs/1')
+          return route.fulfill({ json: { invitations: confirms > 0 ? [invitation] : [] } });
+        return route.fulfill({ status: 404 });
+      });
+      await page.goto('/app?mode=cabinet#' + new URLSearchParams({
+        tgWebAppData: initData, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+        tgWebAppStartParam: launch,
+      }));
+      await expect(page.getByRole('heading', { name: fixtureNight.title })).toBeVisible();
+      await telegramTheme(page, theme, page.locator('.gc-shell'));
+      await expect(page.getByText('Приглашает Мария Светлова')).toBeVisible();
+      await expect(page.getByAltText(poster.alt)).toBeVisible();
+      await expect(page.getByLabel('Имя и фамилия')).toHaveValue(invitation.name);
+      await expect(page.getByRole('button', { name: 'Выбрать стол' })).toHaveCount(0);
+      expect(confirms).toBe(0);
+      const target = process.env.CLB_REGISTRATION_SCREENS;
+      if (target) await page.screenshot({ path: join(target, `${info.project.name}-${width}-${theme}-guest.png`), fullPage: true });
+      const register = page.getByRole('button', { name: 'Записаться и получить приглашение' });
+      await register.click();
+      await expect(page.getByRole('alert')).toBeVisible();
+      await register.click();
+      await expect(page.getByText('Приглашение доступно в гостевом кабинете.')).toBeVisible();
+      const entryHint = page.getByText('На входе покажите QR-код или назовите имя из приглашения.');
+      await expect(entryHint).toBeVisible();
+      await page.getByRole('button', { name: 'Мои приглашения' }).click();
+      await expect(page.getByText(invitation.name, { exact: false })).toBeVisible();
+      await expect(entryHint).toBeVisible();
+      await page.getByRole('button', { name: 'Показать QR для входа' }).click();
+      await expect(page.locator('canvas')).toBeVisible();
+      if (target) await page.screenshot({ path: join(target, `${info.project.name}-${width}-${theme}-invitation.png`), fullPage: true });
+      expect(confirms).toBe(2);
+    });
+  }
+});

@@ -29,7 +29,26 @@ internal class GuestInvitationOperations(
         val state = views.state(row)
         if (state != "ISSUED" && state != "ACCEPTED") fail("not_found")
         if (!accept || accepted == user) return views.card(row)
-        val id = UUID.fromString(row["id"])
+        val attribution = GuestInvitationAttribution(scope).takeIf { sql.registrationAttributionPresent() }
+        val night = row.long("night_id")
+        val promoter = row["issuance_promoter_id"]?.toLong()
+        val previous = attribution?.winner(night, user)
+        val confirmed =
+            if (previous != null && promoter != null) {
+                previous
+            } else {
+                val id = UUID.fromString(row["id"])
+                bind(id, user)
+                if (previous == null) attribution?.record(night, user, id, promoter)
+                id
+            }
+        return views.card(views.byId(confirmed))
+    }
+
+    private fun bind(
+        id: UUID,
+        user: Long,
+    ) {
         val now = scope.now
         sql.update(
             "UPDATE guest_personal_invitations SET accepted_by=?,accepted_at=?,updated_at=? WHERE id=?",
@@ -39,7 +58,6 @@ internal class GuestInvitationOperations(
             id,
         )
         audit(user, "accept", id, now)
-        return views.card(views.byId(id))
     }
 
     fun issue(
@@ -69,6 +87,39 @@ internal class GuestInvitationOperations(
         }
         if (body.sendTelegram && body.recipientTelegramId == null) fail("validation_error")
         val recipient = body.recipientTelegramId?.let { sql.user(it)?.long("id") ?: fail("not_found") }
+        val promoter =
+            if (!staff.manage && sql.registrationAttributionPresent()) {
+                GuestInvitationAttribution(
+                    scope,
+                ).promoter(actor, staff.user, java.time.Clock.fixed(scope.now, java.time.ZoneOffset.UTC))
+            } else {
+                null
+            }
+        val id = store(staff.user, body, recipient, command.token, expiry, promoter)
+        return receipts.save(staff, command, digest, id, body.recipientTelegramId.takeIf { body.sendTelegram })
+    }
+
+    fun issueForRegistration(
+        promoter: Long,
+        guest: Long,
+        body: GuestInvitationIssue,
+        entry: Long,
+    ): JsonObject {
+        val expiry = expiry(views.eligibleNight(body.night), null)
+        val id = store(promoter, body, guest, UUID.randomUUID().toString(), expiry, promoter)
+        bind(id, guest)
+        GuestInvitationAttribution(scope).record(body.night, guest, id, promoter, entry)
+        return views.card(views.byId(id))
+    }
+
+    private fun store(
+        creator: Long,
+        body: GuestInvitationIssue,
+        recipient: Long?,
+        token: String,
+        expiry: Instant,
+        promoter: Long?,
+    ): UUID {
         val id = UUID.randomUUID()
         val now = scope.now
         sql.update(
@@ -77,18 +128,23 @@ internal class GuestInvitationOperations(
             id,
             club,
             body.night,
-            staff.user,
-            name,
-            conditions,
-            invitationHash(command.token),
+            creator,
+            body.name.trim(),
+            body.conditions.trim(),
+            invitationHash(token),
             UUID.randomUUID(),
             recipient,
             expiry,
             now,
             now,
         )
-        audit(staff.user, "issue", id, now)
-        return receipts.save(staff, command, digest, id, body.recipientTelegramId.takeIf { body.sendTelegram })
+        if (promoter !=
+            null
+        ) {
+            sql.update("UPDATE guest_personal_invitations SET issuance_promoter_id=? WHERE id=?", promoter, id)
+        }
+        audit(creator, "issue", id, now)
+        return id
     }
 
     fun manage(
