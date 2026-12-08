@@ -23,6 +23,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.sql.DataSource
@@ -84,7 +87,7 @@ open class JointFinanceBookingNoticesTest : GuestCabinetRoutesFixture() {
             val fixture = prepare(source, currentNight = true)
             val guestTime = fixture.start.plusSeconds(135)
             val cutoff = guestTime.plusSeconds(5)
-            val clock = DeskClock()
+            val clock = DeskClock().apply { time = time.truncatedTo(ChronoUnit.MICROS) }
             val telegram = ConcurrentLinkedQueue<JsonObject>()
             source.seedTemplate(fixture)
             withGuestApp(source, fixture, guestTime = guestTime, installExtra = {
@@ -157,7 +160,9 @@ open class JointFinanceBookingNoticesTest : GuestCabinetRoutesFixture() {
         val firstCommand = submission(fixture, initial, "120000")
         val firstKey = UUID.randomUUID().toString()
         val first = ok(root, FINANCIER, firstCommand, key = firstKey)
-        assertEquals("120000", first.getValue("submission").jsonObject.string("revenueMinor"))
+        val firstRow = first.getValue("submission").jsonObject
+        assertEquals("120000", firstRow.string("revenueMinor"))
+        assertEquals(clock.time.toString(), firstRow.string("submittedAt"))
         clock.time = clock.time.plusSeconds(45)
         val ops = "$C/clubs/${fixture.club}/operations"
         val payment =
@@ -183,10 +188,16 @@ open class JointFinanceBookingNoticesTest : GuestCabinetRoutesFixture() {
         val secondKey = UUID.randomUUID().toString()
         val second = ok(root, FINANCIER, secondCommand, key = secondKey)
         assertEquals(second, ok(root, FINANCIER, secondCommand, key = secondKey))
-        val firstRow = first.getValue("submission").jsonObject
         val secondRow = second.getValue("submission").jsonObject
         assertEquals(firstRow["submittedAt"], secondRow["previousAt"])
         assertEquals(clock.time.toString(), secondRow.string("submittedAt"))
+        assertEquals(
+            Duration.ofSeconds(45),
+            Duration.between(
+                Instant.parse(secondRow.string("previousAt")),
+                Instant.parse(secondRow.string("submittedAt")),
+            ),
+        )
         assertEquals("940000", secondRow.string("revenueDeltaMinor"))
         assertEquals("1060000", secondRow.string("revenueMinor"))
         assertEquals(first, ok(root, FINANCIER, firstCommand, key = firstKey))

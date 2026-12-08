@@ -14,6 +14,7 @@ import kotlinx.serialization.json.put
 import org.jetbrains.exposed.sql.Database
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -208,7 +209,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
     @Test
     fun `automatic reports freeze cumulative totals and replay despite newer readings`() =
         database { source ->
-            val clock = DeskClock()
+            val clock = DeskClock().apply { time = time.truncatedTo(ChronoUnit.MICROS) }
             withApp(source, clock) {
                 val (club, other) = business(source)
                 val staff = "$C/clubs/$club/managers"
@@ -268,6 +269,14 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals("Counted cash again", last.string("reason"))
                 assertEquals(original["submittedAt"], last["previousAt"])
                 assertEquals(clock.time.toString(), last.string("submittedAt"))
+                assertEquals(original["submittedAt"], history.first().jsonObject["submittedAt"])
+                assertEquals(
+                    Duration.ofSeconds(45),
+                    Duration.between(
+                        Instant.parse(last.string("previousAt")),
+                        Instant.parse(last.string("submittedAt")),
+                    ),
+                )
                 if (source.connection.use { it.metaData.databaseProductName } == "PostgreSQL") {
                     kotlin.test.assertFailsWith<java.sql.SQLException> {
                         source.statement("UPDATE client_finance_interim_reports SET snapshot='{}'")

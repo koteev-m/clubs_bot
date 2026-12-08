@@ -26,6 +26,8 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
@@ -156,7 +158,7 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
                 val hold = hold(fixture)
                 val root = guestRoot(fixture)
                 val booked = ok("$root/bookings", CABINET_GUEST, confirmation(fixture, hold, 2))
-                val clock = DeskClock()
+                val clock = DeskClock().apply { time = time.truncatedTo(ChronoUnit.SECONDS).plusNanos(123_456_789) }
                 val from = Instant.EPOCH
                 val worker =
                     worker(source, fixture, clock) {
@@ -168,12 +170,29 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
                 assertTrue(worker.runOnce())
                 assertEquals("QUEUED", source.status("CONFIRMED"))
                 assertFalse(worker.runOnce())
-                clock.time = clock.time.plusSeconds(45)
+                val unrounded = clock.time.plusSeconds(45)
+                val retryAt = source.nextConfirmationAttempt()
+                assertEquals(unrounded.truncatedTo(ChronoUnit.MICROS).plusNanos(1_000), retryAt)
+                if (source.connection.use { it.metaData.databaseProductName } == "H2") {
+                    clock.time = unrounded
+                    assertFalse(worker.runOnce())
+                }
+                clock.time = retryAt.minusNanos(1_000)
+                assertFalse(worker.runOnce())
+                clock.time = retryAt
                 assertTrue(worker(source, fixture, clock) { TelegramBookingReply(503, TEMPORARY) }.runOnce())
                 assertEquals("QUEUED", source.status("CONFIRMED"))
-                clock.time = clock.time.plusSeconds(60)
+                val finalAttempt = source.nextConfirmationAttempt()
+                assertEquals(retryAt.plusSeconds(30), finalAttempt)
+                clock.time = finalAttempt.minusNanos(1_000)
+                assertFalse(worker.runOnce())
+                clock.time = finalAttempt
                 assertTrue(worker(source, fixture, clock) { TelegramBookingReply(403, REJECTED) }.runOnce())
                 assertEquals("FAILED", source.status("CONFIRMED"))
+                assertEquals(
+                    "TELEGRAM_REJECTED",
+                    source.scalar("SELECT outcome FROM guest_booking_notices WHERE kind='CONFIRMED'"),
+                )
 
                 val cancel = "$root/bookings/${booked.string("id")}/cancel"
                 ok(cancel, CABINET_GUEST, obj())
@@ -225,6 +244,41 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
                 assertEquals("UNKNOWN", source.status("CANCELLED"))
                 clock.time = clock.time.plusSeconds(120)
                 assertFalse(worker.runOnce())
+            }
+        }
+
+    @Test
+    fun `temporary Telegram errors stop at the retry budget`() =
+        database { source ->
+            val fixture = prepare(source, currentNight = true)
+            withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
+                ok("${guestRoot(fixture)}/bookings", CABINET_GUEST, confirmation(fixture, hold(fixture), 2))
+                val clock = DeskClock().apply { time = time.truncatedTo(ChronoUnit.MICROS) }
+                val delivery = worker(source, fixture, clock) { TelegramBookingReply(503, TEMPORARY) }
+                for (attempt in 1..4) {
+                    assertTrue(delivery.runOnce())
+                    assertEquals(attempt.toString(), source.scalar("SELECT attempts FROM guest_booking_notices"))
+                    if (attempt < 4) {
+                        assertEquals("QUEUED", source.status("CONFIRMED"))
+                        val retryAt = source.nextConfirmationAttempt()
+                        assertEquals(clock.time.plusSeconds(attempt * 15L), retryAt)
+                        clock.time = retryAt
+                    }
+                }
+                assertEquals("FAILED", source.status("CONFIRMED"))
+                assertEquals("RETRY_LIMIT", source.scalar("SELECT outcome FROM guest_booking_notices"))
+                assertFalse(delivery.runOnce())
+            }
+        }
+
+    private fun DataSource.nextConfirmationAttempt(): Instant =
+        connection.use { jdbc ->
+            jdbc.createStatement().use { statement ->
+                val query = "SELECT next_attempt_at FROM guest_booking_notices WHERE kind='CONFIRMED'"
+                statement.executeQuery(query).use { rows ->
+                    check(rows.next())
+                    rows.getObject(1, OffsetDateTime::class.java).toInstant()
+                }
             }
         }
 
