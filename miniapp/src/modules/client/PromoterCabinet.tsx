@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, ClipboardList, Ticket, Users } from 'lucide-react';
+import { CalendarDays, BarChart3, ClipboardList, Ticket, Users } from 'lucide-react';
 import { GuestInvitationStaff } from '../guest-cabinet/GuestInvitationStaff';
 import { nightHours } from '../guest-cabinet/guest-format';
 import { PROMOTER_GUEST_LISTS_PERMISSION, PromoterGuestLists } from './PromoterGuestLists';
+import { PromoterAnalytics } from './PromoterAnalytics';
 import { CommandState, RemoteState, Shell } from './OnboardingShared';
 import { endWorkingSession } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
@@ -20,7 +21,7 @@ type Table = { id: string; number: string; capacity: number; hall: string; avail
 type Booking = { id: string; status: string; date: string; guestName: string; tableNumber: string };
 type Workspace = { canBook: boolean; timezone: string; nights: Night[]; bookings?: Booking[] };
 type NightView = { night: Night; bookable: boolean; tables: Table[] };
-type Section = 'home' | 'calendar' | 'bookings' | 'invitations' | 'guest-lists';
+type Section = 'home' | 'calendar' | 'bookings' | 'invitations' | 'guest-lists' | 'analytics';
 
 export function PromoterCabinet({ credential, profile, leave, reportPending, reportDirty, backLabel = 'Другие кабинеты' }: {
   credential: string;
@@ -91,6 +92,10 @@ export function PromoterCabinet({ credential, profile, leave, reportPending, rep
     return <PromoterGuestLists credential={credential} club={profile.id} clubName={profile.name}
       leave={() => select('home')} reportPending={reportPending} reportDirty={reportDirty} />;
   }
+  if (section === 'analytics') {
+    return <PromoterAnalytics key={`${canBook}:${canManageLists}`} credential={credential}
+      club={profile.id} clubName={profile.name} leave={() => select('home')} />;
+  }
 
   return <Shell title={section === 'home' ? profile.name : section === 'invitations' ? 'Приглашения' :
     section === 'bookings' ? 'Мои бронирования' : table ? 'Подтверждение брони' : night ? 'Доступные столы' : 'Календарь ночей'}
@@ -103,6 +108,7 @@ export function PromoterCabinet({ credential, profile, leave, reportPending, rep
           {canBook && <button className="ob-button" onClick={() => select('bookings')}><ClipboardList size={20} aria-hidden />Мои бронирования</button>}
           {canManageLists && <button className="ob-button" onClick={() => select('guest-lists')}><Users size={20} aria-hidden />Гостевые списки</button>}
           {canInvite && <button className="ob-button" onClick={() => select('invitations')}><Ticket size={20} aria-hidden />Приглашения</button>}
+          <button className="ob-button" onClick={() => select('analytics')}><BarChart3 size={20} aria-hidden />Моя статистика</button>
         </nav>
         {!canBook && <p className="po-notice">Бронирование доступно после выдачи отдельного права управляющим клуба.</p>}
         <button className="ob-button" onClick={() => {

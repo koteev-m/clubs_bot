@@ -55,7 +55,8 @@ export function createClubRequestScope(
         recheckProfile?.();
         return;
       }
-      if (error instanceof OnboardingError && error.status === 404 && ([prefix + '/promoter/bookings', prefix + '/promoter/guest-lists'].includes(path) ||
+      if (error instanceof OnboardingError && error.status === 404 && ([prefix + '/promoter/bookings',
+          prefix + '/promoter/guest-lists', prefix + '/promoter/analytics'].includes(path) ||
           (path.startsWith(prefix + '/promoter/guest-lists/') && path.endsWith('/registration')))) {
         recheckProfile?.();
         return;

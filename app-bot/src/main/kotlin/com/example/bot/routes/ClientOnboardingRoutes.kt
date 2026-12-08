@@ -112,6 +112,7 @@ private fun Route.clientApplicationEndpoints(api: OnboardingHttp) {
 }
 
 private fun Route.clubOperationsEndpoints(api: OnboardingHttp) {
+    post("/clubs/{id}/promoter/analytics") { api.read(call, OnboardingRead.PROMOTER_ANALYTICS_GET, "id", body = true) }
     get("/clubs/{id}/promoter/guest-lists") { api.read(call, OnboardingRead.PROMOTER_GUEST_LIST_GET, "id") }
     get("/clubs/{id}/promoter/guest-lists/{listId}") {
         api.read(call, OnboardingRead.PROMOTER_GUEST_LIST_GET, "id", pathIds = listOf("listId"))

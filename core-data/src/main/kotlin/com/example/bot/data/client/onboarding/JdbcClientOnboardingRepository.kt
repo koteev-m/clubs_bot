@@ -55,7 +55,6 @@ class JdbcClientOnboardingRepository(
                             OnboardingRead.CLUB_BUSINESS_OVERVIEW,
                             OnboardingRead.CLUB_OPERATIONS_GET,
                             OnboardingRead.CLUB_DEPOSIT_CONFIG_GET,
-                            OnboardingRead.CLUB_OPERATING_REPORTS,
                             OnboardingRead.CLUB_FINANCIAL_REPORTS,
                             OnboardingRead.CLUB_FINANCIAL_REPORT_PERIOD,
                             OnboardingRead.CLUB_CLOSED_SHIFT_REPORT,
@@ -143,6 +142,7 @@ class JdbcClientOnboardingRepository(
                             required(resourceId),
                         ).read(body)
                     OnboardingRead.PROMOTER_WORKSPACE_GET -> PromoterWorkspace(session, required(resourceId)).get(body)
+                    OnboardingRead.PROMOTER_ANALYTICS_GET -> PromoterAnalytics(session, required(resourceId)).read(body)
                     OnboardingRead.CLUB_OPERATIONS_GET -> ClubNightDesk(session, required(resourceId)).read(body)
                     OnboardingRead.CLUB_DEPOSIT_CONFIG_GET ->
                         ClubDepositConfiguration(session, required(resourceId)).get(includeInactive = true)

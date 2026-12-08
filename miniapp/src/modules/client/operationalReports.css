@@ -1,0 +1,77 @@
+.operational-panel,
+.operational-report,
+.operational-nights {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+}
+
+.operational-report :is(h2, h3, h4, p, dl) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.operational-report :is(select, input) {
+  min-width: 0;
+  width: 100%;
+}
+
+.operational-coverage,
+.operational-comparison {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.operational-coverage:empty {
+  display: none;
+}
+
+.operational-counters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.operational-counters > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  border: 1px solid var(--po-line);
+  border-radius: var(--nc-control-radius);
+}
+
+.operational-counters dd,
+.operational-sources dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.operational-counters dd {
+  font-size: 1.15em;
+}
+
+.operational-sources > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block: 0.3rem;
+}
+
+.operational-sources dd {
+  text-align: end;
+  flex-shrink: 0;
+}
+
+.operational-details > summary {
+  cursor: pointer;
+  min-height: 2.75rem;
+  align-content: center;
+}
+
+.operational-details[open] > :not(summary) {
+  margin-block: 0.5rem;
+}

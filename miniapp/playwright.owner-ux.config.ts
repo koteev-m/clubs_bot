@@ -22,6 +22,7 @@ export default defineConfig({
     'guest-catalogue.spec.ts',
     'guest-showcase-media.spec.ts',
     'financial-period-reports.spec.ts',
+    'management-analytics.spec.ts',
     'financial-shift.spec.ts',
     'entrance-cabinet.spec.ts',
     'guest-program-dist.spec.ts',
