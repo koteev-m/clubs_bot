@@ -48,6 +48,7 @@ export interface ClubProfile {
   promoterAssigned?: boolean;
   entranceAssigned?: boolean;
   guestProgramPermissions?: string[];
+  guestPublished?: boolean;
   guestLink?: string;
   region?: string;
   id: string;

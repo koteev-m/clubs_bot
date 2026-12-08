@@ -156,6 +156,7 @@ import com.example.bot.telegram.InvitationTelegramHandler
 import com.example.bot.telegram.SupportTelegramHandler
 import com.example.bot.telegram.TelegramCallbackRouter
 import com.example.bot.telegram.TelegramClient
+import com.example.bot.telegram.TelegramGuestBookingFallback
 import com.example.bot.telegram.TelegramGuestFallbackHandler
 import com.example.bot.telegram.installDefaultCabinetMenu
 import com.example.bot.telegram.webhook.TelegramWebhookIngressMetrics
@@ -327,10 +328,36 @@ fun Application.module() {
             userRepository = userRepository,
         )
     val clientContextRepository = JdbcClientContextRepository(checkNotNull(DataSourceHolder.dataSource))
+    val guestClubId = System.getenv("GUEST_CABINET_CLUB_ID")?.toLongOrNull()?.takeIf { it > 0 }
+    val guestPublication =
+        guestPublication(
+            System.getenv("GUEST_CABINET_ACCESS_MODE"),
+            System.getenv("GUEST_CABINET_PUBLISHED_CLUB_IDS"),
+            System.getenv("GUEST_CABINET_STAGE_DEMO_CLUB_IDS"),
+            guestClubId,
+            System.getenv("GUEST_CABINET_ALLOWED_TELEGRAM_IDS"),
+            System.getenv("APP_ENV"),
+            System.getenv("APP_PROFILE"),
+        )
+    val guestCabinet =
+        com.example.bot.data.client.onboarding.GuestCabinetRepository(
+            checkNotNull(DataSourceHolder.dataSource),
+            guestClubId,
+            appClock,
+            privacyConfig.phoneCipher,
+            publication = guestPublication,
+        )
     val telegramGuestFallbackHandler =
         TelegramGuestFallbackHandler(
             send = telegramClient::send,
-            bookingState = bookingState,
+            guestBookings =
+                TelegramGuestBookingFallback(
+                    send = telegramClient::send,
+                    bookings = guestCabinet.chat::bookings,
+                    invitationClubs = guestCabinet.chat::invitationClubs,
+                    botUsername = config.bot.username,
+                    miniAppUrl = config.miniAppUrl,
+                ),
             clubsRepository = clubsRepository,
             userRepository = userRepository,
             userIdentityProvisioner = userIdentityProvisioner,
@@ -338,7 +365,6 @@ fun Application.module() {
             currentBotUserIdProvider = telegramClient::currentBotUserId,
             botUsername = config.bot.username,
             miniAppUrl = config.miniAppUrl,
-            qrSecretProvider = { System.getenv("QR_SECRET") ?: "" },
             configuredOwnerId = config.bot.ownerId,
             hasClientMembership = { telegramId ->
                 clientContextRepository.context(telegramId, ClientAudience.Platform).isNotEmpty()
@@ -385,25 +411,6 @@ fun Application.module() {
 
     // 8) Роуты (все роуты сами внутри вешают withMiniAppAuth на нужные ветки)
     errorCodesRoutes()
-    val guestClubId = System.getenv("GUEST_CABINET_CLUB_ID")?.toLongOrNull()?.takeIf { it > 0 }
-    val guestPublication =
-        guestPublication(
-            System.getenv("GUEST_CABINET_ACCESS_MODE"),
-            System.getenv("GUEST_CABINET_PUBLISHED_CLUB_IDS"),
-            System.getenv("GUEST_CABINET_STAGE_DEMO_CLUB_IDS"),
-            guestClubId,
-            System.getenv("GUEST_CABINET_ALLOWED_TELEGRAM_IDS"),
-            System.getenv("APP_ENV"),
-            System.getenv("APP_PROFILE"),
-        )
-    val guestCabinet =
-        com.example.bot.data.client.onboarding.GuestCabinetRepository(
-            checkNotNull(DataSourceHolder.dataSource),
-            guestClubId,
-            appClock,
-            privacyConfig.phoneCipher,
-            publication = guestPublication,
-        )
     installGuestBookingNoticeDelivery(
         com.example.bot.data.client.onboarding.GuestBookingNoticeQueue(
             checkNotNull(DataSourceHolder.dataSource),

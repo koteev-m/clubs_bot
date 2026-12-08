@@ -53,6 +53,8 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
       title: 'Команда', hint: 'Сотрудники, роли и полномочия', icon: <Users /> });
   if (report)
     main.push({ section: 'management-reports', title: 'Показатели', hint: 'Загрузка, посещаемость и финансы', icon: <BarChart3 /> });
+  if (basicRead)
+    main.push({ section: 'readiness', title: 'Проверка готовности', icon: <ClipboardList /> });
   if (basicRead || can('profile.write')) settings.push({ section: 'profile', title: 'Профиль клуба', icon: <Store /> });
   if (can('layout.write') || basicRead) settings.push({ section: 'layout', title: 'Залы и схемы', icon: <Map /> });
   if (can('booking_rules.write') || basicRead) settings.push({ section: 'booking-rules', title: 'Правила бронирования', icon: <ClipboardList /> });
@@ -77,8 +79,6 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
         <summary aria-label="Меню управления"><AlignLeft aria-hidden="true" /></summary>
         <div>
           <button type="button" disabled={busy} onClick={back}><ArrowLeft aria-hidden="true" />Назад к клубу</button>
-          {basicRead &&
-            <button type="button" disabled={busy} onClick={() => open('readiness')}>Проверка готовности</button>}
           {guestProgram && <button type="button" disabled={busy} onClick={guestProgram}>Гостевая программа</button>}
           {financeSettings && depositSettings &&
             <button type="button" disabled={busy} onClick={() => open('deposit-configuration')}>Распределение депозита</button>}

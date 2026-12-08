@@ -84,6 +84,7 @@ async function createClub(
   await expect(
     page.getByRole('heading', {
       name,
+      level: 1,
       exact: true,
     }),
   ).toBeVisible();
@@ -1801,6 +1802,129 @@ test('working roles keep booking and seating in the selected club after Telegram
 
 });
 
+
+test('a second club can be configured from its own readiness screen without guest publication', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(8_000);
+  const platform = await identity(request, 'owner');
+  const owner = await identity(request, 'recipient');
+  const manager = await identity(request, 'foreign');
+  const entrance = await identity(request, 'second-manager');
+  const invitation = await api(request, platform, '/api/platform/onboarding/invitations', {
+    clientName: 'Две площадки ' + randomUUID().slice(0, 6), recipientLabel: 'Владелец', allowedClubs: 2,
+  });
+  await api(request, owner, '/api/client/invitations/' + invitation.id + '/claim', {
+    token: invitation.token, expectedVersion: invitation.version,
+  });
+  const organization = '/api/platform/onboarding/clients/' + invitation.clientId;
+  const member = (await api(request, platform, organization)).members.find(
+    (item: { telegramUserId: string }) => item.telegramUserId === '998102',
+  );
+  await api(request, platform, organization + '/members/' + member.userId + '/business-owner', {
+    expectedVersion: member.version,
+  });
+  const first = await createClub(page, owner, invitation.clientId, 'Первая площадка проверки');
+  const club = await createClub(page, owner, invitation.clientId, 'Вторая площадка проверки');
+  const root = '/api/client/clubs/' + club.id;
+  const firstRoot = '/api/client/clubs/' + first.id;
+  async function assign(sender: string, recipient: string, role: string) {
+    const roster = await api(request, sender, root + '/managers');
+    const invite = await api(request, sender, root + '/managers', {
+      action: 'invite', expectedVersion: roster.version, recipientLabel: 'Синтетический сотрудник', role,
+    });
+    const preview = await api(request, recipient, '/api/client/manager-invitations/resolve', { token: invite.token });
+    await api(request, recipient, '/api/client/manager-invitations/' + preview.id + '/claim', {
+      token: invite.token, expectedVersion: preview.version,
+    });
+  }
+  await assign(owner, manager, 'CLUB_MANAGER');
+  await assign(manager, entrance, 'ENTRANCE_MANAGER');
+
+  const address = '/app?mode=client&screen=management&resource=' + club.id;
+  const readiness = page.getByRole('region', { name: 'Подготовка клуба' });
+  const check = (title: string) => readiness.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: title, exact: true }),
+  });
+  await open(page, manager, address);
+  await page.getByRole('button', { name: 'Проверка готовности', exact: true }).click();
+  await expect(readiness.getByText('Клуб не опубликован в гостевой витрине')).toBeVisible();
+  await expect(check('Рабочая ночь и столы').getByText('Сформируйте ближайшую операционную ночь.')).toBeVisible();
+  await check('Профиль клуба').getByRole('button', { name: 'Редактировать профиль' }).click();
+  await page.getByLabel('Описание клуба').fill('Самостоятельная подготовка второго клуба.');
+  await page.getByRole('button', { name: 'Сохранить профиль' }).click();
+  await expect(page.getByText('Сохранено', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Настройки клуба', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Управление клубом', exact: true })).toBeVisible();
+
+  const hall = (await api(request, manager, root + '/halls', { name: 'Зал второго клуба' })).halls[0];
+  const mapped = (await api(request, manager, root + '/halls/' + hall.id + '/tables', {
+    label: 'У окна', tableNumber: 1, capacity: 4, minDeposit: '0', x: 0.5, y: 0.5, expectedVersion: hall.layoutRevision,
+  })).halls[0];
+  const plan = await page.screenshot({ clip: { x: 0, y: 0, width: 80, height: 80 } });
+  const upload = await request.post(root + '/halls/' + hall.id + '/plan', {
+    headers: {
+      'X-Telegram-Init-Data': manager, 'X-Layout-Version': mapped.layoutRevision,
+      'Idempotency-Key': randomUUID(), 'Content-Type': 'image/png',
+    },
+    data: plan,
+  });
+  expect(upload.ok()).toBe(true);
+
+  const calendar = await api(request, manager, root + '/calendar');
+  const tomorrow = new Intl.DateTimeFormat('en-CA', {
+    timeZone: calendar.timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date(Date.now() + 86_400_000));
+  const schedule = await api(request, manager, root + '/calendar', {
+    expectedVersion: calendar.version, timezone: calendar.timezone, weekly: [], holidays: [],
+    exceptions: [{ date: tomorrow, mode: 'open', open: '22:00', close: '06:00', nextDay: true }],
+  }, 'PATCH');
+  expect(schedule.nights.find((night: { businessDate: string }) => night.businessDate === tomorrow)?.nightId).toBeTruthy();
+  const rules = await api(request, manager, root + '/booking-rules');
+  await api(request, manager, root + '/booking-rules', {
+    expectedVersion: rules.version, cutoffMinutes: 60, holdMinutes: 10, retentionMinutes: 15,
+  }, 'PATCH');
+
+  const finance = root + '/finance/template';
+  const template = await api(request, manager, finance);
+  const group = await api(request, manager, finance, {
+    action: 'create', entity: 'group', name: 'Бар второй площадки', orderIndex: 0, expectedVersion: template.version,
+  });
+  await api(request, manager, finance, {
+    action: 'create', entity: 'article', name: 'Барные продажи', groupId: group.revenueGroups[0].id,
+    orderIndex: 0, includeInTotal: true, showSeparately: false, expectedVersion: group.version,
+  });
+  const readinessUrl = '/app?mode=client&screen=readiness&resource=' + club.id;
+  await open(page, manager, readinessUrl);
+  await expect(check('Залы и отдельные схемы').getByText('Зал второго клуба · Схема сохранена')).toBeVisible();
+  await expect(check('Депозиты столов').getByText(/Минимум сохранён для 1 из 1/)).toBeVisible();
+  await expect(check('Правила бронирования').getByText('Настроено')).toBeVisible();
+  await expect(check('Рабочая ночь и столы').getByText('Готовность подтверждена')).toBeVisible();
+  await expect(check('Назначения сотрудников').getByText('Менеджер входа: 1')).toBeVisible();
+  await expect(check('Финансовый шаблон').getByText('Барные продажи')).toBeVisible();
+  await check('Финансовый шаблон').getByRole('button', { name: 'Финансовые настройки' }).click();
+  await page.getByRole('button', { name: 'Изменить Барные продажи' }).click();
+  await page.getByLabel('Источник показателя для новых смен').selectOption('MANUAL');
+  await page.getByRole('button', { name: 'Сохранить настройку' }).click();
+  await expect.poll(async () => (await api(request, manager, finance)).automaticReady).toBe(true);
+  await page.getByRole('button', { name: 'Назад', exact: true }).click();
+  await page.getByRole('button', { name: 'Проверка готовности', exact: true }).click();
+  await expect(check('Финансовый шаблон').getByText('Источники выручки заданы для новых смен.')).toBeVisible();
+  await expect(readiness.getByText('Клуб не опубликован в гостевой витрине')).toBeVisible();
+  await expect(check('Рабочая ночь и столы').getByText(/Ближайшая ночь подготовлена/)).toBeVisible();
+  expect((await api(request, owner, firstRoot + '/layout')).halls).toEqual([]);
+  expect((await api(request, owner, firstRoot + '/calendar')).nights).toEqual([]);
+  for (const path of ['/profile', '/layout', '/calendar', '/finance/template', '/managers']) {
+    expect((await request.get(firstRoot + path, { headers: { 'X-Telegram-Init-Data': manager } })).status()).toBe(404);
+  }
+  expect((await request.get(finance, { headers: { 'X-Telegram-Init-Data': entrance } })).status()).toBe(404);
+  expect((await api(request, manager, root + '/profile')).guestPublished).toBe(false);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await telegramTheme(page, 'light');
+  await shot(page, 'second-club-readiness-light-320.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await telegramTheme(page, 'dark');
+  await shot(page, 'second-club-readiness-dark-390.png');
+});
 
 test('legacy catalogue and standalone plan follow the shared palette', async ({ page }) => {
   const width = test.info().project.name === 'webkit' ? 390 : 320;

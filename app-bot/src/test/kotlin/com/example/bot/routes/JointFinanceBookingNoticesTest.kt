@@ -47,6 +47,7 @@ open class JointFinanceBookingNoticesTest : GuestCabinetRoutesFixture() {
                 val template = "$club/finance/template"
                 val shift = "$club/finance/shifts/${fixture.night}"
                 val profile = ok("$club/profile", SECOND_MANAGER)
+                assertEquals("true", profile.string("guestPublished"))
                 assertTrue(profile.string("guestLink").endsWith("gc_${fixture.club}"))
                 assertTrue(JsonPrimitive("client.club.finance.write") in profile.getValue("permissions").jsonArray)
                 val before = ok(template, SECOND_MANAGER)

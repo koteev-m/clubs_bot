@@ -466,6 +466,27 @@ describe('client layout adapter', () => {
 });
 
 describe('client plan response lifetime', () => {
+  it('rejects an in-flight plan read superseded by a committed zone assignment', async () => {
+    const image = deferred<Response>();
+    const assigned = data('2');
+    assigned.halls[0].tables[0].zoneId = '3';
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(json(data()))
+      .mockResolvedValueOnce(json(data()))
+      .mockReturnValueOnce(image.promise)
+      .mockResolvedValueOnce(json(assigned));
+    const api = createClientLayoutApi('signed-client', club, vi.fn(), vi.fn());
+    await api.load();
+    const reading = api.editor.fetchHallPlanBlob(club, hall);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    const saved = await api.zones.assign(hall, table, '3', '1');
+    expect(saved.halls[0].tables[0]).toMatchObject({ zoneId: '3', x: 0.2, y: 0.3 });
+    image.resolve(new Response('image', { status: 200 }));
+    await expect(reading).rejects.toMatchObject({ isAbort: true });
+    api.dispose();
+  });
+
   it.each(['dispose', 'deny', 'external abort'])(
     'does not expose a late private image body after %s',
     async (ending) => {

@@ -29,6 +29,7 @@ class GuestCabinetRepository(
 ) {
     val showcase = GuestShowcaseAccess(dataSource, publication, clock, dispatcher)
     val photoReports = PhotoReports(dataSource, publication, clock, dispatcher)
+    val chat = GuestChatRead(dataSource, publication, clock, dispatcher)
 
     fun requireGuestAccess(actor: OnboardingActor) {
         if (!publication.accepts(actor)) fail("not_found")
@@ -37,46 +38,29 @@ class GuestCabinetRepository(
     suspend fun entry(
         actor: OnboardingActor,
         network: Long?,
-    ): JsonObject =
-        withContext(dispatcher) {
-            requireGuestAccess(actor)
-            if (network != null && !publication.allowsClient(network)) fail("not_found")
-            val ids = publication.clubIds.sorted()
-            val client = network ?: publication.clientId
-            val filter = if (client == null) "" else " AND w.client_id=?"
-            val arguments = if (client == null) ids else ids + client
-            val clubs =
-                if (ids.isEmpty()) {
-                    emptyList()
-                } else {
-                    dataSource.connection.use { connection ->
-                        OnboardingSql(connection).rowsWithArguments(
-                            "SELECT c.id,c.name,p.city,p.address,p.unit FROM clubs c " +
-                                "JOIN client_working_clubs w ON w.club_id=c.id " +
-                                "JOIN clients a ON a.id=w.client_id " +
-                                "LEFT JOIN client_direct_club_profiles p ON p.club_id=c.id " +
-                                "WHERE c.is_active=FALSE AND a.is_active=TRUE AND a.archived_at IS NULL " +
-                                "AND c.id IN (${ids.joinToString(",") { "?" }})$filter ORDER BY LOWER(c.name),c.id",
-                            arguments,
-                        )
-                    }
-                }
-            buildJsonObject {
-                put("canBrowseCatalogue", publication.clientId == null)
-                put(
-                    "clubs",
-                    JsonArray(
-                        clubs.map { row ->
-                            buildJsonObject {
-                                put("id", row["id"])
-                                put("name", row["name"])
-                                put("address", row.guestAddress())
-                            }
-                        },
-                    ),
-                )
+    ): JsonObject {
+        requireGuestAccess(actor)
+        if (network != null && !publication.allowsClient(network)) fail("not_found")
+        val clubs =
+            withContext(dispatcher) {
+                dataSource.connection.use { OnboardingSql(it).publishedGuestClubs(publication, network) }
             }
+        return buildJsonObject {
+            put("canBrowseCatalogue", publication.clientId == null)
+            put(
+                "clubs",
+                JsonArray(
+                    clubs.map { row ->
+                        buildJsonObject {
+                            put("id", row["id"])
+                            put("name", row["name"])
+                            put("address", row.guestAddress())
+                        }
+                    },
+                ),
+            )
         }
+    }
 
     // Staff support has separate scoped permissions in the support routes.
     suspend fun supportScope(

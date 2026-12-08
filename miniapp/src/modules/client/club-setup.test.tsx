@@ -33,6 +33,7 @@ const profile = {
   permissions: ['client.club.read', 'client.club.profile.write'],
   availableActions: ['update'],
   canPreviewBooking: true,
+  guestPublished: false,
 };
 const hall: ClientLayoutHall = {
   id: '1',
@@ -149,7 +150,7 @@ it('shows missing setup in an empty club and never uses the platform bot as club
     ),
   ).toBeTruthy();
   expect(row('Отдельный бот клуба').queryByRole('button')).toBeNull();
-  expect(screen.getByText(/Гостевое бронирование выключено/)).toBeTruthy();
+  expect(screen.getByText('Клуб не опубликован в гостевой витрине')).toBeTruthy();
   expect(fetch.mock.calls).toHaveLength(5);
 });
 
@@ -367,7 +368,7 @@ it('keeps guest booking closed even when every available setup check succeeds', 
   expect(within(setup).getAllByText('Настроено')).toHaveLength(7);
   expect(
     within(setup).getByText(
-      'Настройки доступны в закрытом кабинете. Гостевое бронирование выключено.',
+      'Клуб не опубликован в гостевой витрине',
     ),
   ).toBeTruthy();
   expect(
@@ -730,12 +731,15 @@ it('summarizes saved finance and module settings without declaring guest or rewa
     clientId: '21',
     version: '2',
     canWrite: true,
+    reportSourcesEnabled: true,
+    automaticReady: true,
     bracelets: [{ id: '1', name: 'Гостевой', enabled: true, orderIndex: 0 }],
     revenueGroups: [{ id: '2', name: 'Бар', enabled: true, orderIndex: 0 }],
     revenueArticles: [
       {
         id: '3',
         groupId: '2',
+        reportSource: 'MANUAL',
         name: 'Напитки',
         enabled: true,
         orderIndex: 0,
@@ -809,7 +813,7 @@ it('summarizes saved finance and module settings without declaring guest or rewa
   expect(
     row('Дополнительные модули').getByText(/180 мин после начала ночи/),
   ).toBeTruthy();
-  expect(screen.getByText(/Гостевое бронирование выключено/)).toBeTruthy();
+  expect(screen.getByText('Клуб не опубликован в гостевой витрине')).toBeTruthy();
   unavailable = true;
   fireEvent(window, new Event('focus'));
   await waitFor(() =>

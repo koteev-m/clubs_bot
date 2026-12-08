@@ -1,9 +1,5 @@
 package com.example.bot.telegram
 
-import com.example.bot.booking.a3.Booking
-import com.example.bot.booking.a3.BookingState
-import com.example.bot.booking.a3.BookingStatus
-import com.example.bot.booking.a3.QrBookingCodec
 import com.example.bot.clubs.ClubsRepository
 import com.example.bot.data.security.User
 import com.example.bot.data.security.UserIdentityProvisioner
@@ -27,13 +23,11 @@ import com.pengrad.telegrambot.request.SendMessage
 import com.pengrad.telegrambot.request.SetChatMenuButton
 import com.pengrad.telegrambot.response.BaseResponse
 import org.slf4j.LoggerFactory
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.coroutines.cancellation.CancellationException
 
 class TelegramGuestFallbackHandler(
     private val send: suspend (BaseRequest<*, *>) -> BaseResponse,
-    private val bookingState: BookingState,
+    private val guestBookings: TelegramGuestBookingFallback,
     private val clubsRepository: ClubsRepository,
     private val userRepository: UserRepository,
     private val userIdentityProvisioner: UserIdentityProvisioner,
@@ -41,12 +35,9 @@ class TelegramGuestFallbackHandler(
     private val currentBotUserIdProvider: suspend () -> Long,
     private val botUsername: String?,
     private val miniAppUrl: String?,
-    private val qrSecretProvider: () -> String,
-    private val zoneId: ZoneId = ZoneId.systemDefault(),
     private val hasClientMembership: suspend (Long) -> Boolean = { false },
     private val configuredOwnerId: Long? = null,
 ) {
-    private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(zoneId)
     private val logger = LoggerFactory.getLogger("TelegramGuestFallbackHandler")
 
     suspend fun handle(update: Update): Boolean {
@@ -78,11 +69,11 @@ class TelegramGuestFallbackHandler(
 
         when {
             isCommand(text, "qr", "my_pass") -> {
-                handleQr(message)
+                guestBookings.qr(message)
                 return true
             }
             isCommand(text, "my", "next_booking") -> {
-                handleMy(message)
+                guestBookings.my(message)
                 return true
             }
             isCommand(text, "invites") -> {
@@ -178,52 +169,6 @@ class TelegramGuestFallbackHandler(
         return parseGuestSupportUriOrNull(configuredMiniAppUrl)
             ?.takeIf { it.isSafeGuestSupportBase() }
             ?.let { buildGuestSupportUrlOrNull(configuredMiniAppUrl, "cabinet") }
-    }
-
-    private suspend fun handleQr(message: Message) {
-        val user = resolveUser(message) ?: return
-        val booking = findNearestActiveBooking(user.id)
-        if (booking == null) {
-            sendToMessage(message, "Активной брони нет. Оформите бронь через miniapp и попробуйте снова.")
-            return
-        }
-
-        val secret = qrSecretProvider().takeIf { it.isNotBlank() }
-        if (secret == null) {
-            sendToMessage(message, "Не удалось подготовить пропуск. Попробуйте позже.")
-            return
-        }
-
-        val payload = QrBookingCodec.encode(booking.id, booking.eventId, booking.updatedAt, secret)
-        sendToMessage(
-            message,
-            "Ваш пропуск:\n$payload\n\nПокажите этот код на входе.",
-        )
-    }
-
-    private suspend fun handleMy(message: Message) {
-        val user = resolveUser(message) ?: return
-        val booking = findNearestActiveBooking(user.id)
-        if (booking == null) {
-            sendToMessage(message, "Ближайших активных броней нет.")
-            return
-        }
-        val clubName = clubsRepository.getById(booking.clubId)?.name ?: "Клуб #${booking.clubId}"
-        val text =
-            buildString {
-                appendLine("Ближайшая бронь")
-                appendLine("Клуб: $clubName")
-                appendLine("Дата: ${dateFormatter.format(booking.arrivalWindow.first)}")
-                appendLine(
-                    "Окно прибытия: ${dateFormatter.format(
-                        booking.arrivalWindow.first,
-                    )} — ${dateFormatter.format(booking.arrivalWindow.second)}",
-                )
-                appendLine("Стол: #${booking.tableId}")
-                appendLine("Статус: ${booking.status.name}")
-                append("Инвайты: переходите по ссылке вида /start inv_<token>")
-            }
-        sendToMessage(message, text)
     }
 
     private suspend fun handleInvitesInfo(message: Message) {
@@ -518,17 +463,6 @@ class TelegramGuestFallbackHandler(
             )
         }
         return user
-    }
-
-    private fun findNearestActiveBooking(userId: Long): Booking? {
-        val now = bookingState.now()
-        return bookingState
-            .findUserBookings(userId)
-            .asSequence()
-            .filter { it.status == BookingStatus.BOOKED }
-            .filter { !it.arrivalWindow.second.isBefore(now) }
-            .sortedWith(compareBy<Booking> { it.arrivalWindow.first }.thenBy { it.id })
-            .firstOrNull()
     }
 
     private fun isCommand(

@@ -880,3 +880,33 @@ test.describe('promoter outcome analytics', () => {
     });
   }
 });
+
+test('chat fallback opens only the current invitation QR', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
+  let revoked = false;
+  await page.route('**/api/**', (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === published + '/entry') return route.fulfill({ json: { clubs: [{ id: '1', name: club }] } });
+    if (pathname === published) return route.fulfill({ json: {
+      clubId: '1', name: club, guestId: '11', guestName: 'Анна', timezone: night.timezone,
+      nights: [], bookings: [], holdMinutes: 5, supportReady: false,
+    } });
+    if (pathname === invites) return route.fulfill({
+      json: { invitations: [revoked ? { ...invitation, status: 'REVOKED', qr: undefined } : invitation] },
+    });
+    return route.fulfill({ status: 403, json: { code: 'forbidden' } });
+  });
+  const launch = new URLSearchParams({
+    tgWebAppData: 'fixture-chat-guest', tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+  });
+  const url = '/app?mode=guest-cabinet&club=1#invitations?' + launch;
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Показать QR для входа' }).click();
+  await expect(page.locator('canvas')).toBeVisible();
+
+  revoked = true;
+  await page.goto('about:blank');
+  await page.goto(url);
+  await expect(page.getByText('Отозвано', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Показать QR для входа' })).toHaveCount(0);
+});

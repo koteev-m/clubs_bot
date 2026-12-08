@@ -26,6 +26,17 @@ internal class GuestInvitationViews(
             )
         }
 
+    fun hasActiveChatInvitation(user: Long): Boolean =
+        sql
+            .rows(
+                "$SELECT WHERE i.club_id=? AND i.accepted_by=? AND i.revoked_at IS NULL AND i.admitted_at IS NULL " +
+                    "AND i.expires_at>? AND n.status='SCHEDULED' AND n.end_at>?",
+                scope.club,
+                user,
+                scope.now,
+                scope.now,
+            ).any { state(it) == "ACCEPTED" }
+
     fun staff(
         staff: GuestInvitationStaff,
         search: String?,
