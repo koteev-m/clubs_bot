@@ -1,10 +1,12 @@
 package com.example.bot.telegram
 
-import com.example.bot.booking.a3.Booking
-import com.example.bot.booking.a3.BookingState
-import com.example.bot.booking.a3.BookingStatus
 import com.example.bot.clubs.Club
 import com.example.bot.clubs.ClubsRepository
+import com.example.bot.data.client.onboarding.GuestChatBooking
+import com.example.bot.data.client.onboarding.GuestChatBookingStatus
+import com.example.bot.data.client.onboarding.GuestChatClub
+import com.example.bot.data.client.onboarding.GuestChatDeposit
+import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.clubs.ClubsDbRepository
 import com.example.bot.data.security.User
 import com.example.bot.data.security.UserIdentityProvisioner
@@ -51,9 +53,12 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 import java.sql.SQLException
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
@@ -133,8 +138,6 @@ class TelegramPrivateContainmentTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     clubsRepository = ClubsDbRepository(database),
                     supportService = SupportServiceImpl(SupportRepository(database)),
                 )
@@ -161,8 +164,6 @@ class TelegramCabinetEntryTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     hasClientMembership = {
                         checkedUser = it
                         true
@@ -193,8 +194,6 @@ class TelegramCabinetEntryTest {
             val handler =
                 handler(
                     sender,
-                    TEST_NOW,
-                    emptyList(),
                     configuredOwnerId = 101L,
                     hasClientMembership = { error("owner must not need client membership") },
                 )
@@ -207,13 +206,13 @@ class TelegramCabinetEntryTest {
     fun `menu transport failure keeps the sent cabinet launch and cancellation propagates`() =
         runBlocking<Unit> {
             val sender = FallbackRecordingTelegramSender(IllegalStateException("synthetic"))
-            handler(sender, TEST_NOW, emptyList(), configuredOwnerId = 101L)
+            handler(sender, configuredOwnerId = 101L)
                 .handle(messageUpdate(text = "/start"))
             assertEquals(listOf("Открыть кабинет"), sender.lastInlineButtons().map { it.text })
             val cancelled = FallbackRecordingTelegramSender(kotlin.coroutines.cancellation.CancellationException())
             assertThrows(kotlin.coroutines.cancellation.CancellationException::class.java) {
                 runBlocking {
-                    handler(cancelled, TEST_NOW, emptyList(), configuredOwnerId = 101L)
+                    handler(cancelled, configuredOwnerId = 101L)
                         .handle(messageUpdate(text = "/start"))
                 }
             }
@@ -228,8 +227,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     hasClientMembership = { error("synthetic database unavailable") },
                 )
             handler.handle(messageUpdate(text = "/start"))
@@ -246,8 +243,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                     botUsername = "NightConcierge_Bot",
@@ -278,8 +273,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                 )
@@ -304,8 +297,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                 )
@@ -329,8 +320,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userIdentityProvisioner = failingProvisioner,
                 )
 
@@ -351,8 +340,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                 )
@@ -372,8 +359,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                     botUsername = "NightConcierge_Bot",
@@ -395,8 +380,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                     miniAppUrl = null,
@@ -423,8 +406,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                     botUsername = "NightConcierge_Bot",
@@ -458,13 +439,11 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                 )
 
-            val handled = handler.handle(messageUpdate(text = "/start", chatType = "Group"))
+            val handled = handler.handle(messageUpdate(text = "/start", chatType = "group"))
 
             assertFalse(handled)
             assertTrue(sender.requests.isEmpty())
@@ -479,8 +458,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                 )
@@ -501,8 +478,6 @@ class TelegramGuestFallbackHandlerTest {
                 val handler =
                     handler(
                         sender = sender,
-                        now = TEST_NOW,
-                        bookings = emptyList(),
                         userIdentityProvisioner = provisioner,
                     )
 
@@ -521,8 +496,6 @@ class TelegramGuestFallbackHandlerTest {
         val handler =
             handler(
                 sender = sender,
-                now = TEST_NOW,
-                bookings = emptyList(),
                 userIdentityProvisioner =
                     object : UserIdentityProvisioner {
                         override suspend fun ensureMinimalIdentity(telegramUserId: Long): User = throw cancellation
@@ -546,8 +519,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = TEST_NOW,
-                    bookings = emptyList(),
                     userRepository = identities,
                     userIdentityProvisioner = identities,
                 )
@@ -564,7 +535,7 @@ class TelegramGuestFallbackHandlerTest {
     fun `router keeps invitation start reachable after fallback`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
-            val fallback = handler(sender = sender, now = TEST_NOW, bookings = emptyList())
+            val fallback = handler(sender = sender)
             var invitationCalls = 0
             val router =
                 TelegramCallbackRouter(
@@ -584,7 +555,7 @@ class TelegramGuestFallbackHandlerTest {
     fun `router does not pass bare start to invitation handler`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
-            val fallback = handler(sender = sender, now = TEST_NOW, bookings = emptyList())
+            val fallback = handler(sender = sender)
             var invitationCalls = 0
             val router =
                 TelegramCallbackRouter(
@@ -601,75 +572,86 @@ class TelegramGuestFallbackHandlerTest {
         }
 
     @Test
-    fun `qr command returns no booking message`() =
+    fun `a booking never creates a QR and a valid invitation opens current invitations`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
+            var invitationClubs = emptyList<GuestChatClub>()
             val handler =
                 handler(
                     sender = sender,
-                    now = Instant.parse("2026-01-01T20:00:00Z"),
-                    bookings = emptyList(),
+                    bookings = listOf(bookedBooking(TEST_NOW)),
+                    readInvitations = { invitationClubs },
                 )
+            handler.handle(messageUpdate("/qr", chatId = 101L))
+            assertTrue(sender.lastText().contains("Действующих персональных приглашений нет"))
+            assertFalse(sender.lastSendMessage().parameters.containsKey("reply_markup"))
 
-            handler.handle(messageUpdate(text = "/qr"))
-
-            assertEquals("Активной брони нет. Оформите бронь через miniapp и попробуйте снова.", sender.lastText())
+            invitationClubs = listOf(GuestChatClub(1L, "Club One"))
+            handler.handle(messageUpdate("/my_pass@ClubBot", chatId = 101L))
+            assertTrue(sender.lastText().contains("Есть действующее персональное приглашение"))
+            assertEquals(
+                "https://night.example/app?mode=guest-cabinet&club=1#invitations",
+                sender
+                    .lastInlineButtons()
+                    .single()
+                    .webApp!!
+                    .url(),
+            )
+            assertFalse(sender.lastText().contains("gc-invite:"))
         }
 
     @Test
-    fun `qr command returns payload when booking exists`() =
+    fun `my displays the owned booking in club time and a bounded live link`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
-            val now = Instant.parse("2026-01-01T20:00:00Z")
-            val booking = bookedBooking(now = now, updatedAt = Instant.parse("2026-01-01T19:00:00Z"))
-            val handler = handler(sender = sender, now = now, bookings = listOf(booking), qrSecret = "top-secret")
-
-            handler.handle(messageUpdate(text = "/my_pass@ClubBot"))
-
+            val booking = bookedBooking(Instant.parse("2026-01-01T20:00:00Z"))
+            val handler = handler(sender = sender, bookings = listOf(booking))
+            handler.handle(messageUpdate("/my", chatId = 101L))
             val text = sender.lastText()
-            assertTrue(text.contains("Ваш пропуск:"))
-            assertTrue(text.contains("Покажите этот код на входе."))
-            assertFalse(text.contains("top-secret"))
+            assertTrue(text.contains("Club One"))
+            assertTrue(text.contains("01.01.2026 23:00 — 02.01.2026 04:00"))
+            assertTrue(text.contains("Статус: Подтверждена"))
+            assertTrue(text.contains("Согласованный депозит: 16000 ₽"))
+            assertFalse(text.contains("оплачено"))
+            assertEquals(
+                "https://t.me/clubbot?startapp=gc_1_b_${booking.id}",
+                sender.lastInlineButtons().single().url,
+            )
+            assertEquals(true, sender.lastSendMessage().parameters["protect_content"])
         }
 
     @Test
-    fun `my command returns booking summary`() =
+    fun `temporary read failures differ from successful empty results`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
-            val now = Instant.parse("2026-01-01T20:00:00Z")
-            val booking = bookedBooking(now = now)
-            val handler = handler(sender = sender, now = now, bookings = listOf(booking))
-
-            handler.handle(messageUpdate(text = "/my"))
-
-            val text = sender.lastText()
-            assertTrue(text.contains("Ближайшая бронь"))
-            assertTrue(text.contains("Клуб: Club One"))
-            assertTrue(text.contains("Статус: BOOKED"))
-            assertTrue(text.contains("Инвайты: переходите по ссылке вида /start inv_<token>"))
-        }
-
-    @Test
-    fun `my command returns empty state`() =
-        runBlocking {
-            val sender = FallbackRecordingTelegramSender()
-            val handler =
-                handler(
-                    sender = sender,
-                    now = Instant.parse("2026-01-01T20:00:00Z"),
-                    bookings = emptyList(),
-                )
-
-            handler.handle(messageUpdate(text = "/next_booking"))
-
+            val empty = handler(sender)
+            empty.handle(messageUpdate("/next_booking", chatId = 101L))
             assertEquals("Ближайших активных броней нет.", sender.lastText())
+            var reads = 0
+            val broken =
+                handler(
+                    sender,
+                    readBookings = {
+                        reads++
+                        throw SQLException("synthetic read failure")
+                    },
+                    readInvitations = { throw SQLException("synthetic read failure") },
+                )
+            broken.handle(messageUpdate("/my", chatId = 101L))
+            assertTrue(sender.lastText().contains("Попробуйте /my"))
+            broken.handle(messageUpdate("/qr", chatId = 101L))
+            assertTrue(sender.lastText().contains("Попробуйте /qr"))
+            broken.handle(messageUpdate("/my", chatId = 999L))
+            broken.handle(messageUpdate("/my", chatType = "group", chatId = 101L))
+            assertEquals(1, reads)
+            assertEquals(3, sender.requests.filterIsInstance<SendMessage>().size)
         }
 
     @Test
     fun `ask callback without message still answers callback query`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
-            val handler = handler(sender = sender, now = Instant.parse("2026-01-01T20:00:00Z"), bookings = emptyList())
+            val handler = handler(sender = sender)
 
             val handled = handler.handle(askCallbackUpdateWithoutMessage("ask:club:1"))
 
@@ -685,8 +667,6 @@ class TelegramGuestFallbackHandlerTest {
             val handler =
                 handler(
                     sender = sender,
-                    now = Instant.parse("2026-01-01T20:00:00Z"),
-                    bookings = emptyList(),
                 )
 
             val handled = handler.handle(messageUpdate(text = "Вопрос", replyText = "Ответьте на это сообщение"))
@@ -699,7 +679,7 @@ class TelegramGuestFallbackHandlerTest {
     fun `reply to non-ask message containing clubId is not handled`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
-            val handler = handler(sender = sender, now = Instant.parse("2026-01-01T20:00:00Z"), bookings = emptyList())
+            val handler = handler(sender = sender)
 
             val handled = handler.handle(messageUpdate(text = "Вопрос", replyText = "Просто текст clubId:1"))
 
@@ -711,7 +691,7 @@ class TelegramGuestFallbackHandlerTest {
     fun `cancel command responds friendly`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
-            val handler = handler(sender = sender, now = Instant.parse("2026-01-01T20:00:00Z"), bookings = emptyList())
+            val handler = handler(sender = sender)
 
             handler.handle(messageUpdate(text = "/cancel"))
 
@@ -722,10 +702,10 @@ class TelegramGuestFallbackHandlerTest {
     fun `private commands are ignored in group chat`() =
         runBlocking {
             val sender = FallbackRecordingTelegramSender()
-            val handler = handler(sender = sender, now = Instant.parse("2026-01-01T20:00:00Z"), bookings = emptyList())
+            val handler = handler(sender = sender)
 
-            handler.handle(messageUpdate(text = "/qr", chatType = "Group"))
-            handler.handle(messageUpdate(text = "/my", chatType = "Group"))
+            handler.handle(messageUpdate(text = "/qr", chatType = "group"))
+            handler.handle(messageUpdate(text = "/my", chatType = "group"))
 
             assertTrue(sender.requests.isEmpty())
         }
@@ -897,9 +877,9 @@ class TelegramGuestFallbackHandlerTest {
 
 private fun handler(
     sender: FallbackRecordingTelegramSender,
-    now: Instant,
-    bookings: List<Booking>,
-    qrSecret: String = "qr-secret",
+    bookings: List<GuestChatBooking> = emptyList(),
+    readBookings: suspend (OnboardingActor) -> List<GuestChatBooking> = { bookings },
+    readInvitations: suspend (OnboardingActor) -> List<GuestChatClub> = { emptyList() },
     supportService: SupportService = RecordingSupportService(),
     clubsRepository: ClubsRepository = StaticClubsRepository(),
     userRepository: UserRepository = RegisteredFallbackUserRepository,
@@ -909,13 +889,17 @@ private fun handler(
     miniAppUrl: String? = TEST_MINI_APP_URL,
     hasClientMembership: suspend (Long) -> Boolean = { false },
     configuredOwnerId: Long? = null,
-): TelegramGuestFallbackHandler {
-    val bookingState = mockk<BookingState>()
-    every { bookingState.now() } returns now
-    every { bookingState.findUserBookings(any()) } returns bookings
-    return TelegramGuestFallbackHandler(
+): TelegramGuestFallbackHandler =
+    TelegramGuestFallbackHandler(
         send = sender::send,
-        bookingState = bookingState,
+        guestBookings =
+            TelegramGuestBookingFallback(
+                sender::send,
+                readBookings,
+                readInvitations,
+                botUsername,
+                miniAppUrl,
+            ),
         clubsRepository = clubsRepository,
         userRepository = userRepository,
         userIdentityProvisioner = userIdentityProvisioner,
@@ -923,11 +907,9 @@ private fun handler(
         currentBotUserIdProvider = currentBotUserIdProvider,
         botUsername = botUsername,
         miniAppUrl = miniAppUrl,
-        qrSecretProvider = { qrSecret },
         hasClientMembership = hasClientMembership,
         configuredOwnerId = configuredOwnerId,
     )
-}
 
 private object RegisteredFallbackUserRepository : UserRepository {
     override suspend fun getByTelegramId(id: Long): User? = if (id == 101L) User(55L, 101L, "guest") else null
@@ -1103,26 +1085,18 @@ private class FallbackRecordingTelegramSender(
     }
 }
 
-private fun bookedBooking(
-    now: Instant,
-    updatedAt: Instant = now,
-): Booking =
-    Booking(
-        id = 10L,
-        userId = 55L,
-        clubId = 1L,
-        tableId = 15L,
-        eventId = 100L,
-        status = BookingStatus.BOOKED,
-        guestCount = 2,
-        arrivalWindow = now.plusSeconds(1_800) to now.plusSeconds(7_200),
-        latePlusOneAllowedUntil = now.plusSeconds(5_400),
-        plusOneUsed = false,
-        capacityAtHold = 4,
-        createdAt = now.minusSeconds(3_600),
-        updatedAt = updatedAt,
-        holdExpiresAt = null,
-        promoterId = null,
+private fun bookedBooking(now: Instant): GuestChatBooking =
+    GuestChatBooking(
+        id = UUID.fromString("f1b550e8-aaa7-4475-8a99-42c95a4ca47d"),
+        club = GuestChatClub(1L, "Club One"),
+        businessDate = LocalDate.of(2026, 1, 1),
+        zone = ZoneId.of("Europe/Moscow"),
+        startsAt = now,
+        endsAt = now.plusSeconds(18_000),
+        table = 15L,
+        arrival = now.plusSeconds(1_800),
+        status = GuestChatBookingStatus.BOOKED,
+        deposit = GuestChatDeposit(BigDecimal("8000"), BigDecimal("16000"), 2, BigDecimal("4000")),
     )
 
 private fun messageUpdate(
@@ -1138,7 +1112,6 @@ private fun messageUpdate(
     val update = mockk<Update>()
     val message = mockk<Message>()
     val chat = mockk<Chat>()
-    val type = mockk<Chat.Type>()
     every { update.preCheckoutQuery() } returns null
     every { update.callbackQuery() } returns null
     every { update.message() } returns message
@@ -1151,8 +1124,7 @@ private fun messageUpdate(
         every { from.id() } returns telegramUserId
     }
     every { chat.id() } returns chatId
-    every { chat.type() } returns type
-    every { type.name } returns chatType
+    every { chat.type() } returns Chat.Type.valueOf(chatType)
     if (replyText != null) {
         val reply = mockk<Message>()
         val replyFrom = replyFromUserId?.let { mockk<TelegramUser>() }
@@ -1302,8 +1274,6 @@ private suspend fun verifyAskShowsProductionClubList() {
     val handler =
         handler(
             sender = sender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             clubsRepository = clubs,
         )
 
@@ -1320,7 +1290,6 @@ private suspend fun verifyActiveBookingRequiresClubSelection() {
     val handler =
         handler(
             sender = sender,
-            now = TEST_NOW,
             bookings = listOf(bookedBooking(TEST_NOW)),
         )
 
@@ -1349,8 +1318,6 @@ private suspend fun verifyClubCallbackShowsCategories() {
     val handler =
         handler(
             sender = sender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = support,
             clubsRepository = clubs,
         )
@@ -1375,7 +1342,7 @@ private suspend fun verifyClubCallbackShowsCategories() {
 private suspend fun verifyCategoryCallbackPrompt() {
     val sender = FallbackRecordingTelegramSender()
     val support = RecordingSupportService()
-    val handler = handler(sender = sender, now = TEST_NOW, bookings = emptyList(), supportService = support)
+    val handler = handler(sender = sender, supportService = support)
 
     handler.handle(askCallbackUpdate("ask:club:1:topic:invite"))
 
@@ -1412,8 +1379,6 @@ private suspend fun verifyEachCategoryCreatesSelectedTicket() {
         val handler =
             handler(
                 sender = sender,
-                now = TEST_NOW,
-                bookings = emptyList(),
                 clubsRepository = clubs,
                 supportService = support,
             )
@@ -1469,8 +1434,6 @@ private suspend fun verifyRealServiceTicketPersistence() {
     val handler =
         handler(
             sender = sender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = supportService,
             clubsRepository = clubs,
             miniAppUrl = "https://night.example:99999/app",
@@ -1525,8 +1488,6 @@ private suspend fun verifyTicketCreationFailuresAreBounded() {
         val handler =
             handler(
                 sender = sender,
-                now = TEST_NOW,
-                bookings = emptyList(),
                 supportService = supportService,
             )
 
@@ -1580,8 +1541,6 @@ private fun verifyTicketCreationCancellation() {
     val handler =
         handler(
             sender = sender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = supportService,
         )
 
@@ -1639,8 +1598,6 @@ private suspend fun verifyInvalidCallbacksDoNotCreateTickets() {
         val handler =
             handler(
                 sender = sender,
-                now = TEST_NOW,
-                bookings = emptyList(),
                 supportService = support,
                 clubsRepository = clubs,
                 currentBotUserIdProvider = {
@@ -1665,7 +1622,7 @@ private suspend fun verifyInvalidCallbacksDoNotCreateTickets() {
     listOf("ask:club:99", "ask:club:99:topic:other").forEach { callbackData ->
         val sender = FallbackRecordingTelegramSender()
         val support = RecordingSupportService()
-        val handler = handler(sender = sender, now = TEST_NOW, bookings = emptyList(), supportService = support)
+        val handler = handler(sender = sender, supportService = support)
 
         assertTrue(handler.handle(askCallbackUpdate(callbackData)), callbackData)
         assertEquals(1, sender.requests.count { it is AnswerCallbackQuery }, callbackData)
@@ -1681,8 +1638,6 @@ private suspend fun verifyExactCurrentBotIdentityBoundary() {
     val acceptedHandler =
         handler(
             sender = acceptedSender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = acceptedSupport,
         )
 
@@ -1705,8 +1660,6 @@ private suspend fun verifyExactCurrentBotIdentityBoundary() {
     val otherBotHandler =
         handler(
             sender = otherBotSender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = otherBotSupport,
         )
     assertFalse(
@@ -1740,7 +1693,7 @@ private suspend fun verifyDisallowedPromptProvenance() {
     cases.forEach { (caseName, provenance) ->
         val sender = FallbackRecordingTelegramSender()
         val support = RecordingSupportService()
-        val handler = handler(sender = sender, now = TEST_NOW, bookings = emptyList(), supportService = support)
+        val handler = handler(sender = sender, supportService = support)
 
         assertFalse(
             handler.handle(
@@ -1765,8 +1718,6 @@ private fun verifyBotIdentityLookupFailures() {
     val failureHandler =
         handler(
             sender = failureSender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = failureSupport,
             currentBotUserIdProvider = { throw IllegalStateException("raw getMe response and token detail") },
         )
@@ -1789,8 +1740,6 @@ private fun verifyBotIdentityLookupFailures() {
     val cancellationHandler =
         handler(
             sender = cancellationSender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = cancellationSupport,
             currentBotUserIdProvider = { throw cancellation },
         )
@@ -1830,7 +1779,7 @@ private suspend fun verifyInvalidReplyContexts() {
     invalidPrompts.forEach { invalidPrompt ->
         val sender = FallbackRecordingTelegramSender()
         val support = RecordingSupportService()
-        val handler = handler(sender = sender, now = TEST_NOW, bookings = emptyList(), supportService = support)
+        val handler = handler(sender = sender, supportService = support)
 
         assertTrue(
             handler.handle(
@@ -1870,8 +1819,6 @@ private suspend fun verifyNonCanonicalReplyClubIds() {
         val handler =
             handler(
                 sender = sender,
-                now = TEST_NOW,
-                bookings = emptyList(),
                 supportService = support,
                 clubsRepository = clubs,
             )
@@ -1902,8 +1849,6 @@ private suspend fun verifyMarkerLikeClubName() {
     val handler =
         handler(
             sender = sender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = support,
             clubsRepository = clubs,
         )
@@ -1939,8 +1884,6 @@ private suspend fun verifyUnrelatedAndHumanReplyTargets() {
     val unrelatedHandler =
         handler(
             sender = unrelatedSender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = unrelatedSupport,
             currentBotUserIdProvider = {
                 identityCalls += 1
@@ -1965,8 +1908,6 @@ private suspend fun verifyUnrelatedAndHumanReplyTargets() {
     val humanHandler =
         handler(
             sender = humanSender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = humanSupport,
         )
     assertFalse(
@@ -1992,8 +1933,6 @@ private suspend fun emittedAskPrompt(
     val handler =
         handler(
             sender = sender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             clubsRepository = clubsRepository,
         )
     assertTrue(handler.handle(askCallbackUpdate("ask:club:$clubId:topic:$topicWire")))
@@ -2022,7 +1961,7 @@ private fun prepareRealSupportDatabase(): Database {
 private suspend fun verifyBlankAskReply() {
     val sender = FallbackRecordingTelegramSender()
     val support = RecordingSupportService()
-    val handler = handler(sender = sender, now = TEST_NOW, bookings = emptyList(), supportService = support)
+    val handler = handler(sender = sender, supportService = support)
 
     handler.handle(askCallbackUpdate("ask:club:1:topic:complaint"))
     handler.handle(messageUpdate(text = "  ", replyText = sender.lastText()))
@@ -2037,8 +1976,6 @@ private suspend fun successfulAskConfirmation(miniAppUrl: String?): SendMessage 
     val handler =
         handler(
             sender = sender,
-            now = TEST_NOW,
-            bookings = emptyList(),
             supportService = support,
             miniAppUrl = miniAppUrl,
         )

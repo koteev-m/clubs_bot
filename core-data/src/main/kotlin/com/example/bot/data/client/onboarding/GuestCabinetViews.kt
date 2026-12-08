@@ -1,5 +1,6 @@
 package com.example.bot.data.client.onboarding
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -9,6 +10,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 
 internal fun GuestCabinetSession.halls(night: GuestNight): List<JsonObject> =
@@ -58,6 +61,56 @@ internal fun JsonObject.hasAvailableTables(): Boolean =
 
 internal fun GuestCabinetSession.bookingViews(): List<JsonObject> =
     sql.rows(OWNED_BOOKING + " ORDER BY b.slot_start DESC,b.id", clubId, userId).map { bookingCard(it) }
+
+internal fun GuestCabinetSession.chatBookingViews(): List<GuestChatBooking> =
+    sql
+        .rows(
+            OWNED_BOOKING + " AND b.status IN ('BOOKED','SEATED') AND b.staff_closed_session_id IS NULL " +
+                "AND b.slot_end>? AND n.status='SCHEDULED' " +
+                "AND l.legacy_start_at=b.slot_start AND l.legacy_end_at=b.slot_end " +
+                "ORDER BY COALESCE(b.arrival_by,b.slot_start),b.id LIMIT $GUEST_CHAT_LIMIT",
+            clubId,
+            userId,
+            now,
+        ).mapNotNull { row ->
+            val night = workingNightForBooking(row) ?: return@mapNotNull null
+            val booked = row["status"] == "BOOKED"
+            val entry = night.bookings.entry(row)
+            val deadline = if (booked && entry == null) night.bookings.deadline(row) else null
+            val deposit = chatDeposit(row)
+            GuestChatBooking(
+                id = UUID.fromString(row.getValue("id")),
+                club = GuestChatClub(clubId, checkNotNull(club["name"])),
+                businessDate = LocalDate.parse(row.getValue("business_date")),
+                zone = ZoneId.of(row.getValue("night_timezone")),
+                startsAt = row.instant("slot_start"),
+                endsAt = row.instant("slot_end"),
+                table = row.long("table_number"),
+                arrival = row["arrival_by"]?.let { row.instant("arrival_by") },
+                status =
+                    when {
+                        !booked -> GuestChatBookingStatus.SEATED
+                        entry == "DENIED" -> GuestChatBookingStatus.ENTRY_UNCONFIRMED
+                        entry != null -> GuestChatBookingStatus.ARRIVED
+                        deadline != null && deadline <= now -> GuestChatBookingStatus.WAITING_EXPIRED
+                        else -> GuestChatBookingStatus.BOOKED
+                    },
+                deposit = deposit,
+            )
+        }
+
+private fun chatDeposit(row: DbRow): GuestChatDeposit {
+    val raw = row["deposit_rule_snapshot"]
+    val applied = raw?.let { Json.parseToJsonElement(it).jsonObject }
+    val rule = applied?.let { BookingDepositRule.parse(JsonObject(it - "special"), null) }
+    val minimum = rule?.baseMinor?.depositRubles() ?: checkNotNull(row["min_deposit"]).toBigDecimal()
+    return GuestChatDeposit(
+        minimum,
+        row["staff_booking_deposit_minor"]?.toLong()?.depositRubles(),
+        rule?.includedGuests,
+        rule?.extraMinor?.depositRubles(),
+    )
+}
 
 internal fun GuestCabinetSession.bookingView(id: UUID): JsonObject = bookingCard(ownedBooking(id))
 

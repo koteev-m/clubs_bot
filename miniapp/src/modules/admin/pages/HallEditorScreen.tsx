@@ -52,6 +52,8 @@ type HallEditorScreenProps<Id extends LayoutId = number> = {
   api?: HallEditorApi<Id>;
   readOnly?: boolean;
   savedPlan?: boolean;
+  planReadKey?: string;
+  pausePlanRead?: boolean;
   editBlockedReason?: string;
   previewOnly?: boolean;
   clientMode?: boolean;
@@ -91,6 +93,8 @@ function HallEditorSession<Id extends LayoutId = number>({
   previewOnly = false,
   clientMode = false,
   savedPlan,
+  planReadKey,
+  pausePlanRead,
   editBlockedReason,
   reservedTableLocations,
   reportDirty,
@@ -128,6 +132,7 @@ function HallEditorSession<Id extends LayoutId = number>({
   const [previewMode, setPreviewMode] = useState(false);
   const [refreshIndex, setRefreshIndex] = useState(0);
   const requestIdPlanRef = useRef(0);
+  const verifiedPlan = useRef<{ api: HallEditorApi<Id>; key: string; refresh: number }>();
   const requestIdTablesRef = useRef(0);
   const mountedRef = useRef(false);
 
@@ -154,6 +159,9 @@ function HallEditorSession<Id extends LayoutId = number>({
   }, [planUrl]);
 
   useEffect(() => {
+    if (pausePlanRead) return;
+    if (planReadKey !== undefined && verifiedPlan.current?.api === api &&
+        verifiedPlan.current.key === planReadKey && verifiedPlan.current.refresh === refreshIndex) return;
     const controller = new AbortController();
     const requestId = ++requestIdPlanRef.current;
     setPlanStatus('loading');
@@ -168,6 +176,9 @@ function HallEditorSession<Id extends LayoutId = number>({
           requestId !== requestIdPlanRef.current
         )
           return;
+        if (planReadKey !== undefined) {
+          verifiedPlan.current = { api, key: planReadKey, refresh: refreshIndex };
+        }
         if (result.status === 304) {
           setPlanStatus(planUrlRef.current ? 'ready' : 'empty');
           return;
@@ -215,7 +226,7 @@ function HallEditorSession<Id extends LayoutId = number>({
       });
 
     return () => controller.abort();
-  }, [addToast, api, clubId, hallId, onBack, refreshIndex]);
+  }, [addToast, api, clubId, hallId, onBack, pausePlanRead, planReadKey, refreshIndex]);
 
   useEffect(() => {
     const controller = new AbortController();

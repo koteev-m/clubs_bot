@@ -182,6 +182,44 @@ it('keeps a saved duplicate-image diagnosis separate from transient hall state',
   );
 });
 
+it('restarts an interrupted plan read when a hall mutation settles', async () => {
+  let rejectOldPlan!: (error: AdminApiError) => void;
+  const fetchHallPlanBlob = vi.fn()
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectOldPlan = reject;
+    }))
+    .mockResolvedValueOnce({ status: 200, blob: new Blob(['saved plan']) });
+  const api = {
+    listHallTables: vi.fn(async () => [hallTable('1', 7)]),
+    fetchHallPlanBlob,
+  } as unknown as HallEditorApi<string>;
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: vi.fn(() => 'blob:refreshed-plan'),
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    value: vi.fn(),
+  });
+  const back = vi.fn();
+  const editor = (paused: boolean) =>
+    <HallEditorScreen clubId="42" hallId="1" api={api} onBack={back}
+      clientMode planReadKey="same-image" pausePlanRead={paused} />;
+  const view = render(editor(false));
+  const initialSignal = fetchHallPlanBlob.mock.calls[0][3] as AbortSignal;
+  view.rerender(editor(true));
+  expect(initialSignal.aborted).toBe(true);
+  await act(async () => rejectOldPlan(new AdminApiError('Схема обновлена', { isAbort: true })));
+  expect(fetchHallPlanBlob).toHaveBeenCalledTimes(1);
+  view.rerender(editor(false));
+  expect((await screen.findByAltText('План зала')).getAttribute('src')).toBe('blob:refreshed-plan');
+  expect(screen.queryByText('Загрузка плана...')).toBeNull();
+  view.rerender(editor(true));
+  view.rerender(editor(false));
+  expect(fetchHallPlanBlob).toHaveBeenCalledTimes(2);
+  expect(screen.getByAltText('План зала').getAttribute('src')).toBe('blob:refreshed-plan');
+});
+
 it.each([false, true])(
   'fences late table and image responses without a parent key (failure=%s)',
   async (failure) => {

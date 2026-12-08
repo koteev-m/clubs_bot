@@ -547,7 +547,7 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
   await expect(
     setup.getByText("Сформировано ближайших ночей: 0 из 0."),
   ).toBeVisible();
-  await setup.getByRole("button", { name: "Залы и столы" }).click();
+  await setup.getByRole("button", { name: "Залы и столы", exact: true }).click();
   await expect(page.getByLabel("JSON схемы")).toHaveCount(0);
   await page.getByLabel("Название", { exact: true }).fill("Основной зал");
   await page.getByRole("button", { name: "Создать", exact: true }).click();
@@ -601,6 +601,17 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
   await expect(
     page.getByRole("button", { name: "#1 · У окна" }),
   ).toBeVisible();
+  const layoutPath = "/api/client/clubs/" + profile.id + "/layout";
+  const readLayout = async () => {
+    const response = await request.get(layoutPath, {
+      headers: { "X-Telegram-Init-Data": credential },
+    });
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  const placed = (await readLayout()).halls[0].tables[0];
+  expect(typeof placed.x).toBe("number");
+  expect(typeof placed.y).toBe("number");
   const zones = page.getByRole("region", { name: "Зоны зала" });
   await zones.getByLabel("Новая зона").fill("Балкон");
   await zones.getByRole("button", { name: "Добавить зону" }).click();
@@ -687,13 +698,17 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
   await expect(
     zones.getByRole("button", { name: "Удалить зону «Терраса»" }),
   ).toBeDisabled();
-  const layoutPath = "/api/client/clubs/" + profile.id + "/layout";
-  const originalLayout = await (
-    await request.get(layoutPath, {
-      headers: { "X-Telegram-Init-Data": credential },
-    })
-  ).json();
+  const originalLayout = await readLayout();
+  const savedHall = originalLayout.halls[0];
+  const terrace = savedHall.zones.find(({ name }: { name: string }) => name === "Терраса");
+  expect(terrace).toBeDefined();
+  const savedPosition = { id: placed.id, zoneId: terrace.id, x: placed.x, y: placed.y };
+  expect(savedHall.tables[0]).toMatchObject(savedPosition);
   const marker = page.locator('[data-testid^="table-marker-"]');
+  await expect(marker).toBeVisible();
+  await page.getByRole("button", { name: "Загрузить актуальные данные" }).click();
+  await expect(marker).toBeVisible();
+  expect((await readLayout()).halls[0].tables[0]).toMatchObject(savedPosition);
   await marker.click();
   await expect(page.getByLabel("Вместимость")).toHaveValue("6");
   await marker.scrollIntoViewIfNeeded();
@@ -742,8 +757,8 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
       telegram.Telegram.WebView.receiveEvent("back_button_pressed");
     });
   const revisitReadiness = async () => {
-    await expect(page.getByRole("heading", { name: "Настройки клуба", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Подробная проверка готовности" }).click();
+    await expect(page.getByRole("heading", { name: "Управление клубом", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Проверка готовности", exact: true }).click();
   };
   await page.getByLabel("Название", { exact: true }).fill("Несохранённое");
   page.once("dialog", (dialog) => dialog.dismiss());
@@ -764,8 +779,13 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
       exact: true,
     }),
   ).toBeVisible();
-  await page.getByRole("button", { name: /Залы и столы/ }).click();
+  await page.getByRole("button", { name: "Залы и столы", exact: true }).click();
   await page.getByRole("button", { name: "Открыть зал" }).click();
+  await expect(marker).toBeVisible();
+  await expect(zones.getByLabel("Зона стола 1 · У окна").locator("option:checked")).toHaveText("Терраса");
+  expect((await readLayout()).halls[0].tables[0]).toMatchObject({
+    ...savedPosition, x: moved.halls[0].tables[0].x, y: moved.halls[0].tables[0].y,
+  });
   await page.getByRole("button", { name: "#1 · У окна" }).click();
   await expect(page.getByLabel("Вместимость")).toHaveValue("6");
   for (const width of [390, 320]) {
@@ -907,6 +927,7 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
   await articles
     .getByLabel("Категория выручки")
     .selectOption({ label: "Услуги клуба" });
+  await articles.getByLabel("Источник показателя для новых смен").selectOption("MANUAL");
   await articles.getByLabel("Включать в общую выручку").check();
   await articles.getByLabel("Показывать отдельно").check();
   const captureConfiguration = async (name: string, control: Locator) => {
@@ -945,7 +966,7 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
   );
   await articles.getByRole("button", { name: "Сохранить настройку" }).click();
   await expect(
-    articles.getByText(/Входит в общую выручку.*Показывается отдельно/),
+    articles.getByText(/Ручное денежное поступление.*Входит в выручку новой смены.*Показывается отдельно/),
   ).toBeVisible();
   await nativeBack();
   await revisitReadiness();
@@ -963,6 +984,7 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
   ).toHaveText("Услуги клуба");
   await expect(articles.getByLabel("Включать в общую выручку")).toBeChecked();
   await expect(articles.getByLabel("Показывать отдельно")).toBeChecked();
+  await expect(articles.getByLabel("Источник показателя для новых смен")).toHaveValue("MANUAL");
   await articles.getByRole("button", { name: "Отменить изменения" }).click();
   await page.getByRole("button", { name: "Назад", exact: true }).click();
   await revisitReadiness();
@@ -999,11 +1021,11 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
     .click();
   await revisitReadiness();
   await expect(
-    setup.getByText(/типов браслетов 1, категорий 1, статей 1/),
+    setup.getByText(/Типов браслетов: 1. Активных статей: 1/),
   ).toBeVisible();
   await expect(
     setup.getByText(
-      "Настройки доступны в закрытом кабинете. Гостевое бронирование выключено.",
+      "Клуб не опубликован в гостевой витрине",
     ),
   ).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {
@@ -1037,6 +1059,7 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
   await page
     .getByRole("button", { name: "Открыть зал", exact: true })
     .click();
+  await expect(image).toBeVisible();
   const foreign = await request.get(layoutPath, {
     headers: { "X-Telegram-Init-Data": foreignCredential },
   });
@@ -1059,10 +1082,15 @@ test("cabinet layout zones finance modules persist and clear revoked access", as
     ownerCredential,
   );
   await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
-  await expect(page.getByText(/Доступ утрачен/)).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /^Доступ(?: к клубу)? утрачен$/ }),
+  ).toBeVisible();
   await expect(image).toHaveCount(0);
   await expect(page.getByRole("button", { name: "#1 · У окна" })).toHaveCount(
     0,
   );
+  expect(
+    (await request.get(layoutPath, { headers })).status(),
+  ).toBe(404);
   await page.close();
 });

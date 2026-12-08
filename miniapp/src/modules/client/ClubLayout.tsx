@@ -268,6 +268,8 @@ export default function ClubLayout({
                     api={api.editor}
                     clientMode
                     savedPlan={Boolean(selectedHall.plan)}
+                    planReadKey={selectedHall.plan?.sha256 ?? ''}
+                    pausePlanRead={state.saving || state.pending}
                     editBlockedReason={editBlocked}
                     reservedTableLocations={tableLocations}
                     previewOnly={!canWrite}

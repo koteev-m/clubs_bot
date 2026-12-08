@@ -466,6 +466,9 @@ function Cabinet({
     openFinance: () => safeOpen('finance'),
     openModules: () => safeOpen('modules'),
     openTeam: () => safeOpen('team'),
+    openManagers: () => safeOpen('managers'),
+    openTableConditions: () => safeOpen('table-conditions'),
+    openWorkspace: () => safeOpen('club'),
     openCalendar: () => safeOpen('calendar'),
     openBookingRules: () => safeOpen('booking-rules'),
     openBookingPreview: () => safeOpen('booking-preview'),
@@ -814,6 +817,7 @@ function Cabinet({
               key={profile.clientId + ':' + id + ':' + profile.timezone}
               credential={credential}
               profile={profile}
+              navigationBlocked={pending}
               {...callbacks}
             />
           )}

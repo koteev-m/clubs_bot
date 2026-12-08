@@ -794,9 +794,9 @@ test('on a narrow mobile screen rename stays in Welcome and survives reload and 
     setup.getByText('Сформировано ближайших ночей: 0 из 0.'),
   ).toBeVisible();
   await expect(
-    setup.getByText(/Гостевое бронирование выключено/),
+    setup.getByText('Публикация клуба не подтверждена'),
   ).toBeVisible();
-  await setup.getByRole('button', { name: 'Залы и столы' }).tap();
+  await setup.getByRole('button', { name: 'Залы и столы', exact: true }).tap();
   const welcome = page.locator('.client-hall-card').filter({
     has: page.getByRole('heading', { name: 'Welcome', exact: true }),
   });

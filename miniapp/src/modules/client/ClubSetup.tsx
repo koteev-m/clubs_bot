@@ -6,10 +6,12 @@ import type { CalendarView } from './calendar';
 import type { ClientLayout, ClientLayoutTable } from './layout.api';
 import { authorityLost, OnboardingError } from './onboarding.api';
 import { useRemote } from './onboarding.hooks';
-import type { ClubProfile } from './onboarding.types';
+import { businessRoleNames, type ClubProfile } from './onboarding.types';
 import { availabilityReasons } from './tableAvailability';
 import { FinanceView, validFinance } from './finance.types';
 import { ModuleSettingsView, validModules } from './modules.types';
+import { type Managers, validManagers } from './ClubManagers';
+import type { Desk } from './clubNightDesk.types';
 
 const configured = 'Настроено';
 const needsSetup = 'Требует настройки';
@@ -36,7 +38,7 @@ function unavailable<T>(remote: Remote<T>): Check {
   };
 }
 
-function validNightId(id: string | null | undefined) {
+function validNightId(id: string | null | undefined): id is string {
   return typeof id === 'string' && /^[1-9][0-9]*$/.test(id);
 }
 
@@ -115,6 +117,9 @@ export default function ClubSetup({
   openFinance,
   openModules,
   openTeam,
+  openManagers,
+  openTableConditions,
+  openWorkspace,
   openCalendar,
   openBookingRules,
   openBookingPreview,
@@ -127,13 +132,18 @@ export default function ClubSetup({
   openFinance?: () => void;
   openModules?: () => void;
   openTeam?: () => void;
+  openManagers?: () => void;
+  openTableConditions?: () => void;
+  openWorkspace?: () => void;
   openCalendar?: () => void;
   openBookingRules?: () => void;
   openBookingPreview?: () => void;
 }) {
   const base = '/api/client/clubs/' + profile.id;
   const options = { retainOnForeground: true };
-  const canReadTeam = !profile.businessRole && profile.permissions.includes('client.club.team.manage');
+  const canReadTeam =
+    !profile.businessRole &&
+    profile.permissions.includes('client.club.team.manage');
   const teamRead = useRemote<TeamView>(
     credential,
     canReadTeam ? base + '/team' : null,
@@ -145,6 +155,24 @@ export default function ClubSetup({
     teamRead.data.clientId === profile.clientId &&
     validTeam(teamRead.data)
       ? teamRead.data
+      : undefined;
+  const canReadManagers = profile.permissions.some((permission) =>
+    [
+      'client.club.operations.team.manage',
+      'client.staff.assign.club_manager',
+    ].includes(permission),
+  );
+  const managersRead = useRemote<Managers>(
+    credential,
+    canReadManagers ? base + '/managers' : null,
+    undefined,
+    options,
+  );
+  const managers =
+    managersRead.data?.clubId === profile.id &&
+    managersRead.data.clientId === profile.clientId &&
+    validManagers(managersRead.data)
+      ? managersRead.data
       : undefined;
   const canReadFinance = profile.permissions.includes(
     'client.club.finance.read',
@@ -233,6 +261,43 @@ export default function ClubSetup({
     )
       ? previewRead.data
       : undefined;
+  const now = Date.now();
+  const nearestNight = calendar?.nights
+    .filter((night) => Date.parse(night.closesAt) > now)
+    .sort(
+      (first, second) => Date.parse(first.opensAt) - Date.parse(second.opensAt),
+    )[0];
+  const nearestNightId = nearestNight?.nightId;
+  const canReadOperations = profile.permissions.includes(
+    'client.club.operations.read',
+  );
+  const operationsRead = useRemote<
+    Pick<
+      Desk,
+      'clubId' | 'clientId' | 'night' | 'blocked' | 'future' | 'historical'
+    >
+  >(
+    credential,
+    canReadOperations && validNightId(nearestNightId)
+      ? base + '/operations/nights/' + nearestNightId
+      : null,
+    undefined,
+    options,
+  );
+  const operations =
+    operationsRead.data?.clubId === profile.id &&
+    operationsRead.data.clientId === profile.clientId &&
+    operationsRead.data.night?.id === nearestNightId &&
+    operationsRead.data.night?.businessDate === nearestNight?.businessDate &&
+    Date.parse(operationsRead.data.night?.opensAt ?? '') ===
+      Date.parse(nearestNight?.opensAt ?? '') &&
+    Date.parse(operationsRead.data.night?.closesAt ?? '') ===
+      Date.parse(nearestNight?.closesAt ?? '') &&
+    typeof operationsRead.data.future === 'boolean' &&
+    typeof operationsRead.data.historical === 'boolean' &&
+    !operationsRead.data.historical
+      ? operationsRead.data
+      : undefined;
 
   const previewRefused =
     authorityLost(previewRead.error) ||
@@ -288,9 +353,16 @@ export default function ClubSetup({
     status: missingProfile.length ? needsSetup : configured,
     detail: missingProfile.length
       ? 'Проверьте ' + missingProfile.join(', ') + '.'
-      : 'Название, местоположение и часовой пояс сохранены.',
+      : profile.description.trim()
+        ? 'Название, местоположение, часовой пояс и описание сохранены.'
+        : 'Название, местоположение и часовой пояс сохранены. Описание пока не добавлено.',
     action: openProfile
-      ? { label: 'Редактировать профиль', open: openProfile }
+      ? {
+          label: profile.permissions.includes('client.club.profile.write')
+            ? 'Редактировать профиль'
+            : 'Открыть профиль',
+          open: openProfile,
+        }
       : undefined,
   };
 
@@ -413,7 +485,8 @@ export default function ClubSetup({
             </p>
             {inconsistent > 0 && (
               <p>
-                Для {inconsistent} ночей проверьте время окончания приёма броней.
+                Для {inconsistent} ночей проверьте время окончания приёма
+                броней.
               </p>
             )}
           </>
@@ -438,6 +511,33 @@ export default function ClubSetup({
     tables.length -
     activeLinks -
     tableCounts.reduce((total, item) => total + item.count, 0);
+  const depositCount = tables.filter(
+    (table) =>
+      typeof table.bookingDeposit === 'string' &&
+      /^\d+(?:\.\d+)?$/.test(table.bookingDeposit),
+  ).length;
+  const canEditTables = profile.permissions.includes(
+    'client.club.layout.write',
+  );
+  const depositCheck: Check = layout
+    ? {
+        status:
+          tables.length > 0 && depositCount === tables.length
+            ? configured
+            : needsSetup,
+        detail: tables.length
+          ? `Минимум сохранён для ${depositCount} из ${tables.length} столов. Ноль означает работу без минимального депозита.`
+          : 'Добавьте столы и задайте минимальный депозит для каждого.',
+        action:
+          canEditTables &&
+          openTableConditions &&
+          tables.some((table) => table.depositRule)
+            ? { label: 'Условия столов', open: openTableConditions }
+            : openLayout
+              ? { label: 'Открыть залы и столы', open: openLayout }
+              : undefined,
+      }
+    : unavailable(layoutRead);
   const tableLinks: Check = layout
     ? {
         status:
@@ -547,12 +647,151 @@ export default function ClubSetup({
             'Проверка связей ночей доступна владельцу в закрытом предпросмотре.',
         };
 
+  const activeGroups = new Set(
+    finance?.revenueGroups
+      .filter((group) => group.enabled)
+      .map((group) => group.id),
+  );
+  const activeArticles =
+    finance?.revenueArticles.filter(
+      (article) => article.enabled && activeGroups.has(article.groupId),
+    ) ?? [];
+  const unclassified = activeArticles.filter(
+    (article) => !article.reportSource,
+  );
+  const financeCheck: Check = finance
+    ? {
+        status:
+          finance.reportSourcesEnabled !== true ||
+          typeof finance.automaticReady !== 'boolean'
+            ? unverified
+            : finance.automaticReady
+              ? configured
+              : needsSetup,
+        detail: (
+          <>
+            <p>
+              Типов браслетов:{' '}
+              {finance.bracelets.filter((item) => item.enabled).length}.
+              Активных статей: {activeArticles.length}.
+            </p>
+            {finance.reportSourcesEnabled !== true ||
+            typeof finance.automaticReady !== 'boolean' ? (
+              <p>Сервер пока не подтвердил классификацию источников выручки.</p>
+            ) : finance.automaticReady ? (
+              <p>
+                {activeArticles.length
+                  ? 'Источники выручки заданы для новых смен.'
+                  : 'Активных ручных статей нет. Новые смены учитывают фактические поступления по столам автоматически.'}
+              </p>
+            ) : (
+              <>
+                <p>
+                  Укажите источники выручки. До завершения настройки новые смены
+                  открываются по прежней модели.
+                </p>
+                {unclassified.length > 0 && (
+                  <ul>
+                    {unclassified.map((article) => (
+                      <li key={article.id}>{article.name}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </>
+        ),
+      }
+    : canReadFinance
+      ? unavailable(financeRead)
+      : {
+          status: unverified,
+          detail: 'Нет права чтения финансовых настроек этого клуба.',
+        };
+  const operationsLinks: Record<string, Action | undefined> = {
+    working_calendar_review_required: openCalendar && {
+      label: 'Открыть календарь',
+      open: openCalendar,
+    },
+    working_night_unprepared: openCalendar && {
+      label: 'Проверить календарь',
+      open: openCalendar,
+    },
+    working_tables_unprepared: openLayout && {
+      label: 'Проверить залы и столы',
+      open: openLayout,
+    },
+    working_layout_review_required: openLayout && {
+      label: 'Проверить залы и столы',
+      open: openLayout,
+    },
+  };
+  const operationsCheck: Check = !canReadOperations
+    ? {
+        status: unverified,
+        detail: 'Для проверки нужен доступ к рабочей ночи клуба.',
+      }
+    : !calendar
+      ? unavailable(calendarRead)
+      : !validNightId(nearestNightId)
+        ? {
+            status: needsSetup,
+            detail: 'Сформируйте ближайшую операционную ночь.',
+            action: openCalendar
+              ? { label: 'Открыть календарь', open: openCalendar }
+              : undefined,
+          }
+        : !operations || operationsRead.revalidating
+          ? unavailable({
+              ...operationsRead,
+              loading: operationsRead.loading || operationsRead.revalidating,
+            })
+          : {
+              status: operations.blocked
+                ? needsSetup
+                : 'Готовность подтверждена',
+              detail: operations.blocked
+                ? ({
+                    working_calendar_review_required:
+                      'Проверьте часовой пояс и пересечения в расписании.',
+                    working_night_unprepared:
+                      'Проверьте расписание и активные столы.',
+                    working_tables_unprepared:
+                      'Проверьте активные залы и столы.',
+                    working_layout_review_required:
+                      'Проверьте номера и вместимость столов.',
+                    working_club_preparing:
+                      'Подготовка рабочих операций продолжается. Проверьте состояние позже.',
+                    working_club_review_required:
+                      'Рабочие операции ожидают проверки службой поддержки.',
+                  }[operations.blocked] ??
+                  'Сервер пока не подтвердил готовность этой ночи.')
+                : operations.future
+                  ? 'Ближайшая ночь подготовлена. Посадка и регистрация фактических оплат доступны во время ночи при наличии полномочий.'
+                  : 'Сервер подтвердил текущую ночь и рабочие столы. Действия зависят от полномочий сотрудника.',
+              action:
+                (operations.blocked && operationsLinks[operations.blocked]) ||
+                (openWorkspace
+                  ? { label: 'Открыть рабочую панель', open: openWorkspace }
+                  : undefined),
+            };
+
   return (
     <section className="po-card ob-card" aria-labelledby="club-setup">
       <h2 id="club-setup">Подготовка клуба</h2>
-      <p>
-        Настройки доступны в закрытом кабинете. Гостевое бронирование выключено.
-      </p>
+      <section aria-label="Гостевая публикация">
+        <p className="cm-status">
+          {profile.guestPublished === true
+            ? 'Клуб опубликован в гостевой витрине'
+            : profile.guestPublished === false
+              ? 'Клуб не опубликован в гостевой витрине'
+              : 'Публикация клуба не подтверждена'}
+        </p>
+        <p>
+          Публикация выполняется отдельно от настройки клуба и подготовки
+          операционной ночи.
+        </p>
+      </section>
       {(snapshotsDisagree ||
         invalidNightData ||
         Boolean(
@@ -571,11 +810,21 @@ export default function ClubSetup({
           </button>
         </div>
       )}
+      <h3>Настройки клуба</h3>
       <ul className="ob-setup-list">
         <Row
           disabled={navigationBlocked}
           title="Профиль клуба"
           check={profileCheck}
+        />
+        <Row
+          title="Контакты для гостей"
+          check={{
+            status: profile.guestLink ? 'Гостевой канал доступен' : unverified,
+            detail: profile.guestLink
+              ? 'Гостевая ссылка доступна в разделе «Управление клубом».'
+              : 'Публичной ссылки пока нет. Отдельный телефон или сайт клуба в этом профиле не настраиваются.',
+          }}
         />
         <Row
           disabled={navigationBlocked}
@@ -632,8 +881,8 @@ export default function ClubSetup({
         />
         <Row
           disabled={navigationBlocked}
-          title="Связи столов для бронирования"
-          check={tableLinks}
+          title="Депозиты столов"
+          check={depositCheck}
         />
         <Row
           disabled={navigationBlocked}
@@ -674,24 +923,29 @@ export default function ClubSetup({
           disabled={navigationBlocked}
           title="Финансовый шаблон"
           check={{
-            ...(finance
-              ? {
-                  status:
-                    finance.bracelets.some((item) => item.enabled) &&
-                    finance.revenueArticles.some((item) => item.enabled)
-                      ? configured
-                      : needsSetup,
-                  detail: `В шаблоне: типов браслетов ${finance.bracelets.filter((item) => item.enabled).length}, категорий ${finance.revenueGroups.filter((item) => item.enabled).length}, статей ${finance.revenueArticles.filter((item) => item.enabled).length}. Это не готовность денежных операций.`,
-                }
-              : canReadFinance
-                ? unavailable(financeRead)
-                : {
-                    status: unverified,
-                    detail: 'Нет права чтения финансовых настроек этого клуба.',
-                  }),
+            ...financeCheck,
             action:
               openFinance && canReadFinance && !authorityLost(financeRead.error)
                 ? { label: 'Финансовые настройки', open: openFinance }
+                : undefined,
+          }}
+        />
+      </ul>
+      <h3>Рабочие сценарии</h3>
+      <ul className="ob-setup-list">
+        <Row
+          disabled={navigationBlocked}
+          title="Рабочая ночь и столы"
+          check={operationsCheck}
+        />
+        <Row
+          disabled={navigationBlocked}
+          title="Связи столов для бронирования"
+          check={{
+            ...tableLinks,
+            action:
+              openLayout && layout
+                ? { label: 'Проверить столы', open: openLayout }
                 : undefined,
           }}
         />
@@ -719,6 +973,57 @@ export default function ClubSetup({
                 : undefined,
           }}
         />
+        {profile.businessRole && (
+          <Row
+            disabled={navigationBlocked}
+            title="Назначения сотрудников"
+            check={{
+              ...(managers
+                ? {
+                    status: managers.assignments.length
+                      ? 'Есть действующие назначения'
+                      : 'Нет действующих назначений в вашей области',
+                    detail: (
+                      <>
+                        <p>
+                          Активных назначений: {managers.assignments.length}.
+                          Ожидающих приглашений: {managers.invitations.length}.
+                        </p>
+                        <ul>
+                          {managers.roles.map((role) => (
+                            <li key={role}>
+                              {businessRoleNames[role]}:{' '}
+                              {
+                                managers.assignments.filter(
+                                  (assignment) => assignment.role === role,
+                                ).length
+                              }
+                            </li>
+                          ))}
+                        </ul>
+                        <p>
+                          Разрешения по каждому назначению доступны в карточке
+                          сотрудника.
+                        </p>
+                      </>
+                    ),
+                  }
+                : canReadManagers
+                  ? unavailable(managersRead)
+                  : {
+                      status: unverified,
+                      detail:
+                        'Для просмотра назначений нужны полномочия управления командой.',
+                    }),
+              action:
+                openManagers &&
+                canReadManagers &&
+                !authorityLost(managersRead.error)
+                  ? { label: 'Команда и полномочия', open: openManagers }
+                  : undefined,
+            }}
+          />
+        )}
         <Row
           disabled={navigationBlocked}
           title="Связи ночей с событиями"
@@ -733,32 +1038,34 @@ export default function ClubSetup({
                 : undefined,
           }}
         />
-        {!profile.businessRole && <Row
-          disabled={navigationBlocked}
-          title="Команда"
-          check={{
-            ...(team
-              ? {
-                  status: team.members.some(
-                    (member) => !member.owner && member.active,
-                  )
-                    ? 'Доступ сотрудников настроен'
-                    : 'Команда пока не добавлена',
-                  detail: `Активных сотрудников: ${team.members.filter((member) => !member.owner && member.active).length}. Ожидающих приглашений: ${team.invitations.filter((item) => ['issued', 'claimed'].includes(item.status)).length}. Команда не является обязательным условием подготовки или разрешением публичного запуска.`,
-                }
-              : canReadTeam
-                ? unavailable(teamRead)
-                : {
-                    status: 'Доступно владельцу',
-                    detail:
-                      'Управлять командой может только подтверждённый владелец этого клуба с отдельным разрешением.',
-                  }),
-            action:
-              openTeam && canReadTeam && !authorityLost(teamRead.error)
-                ? { label: 'Команда клуба', open: openTeam }
-                : undefined,
-          }}
-        />}
+        {!profile.businessRole && (
+          <Row
+            disabled={navigationBlocked}
+            title="Команда"
+            check={{
+              ...(team
+                ? {
+                    status: team.members.some(
+                      (member) => !member.owner && member.active,
+                    )
+                      ? 'Доступ сотрудников настроен'
+                      : 'Команда пока не добавлена',
+                    detail: `Активных сотрудников: ${team.members.filter((member) => !member.owner && member.active).length}. Ожидающих приглашений: ${team.invitations.filter((item) => ['issued', 'claimed'].includes(item.status)).length}. Команда не является обязательным условием подготовки или разрешением публичного запуска.`,
+                  }
+                : canReadTeam
+                  ? unavailable(teamRead)
+                  : {
+                      status: 'Доступно владельцу',
+                      detail:
+                        'Управлять командой может только подтверждённый владелец этого клуба с отдельным разрешением.',
+                    }),
+              action:
+                openTeam && canReadTeam && !authorityLost(teamRead.error)
+                  ? { label: 'Команда клуба', open: openTeam }
+                  : undefined,
+            }}
+          />
+        )}
         <Row
           disabled={navigationBlocked}
           title="Отдельный бот клуба"

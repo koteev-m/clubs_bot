@@ -63,7 +63,7 @@ type ManagerInvitation = Invitation & {
   acceptanceMode: 'manager';
   role: ManagerRole;
 };
-type Managers = ConfigurationView & {
+export type Managers = ConfigurationView & {
   name: string;
   roles: ManagerRole[];
   rolePermissions?: Partial<Record<ManagerRole, string[]>>;
@@ -128,7 +128,7 @@ function validHistory(items?: RevokedAssignment[]) {
     typeof item.id === 'string' && (isManagerRole(item.role) || Object.hasOwn(roleNames, item.role)) &&
     typeof item.revokedAt === 'string' && Number.isFinite(Date.parse(item.revokedAt))));
 }
-function validManagers(view: Managers) {
+export function validManagers(view: Managers) {
   return (
     typeof view.name === 'string' &&
     Array.isArray(view.roles) &&

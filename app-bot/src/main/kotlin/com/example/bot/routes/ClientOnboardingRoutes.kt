@@ -211,11 +211,12 @@ private class OnboardingHttp(
                 },
             )
         if (operation == OnboardingRead.CLUB_PROFILE_GET) {
-            val profile = data - "guestPublished"
-            if (username != null && id != null && data["guestPublished"] == JsonPrimitive(true)) {
+            val published = data["guestPublished"] == JsonPrimitive(true)
+            val profile = JsonObject(data + ("guestPublished" to JsonPrimitive(published)))
+            if (username != null && id != null && published) {
                 JsonObject(profile + ("guestLink" to JsonPrimitive("https://t.me/$username?startapp=gc_$id")))
             } else {
-                JsonObject(profile)
+                profile
             }
         } else {
             data
