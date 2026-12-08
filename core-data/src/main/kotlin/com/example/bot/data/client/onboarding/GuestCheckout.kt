@@ -149,6 +149,7 @@ internal class GuestCheckout(
         check(sql.update("DELETE FROM booking_holds WHERE id=? AND holder_user_id=?", request.holdId, userId) == 1)
         record(receipt, id)
         guest.deadline = minOf(hold.instant("expires_at"), night.cutoffAt)
+        sql.enqueueGuestBookingNotice(id, clubId, GuestBookingNoticeKind.CONFIRMED, now)
         return guest.bookingView(id)
     }
 

@@ -355,7 +355,7 @@ private suspend fun ApplicationCall.safeOnboarding(block: suspend () -> JsonObje
                 "unauthorized", "manager_step_up_required" -> HttpStatusCode.Unauthorized
                 "not_found" -> HttpStatusCode.NotFound
                 "forbidden" -> HttpStatusCode.Forbidden
-                "validation_error" -> HttpStatusCode.BadRequest
+                "validation_error", "finance_correction_reason_required" -> HttpStatusCode.BadRequest
                 "location_required" -> HttpStatusCode.BadRequest
                 ErrorCodes.INVITATION_LINK_UNAVAILABLE -> HttpStatusCode.ServiceUnavailable
                 in conflictCodes -> HttpStatusCode.Conflict

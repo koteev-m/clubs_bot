@@ -904,7 +904,15 @@ export default function FinanceShiftScreen({ clubId, onSelectClub, onForbidden }
       )}
       {status === 'forbidden' && <div className="text-sm text-muted">Нет доступа к отчету.</div>}
 
-      {details && status === 'ready' && (
+      {details?.report.automaticRevenue && status === 'ready' && (
+        <div className="rounded-lg border border-divider bg-surface p-4 text-sm text-ink">
+          {details.totals.totalAmountMinor == null
+            ? 'Смена открыта. Промежуточные отчёты доступны в финансовом кабинете.'
+            : 'Выручка на закрытии · ' + new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' })
+              .format(details.totals.totalAmountMinor / 100)}
+        </div>
+      )}
+      {details && !details.report.automaticRevenue && status === 'ready' && (
         <div className="space-y-6">
           <div className="rounded-lg border border-divider bg-surface p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">

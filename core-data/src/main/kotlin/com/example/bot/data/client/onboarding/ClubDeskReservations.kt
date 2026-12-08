@@ -111,6 +111,7 @@ internal class ClubDeskReservations(
             "cancel_booking" -> {
                 body.only(fields + "reason")
                 status(id, "CANCELLED", body.text("reason", DESK_NOTE_LENGTH, required = true))
+                sql.enqueueGuestBookingNotice(id, club, GuestBookingNoticeKind.CANCELLED, now)
             }
             "no_show" -> {
                 body.only(fields)
@@ -220,6 +221,8 @@ internal class ClubDeskReservations(
             id,
             club,
         )
+        val oldArrival = booking["arrival_by"]?.let { booking.instant("arrival_by") }
+        if (arrival != oldArrival) sql.enqueueGuestBookingNotice(id, club, GuestBookingNoticeKind.MOVED, now)
         return DeskResult(
             bookingId = id,
             auditDetails =
@@ -264,6 +267,7 @@ internal class ClubDeskReservations(
             id,
             club,
         )
+        sql.enqueueGuestBookingNotice(id, club, GuestBookingNoticeKind.MOVED, now)
         return DeskResult(
             bookingId = id,
             auditDetails =

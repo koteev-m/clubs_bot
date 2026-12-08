@@ -434,7 +434,7 @@ export default function AdminAnalyticsScreen({ clubId, onSelectClub, onForbidden
                       </div>
                       <div className="flex items-center justify-between">
                         <span>Выручка</span>
-                        <span className="font-semibold">{formatMinor(data.shift.revenueTotalMinor)}</span>
+                        <span className="font-semibold">{data.shift.revenueTotalMinor == null ? 'Нет подтверждённого итога' : formatMinor(data.shift.revenueTotalMinor)}</span>
                       </div>
                       <div className="text-xs text-muted">
                         Гости: {data.shift.peopleWomen} / {data.shift.peopleMen} / отказ {data.shift.peopleRejected}

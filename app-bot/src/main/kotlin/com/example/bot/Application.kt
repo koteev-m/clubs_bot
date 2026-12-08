@@ -160,6 +160,7 @@ import com.example.bot.telegram.TelegramGuestFallbackHandler
 import com.example.bot.telegram.installDefaultCabinetMenu
 import com.example.bot.telegram.webhook.TelegramWebhookIngressMetrics
 import com.example.bot.telegram.webhook.TelegramWebhookIngressWorker
+import com.example.bot.workers.installGuestBookingNoticeDelivery
 import com.example.bot.workers.launchWorkingNightMaintenance
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -403,6 +404,17 @@ fun Application.module() {
             privacyConfig.phoneCipher,
             publication = guestPublication,
         )
+    installGuestBookingNoticeDelivery(
+        com.example.bot.data.client.onboarding.GuestBookingNoticeQueue(
+            checkNotNull(DataSourceHolder.dataSource),
+            appClock,
+        ),
+        guestPublication,
+        System.getenv("GUEST_BOOKING_NOTIFICATIONS_FROM"),
+        config.bot.username,
+        config.bot.token,
+        appClock,
+    )
     val guestAuthority = GuestProgramAuthority(checkNotNull(DataSourceHolder.dataSource), appClock)
     guestCabinetRoutes(guestCabinet) { config.bot.token }
     guestProgramRoutes(guestAuthority) { config.bot.token }

@@ -55,7 +55,7 @@ internal class BusinessOverview(
         JsonArray(
             session.sql
                 .rows(
-                    CLOSED_SHIFT_SELECT + " FROM shift_reports r " + CLOSED_SHIFT_FILTER +
+                    session.sql.closedShiftSelect() + " FROM shift_reports r " + CLOSED_SHIFT_FILTER +
                         " ORDER BY r.night_start_utc DESC LIMIT 30",
                     clubId,
                 ).map {
@@ -109,7 +109,17 @@ internal class BusinessOverview(
             ).singleOrNull()
 }
 
-internal const val CLOSED_SHIFT_SELECT =
-    "SELECT r.*, (SELECT COALESCE(SUM(e.amount_minor),0) FROM shift_report_revenue_entries e " +
-        "WHERE e.report_id=r.id AND e.include_in_total=TRUE) AS total_revenue"
+internal fun OnboardingSql.closedShiftSelect(): String {
+    val manual =
+        "(SELECT COALESCE(SUM(e.amount_minor),0) FROM shift_report_revenue_entries e " +
+            "WHERE e.report_id=r.id AND e.include_in_total=TRUE)"
+    val total =
+        if (financialInterimPresent) {
+            "CASE WHEN r.reporting_model='AUTOMATIC' THEN r.closed_revenue_minor ELSE $manual END"
+        } else {
+            manual
+        }
+    return "SELECT r.*, $total AS total_revenue"
+}
+
 internal const val CLOSED_SHIFT_FILTER = "WHERE r.club_id=? AND r.status='CLOSED' AND r.closed_at IS NOT NULL"

@@ -29,20 +29,20 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
-import io.ktor.serialization.kotlinx.json.json
-import java.time.Instant
-import java.time.ZoneOffset
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -63,61 +63,64 @@ class AdminFinanceShiftRoutesTest {
     }
 
     @Test
-    fun `get creates draft lazily and returns it`() = withApp { deps ->
-        val report = shiftReport(status = ShiftReportStatus.DRAFT)
-        val details = ShiftReportDetails(report, bracelets = emptyList(), revenueEntries = emptyList())
-        val template = template()
-        val depositHints = DepositHints(sumDepositsForNight = 0, allocationSummaryForNight = emptyMap())
+    fun `get creates draft lazily and returns it`() =
+        withApp { deps ->
+            val report = shiftReport(status = ShiftReportStatus.DRAFT)
+            val details = ShiftReportDetails(report, bracelets = emptyList(), revenueEntries = emptyList())
+            val template = template()
+            val depositHints = DepositHints(sumDepositsForNight = 0, allocationSummaryForNight = emptyMap())
 
-        coEvery { deps.shiftReportRepository.getOrCreateDraft(1, any()) } returns report
-        coEvery { deps.shiftReportRepository.getDetails(report.id) } returns details
-        coEvery { deps.shiftReportRepository.getDepositHints(1, any()) } returns depositHints
-        coEvery { deps.templateRepository.getTemplateData(1) } returns template
+            coEvery { deps.shiftReportRepository.getOrCreateLegacyAdminDraft(1, any()) } returns report
+            coEvery { deps.shiftReportRepository.getDetails(report.id) } returns details
+            coEvery { deps.shiftReportRepository.getDepositHints(1, any()) } returns depositHints
+            coEvery { deps.templateRepository.getTemplateData(1) } returns template
 
-        val response =
-            client.get("/api/admin/clubs/1/nights/2024-06-01T20:00:00Z/finance/shift") {
-                header("X-Telegram-Init-Data", "init")
-            }
+            val response =
+                client.get("/api/admin/clubs/1/nights/2024-06-01T20:00:00Z/finance/shift") {
+                    header("X-Telegram-Init-Data", "init")
+                }
 
-        assertEquals(HttpStatusCode.OK, response.status)
-        val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
-        assertEquals(report.id.toString(), body["report"]!!.jsonObject["id"]!!.jsonPrimitive.content)
-        assertEquals("DRAFT", body["report"]!!.jsonObject["status"]!!.jsonPrimitive.content)
-        coVerify(exactly = 1) { deps.shiftReportRepository.getOrCreateDraft(1, any()) }
-    }
-
-    @Test
-    fun `close requires comment when mismatch exceeds threshold`() = withApp(thresholdMinor = 100) { deps ->
-        val report = shiftReport(status = ShiftReportStatus.DRAFT, comment = null)
-        val details = ShiftReportDetails(report, bracelets = emptyList(), revenueEntries = emptyList())
-        val depositHints = DepositHints(sumDepositsForNight = 1000, allocationSummaryForNight = emptyMap())
-
-        coEvery { deps.shiftReportRepository.getDetails(report.id) } returns details
-        coEvery { deps.shiftReportRepository.getDepositHints(1, any()) } returns depositHints
-
-        val response =
-            client.post("/api/admin/clubs/1/finance/shift/${report.id}/close") {
-                header("X-Telegram-Init-Data", "init")
-            }
-
-        assertEquals(HttpStatusCode.BadRequest, response.status)
-        val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
-        assertEquals(ErrorCodes.validation_error, body["code"]!!.jsonPrimitive.content)
-        coVerify(exactly = 0) { deps.shiftReportRepository.close(any(), any(), any()) }
-    }
+            assertEquals(HttpStatusCode.OK, response.status)
+            val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
+            assertEquals(report.id.toString(), body["report"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+            assertEquals("DRAFT", body["report"]!!.jsonObject["status"]!!.jsonPrimitive.content)
+            coVerify(exactly = 1) { deps.shiftReportRepository.getOrCreateLegacyAdminDraft(1, any()) }
+        }
 
     @Test
-    fun `update draft returns invalid_state for closed report`() = withApp { deps ->
-        val report = shiftReport(status = ShiftReportStatus.CLOSED)
-        val details = ShiftReportDetails(report, bracelets = emptyList(), revenueEntries = emptyList())
-        coEvery { deps.shiftReportRepository.getDetails(report.id) } returns details
+    fun `close requires comment when mismatch exceeds threshold`() =
+        withApp(thresholdMinor = 100) { deps ->
+            val report = shiftReport(status = ShiftReportStatus.DRAFT, comment = null)
+            val details = ShiftReportDetails(report, bracelets = emptyList(), revenueEntries = emptyList())
+            val depositHints = DepositHints(sumDepositsForNight = 1000, allocationSummaryForNight = emptyMap())
 
-        val response =
-            client.put("/api/admin/clubs/1/finance/shift/${report.id}") {
-                header("X-Telegram-Init-Data", "init")
-                contentType(ContentType.Application.Json)
-                setBody(
-                    """{
+            coEvery { deps.shiftReportRepository.getDetails(report.id) } returns details
+            coEvery { deps.shiftReportRepository.getDepositHints(1, any()) } returns depositHints
+
+            val response =
+                client.post("/api/admin/clubs/1/finance/shift/${report.id}/close") {
+                    header("X-Telegram-Init-Data", "init")
+                }
+
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
+            assertEquals(ErrorCodes.validation_error, body["code"]!!.jsonPrimitive.content)
+            coVerify(exactly = 0) { deps.shiftReportRepository.close(any(), any(), any()) }
+        }
+
+    @Test
+    fun `update draft returns invalid_state for closed report`() =
+        withApp { deps ->
+            val report = shiftReport(status = ShiftReportStatus.CLOSED)
+            val details = ShiftReportDetails(report, bracelets = emptyList(), revenueEntries = emptyList())
+            coEvery { deps.shiftReportRepository.getDetails(report.id) } returns details
+
+            val response =
+                client.put("/api/admin/clubs/1/finance/shift/${report.id}") {
+                    header("X-Telegram-Init-Data", "init")
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        """{
                     "peopleWomen":0,
                     "peopleMen":0,
                     "peopleRejected":0,
@@ -125,42 +128,44 @@ class AdminFinanceShiftRoutesTest {
                     "bracelets":[],
                     "revenueEntries":[]
                 }""",
-                )
-            }
+                    )
+                }
 
-        assertEquals(HttpStatusCode.Conflict, response.status)
-        val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
-        assertEquals(ErrorCodes.invalid_state, body["code"]!!.jsonPrimitive.content)
-        coVerify(exactly = 0) { deps.shiftReportRepository.updateDraft(any(), any<ShiftReportUpdatePayload>()) }
-    }
-
-    @Test
-    fun `close returns invalid_state for closed report`() = withApp { deps ->
-        val report = shiftReport(status = ShiftReportStatus.CLOSED)
-        val details = ShiftReportDetails(report, bracelets = emptyList(), revenueEntries = emptyList())
-        coEvery { deps.shiftReportRepository.getDetails(report.id) } returns details
-
-        val response =
-            client.post("/api/admin/clubs/1/finance/shift/${report.id}/close") {
-                header("X-Telegram-Init-Data", "init")
-            }
-
-        assertEquals(HttpStatusCode.Conflict, response.status)
-        val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
-        assertEquals(ErrorCodes.invalid_state, body["code"]!!.jsonPrimitive.content)
-        coVerify(exactly = 0) { deps.shiftReportRepository.close(any(), any(), any()) }
-    }
+            assertEquals(HttpStatusCode.Conflict, response.status)
+            val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
+            assertEquals(ErrorCodes.invalid_state, body["code"]!!.jsonPrimitive.content)
+            coVerify(exactly = 0) { deps.shiftReportRepository.updateDraft(any(), any<ShiftReportUpdatePayload>()) }
+        }
 
     @Test
-    fun `close returns forbidden for manager role`() = withApp(roles = setOf(Role.MANAGER)) { deps ->
-        val response =
-            client.post("/api/admin/clubs/1/finance/shift/10/close") {
-                header("X-Telegram-Init-Data", "init")
-            }
+    fun `close returns invalid_state for closed report`() =
+        withApp { deps ->
+            val report = shiftReport(status = ShiftReportStatus.CLOSED)
+            val details = ShiftReportDetails(report, bracelets = emptyList(), revenueEntries = emptyList())
+            coEvery { deps.shiftReportRepository.getDetails(report.id) } returns details
 
-        assertEquals(HttpStatusCode.Forbidden, response.status)
-        coVerify(exactly = 0) { deps.shiftReportRepository.getDetails(any()) }
-    }
+            val response =
+                client.post("/api/admin/clubs/1/finance/shift/${report.id}/close") {
+                    header("X-Telegram-Init-Data", "init")
+                }
+
+            assertEquals(HttpStatusCode.Conflict, response.status)
+            val body = json.parseToJsonElement(response.bodyAsText()).jsonObject
+            assertEquals(ErrorCodes.invalid_state, body["code"]!!.jsonPrimitive.content)
+            coVerify(exactly = 0) { deps.shiftReportRepository.close(any(), any(), any()) }
+        }
+
+    @Test
+    fun `close returns forbidden for manager role`() =
+        withApp(roles = setOf(Role.MANAGER)) { deps ->
+            val response =
+                client.post("/api/admin/clubs/1/finance/shift/10/close") {
+                    header("X-Telegram-Init-Data", "init")
+                }
+
+            assertEquals(HttpStatusCode.Forbidden, response.status)
+            coVerify(exactly = 0) { deps.shiftReportRepository.getDetails(any()) }
+        }
 
     private fun withApp(
         roles: Set<Role> = setOf(Role.HEAD_MANAGER),
@@ -172,9 +177,10 @@ class AdminFinanceShiftRoutesTest {
         testApplication {
             if (thresholdMinor != null) {
                 environment {
-                    config = MapApplicationConfig(
-                        "app.SHIFT_REPORT_DEPOSIT_MISMATCH_THRESHOLD_MINOR" to thresholdMinor.toString(),
-                    )
+                    config =
+                        MapApplicationConfig(
+                            "app.SHIFT_REPORT_DEPOSIT_MISMATCH_THRESHOLD_MINOR" to thresholdMinor.toString(),
+                        )
                 }
             }
             application {

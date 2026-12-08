@@ -20,6 +20,7 @@ import javax.sql.DataSource
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 open class WorkingNightShiftMaintenanceTest : ClientOnboardingRoutesTestBase() {
     @Test
@@ -43,9 +44,11 @@ open class WorkingNightShiftMaintenanceTest : ClientOnboardingRoutesTestBase() {
                 assertEquals("2", source.scalar("SELECT COUNT(*) FROM shift_reports"))
                 assertEquals("2", source.scalar("SELECT COUNT(*) FROM audit_log WHERE action='AUTO_OPEN'"))
                 val missed = checkNotNull(repository.getByClubAndNight(CLUB, nightStart("2030-05-13")))
+                assertTrue(missed.automaticRevenue)
                 assertFalse(repository.close(missed.id, CLUB, clock.instant()))
                 source.execute(
-                    "UPDATE shift_reports SET status='CLOSED',closed_at='${clock.instant()}',closed_by=$CLUB WHERE id=${missed.id}",
+                    "UPDATE shift_reports SET status='CLOSED',closed_at='${clock.instant()}',closed_by=$CLUB," +
+                        "closed_revenue_minor=0 WHERE id=${missed.id}",
                 )
 
                 WorkingNightShiftMaintenance(source, clock).refresh()

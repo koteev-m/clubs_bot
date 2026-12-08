@@ -143,7 +143,10 @@ for (const scheme of ['light', 'dark'] as const) {
     'mobile finance cabinet and ' + scheme + ' reconciliation',
     async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
-      const shift = draft('v1', '1180000');
+      const shift = {
+        ...draft('v1', '1180000'),
+        legacyReportSourcesPending: true,
+      };
       await mockCabinet(
         page,
         () => shift,
@@ -158,6 +161,9 @@ for (const scheme of ['light', 'dark'] as const) {
       const formValue = page.getByLabel('Женщины');
       expect(await contrast(formValue)).toBeGreaterThanOrEqual(4.5);
       await expect(page.getByText('По отчёту на 200 ₽ меньше')).toBeVisible();
+      await expect(
+        page.getByText(/Эта смена работает по прежнему порядку/),
+      ).toBeVisible();
       expect(
         await page
           .locator('main')
@@ -487,3 +493,231 @@ test('a nominal finance role without the shift permission cannot open the financ
   ).toHaveCount(0);
   expect(requested).toHaveLength(0);
 });
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(
+    'automatic revenue and actual submission interval in ' + scheme,
+    async ({ page }) => {
+      const original = draft('auto-1');
+      const shift = {
+        ...original,
+        reportingModel: 'AUTOMATIC',
+        manualRevenueMinor: '6350000',
+        revenueMinor: '7550000',
+        closeProblems: [],
+        articles: [original.articles[0]],
+        interimReports: [
+          {
+            id: '1',
+            authorId: '11',
+            timezone: 'Europe/Moscow',
+            submittedAt: '2026-11-28T22:00:00Z',
+            previousAt: null,
+            revenueMinor: '6500000',
+            manualRevenueMinor: '5400000',
+            receiptsMinor: '1100000',
+            corrections: [],
+          },
+          {
+            id: '2',
+            authorId: '11',
+            timezone: 'Europe/Moscow',
+            submittedAt: '2026-11-28T23:30:00Z',
+            previousAt: '2026-11-28T22:00:00Z',
+            revenueMinor: '7550000',
+            manualRevenueMinor: '6350000',
+            receiptsMinor: '1200000',
+            revenueDeltaMinor: '1050000',
+            manualDeltaMinor: '950000',
+            receiptsDeltaMinor: '100000',
+            corrections: [],
+          },
+        ],
+      };
+      await mockCabinet(
+        page,
+        () => shift,
+        async (route) => {
+          await expect(route.request().postDataJSON()).toMatchObject({
+            action: 'submit',
+            articles: { '91': '6350000' },
+          });
+          await route.fulfill({ json: { submission: { nightId } } });
+        },
+      );
+      await page.goto(entry);
+      await expect(
+        page.getByRole('button', { name: 'Отправить показатели' }),
+      ).toBeEnabled();
+      await telegramTheme(page, scheme);
+      await expect(
+        page
+          .getByLabel('Поступления по столам', { exact: true })
+          .filter({ has: page.locator('input') }),
+      ).toHaveCount(0);
+      await page.getByRole('button', { name: 'Отправить показатели' }).click();
+      await expect(
+        page.getByRole('status').filter({ hasText: 'Показатели отправлены' }),
+      ).toBeVisible();
+      const history = page.getByRole('region', {
+        name: 'Промежуточные отчёты',
+      });
+      await history.locator('summary').filter({ hasText: '02:30' }).click();
+      await expect(history.getByText('Изменение за 01:00–02:30')).toBeVisible();
+      if (
+        test.info().project.name === 'chromium' &&
+        process.env.CLB_FINANCE_SCREENSHOT_DIR
+      ) {
+        await history.scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: join(
+            process.env.CLB_FINANCE_SCREENSHOT_DIR,
+            'finance-interim-' + scheme + '.png',
+          ),
+        });
+      }
+      await page.getByRole('button', { name: 'Перейти к закрытию' }).click();
+      await expect(
+        page.getByRole('button', { name: 'Подтвердить закрытие' }),
+      ).toBeDisabled();
+      await page
+        .getByRole('checkbox', {
+          name: 'Подтверждаю окончательные суммы и закрытие смены.',
+        })
+        .check();
+      await expect(
+        page.getByRole('button', { name: 'Подтвердить закрытие' }),
+      ).toBeEnabled();
+      await expect(
+        page.getByText('Ручная выручка', { exact: true }),
+      ).toBeVisible();
+    },
+  );
+}
+
+for (const canWrite of [true, false]) {
+  test(
+    'published financial template ' +
+      (canWrite ? 'classifies an article' : 'respects read-only access'),
+    async ({ page }) => {
+      let saved = false;
+      await page.route(
+        (url) => url.pathname.startsWith('/api/'),
+        async (route) => {
+          const path = new URL(route.request().url()).pathname;
+          if (path.endsWith('/profile')) {
+            return route.fulfill({
+              json: {
+                id: club,
+                clientId: '21',
+                clientName: 'Club',
+                name: 'Клуб МИКС',
+                timezone: 'Europe/Moscow',
+                description: '',
+                version: '1',
+                businessRole: canWrite ? 'CLUB_MANAGER' : 'NETWORK_MANAGER',
+                guestPublished: true,
+                availableActions: [],
+                permissions: [
+                  'client.club.read',
+                  'client.club.finance.read',
+                  ...(canWrite
+                    ? [
+                        'client.club.finance.write',
+                        'client.club.operations.read',
+                      ]
+                    : []),
+                ],
+              },
+            });
+          }
+          if (path.endsWith('/finance/template')) {
+            if (route.request().method() === 'POST') {
+              expect(canWrite).toBe(true);
+              expect(route.request().postDataJSON()).toEqual({
+                expectedVersion: '1',
+                entity: 'article',
+                action: 'classify',
+                id: '92',
+                reportSource: 'TABLE_RECEIPTS',
+              });
+              saved = true;
+            }
+            return route.fulfill({
+              json: {
+                clubId: club,
+                clientId: '21',
+                version: saved ? '2' : '1',
+                sourcesOnly: true,
+                reportSourcesEnabled: true,
+                canWrite,
+                automaticReady: saved,
+                bracelets: [],
+                revenueGroups: [
+                  { id: '90', enabled: true, name: 'Касса', orderIndex: 0 },
+                ],
+                revenueArticles: [
+                  {
+                    id: '92',
+                    groupId: '90',
+                    name: 'Деньги столов',
+                    enabled: true,
+                    orderIndex: 0,
+                    includeInTotal: false,
+                    showSeparately: true,
+                    reportSource: saved ? 'TABLE_RECEIPTS' : null,
+                  },
+                ],
+              },
+            });
+          }
+          return route.fulfill({ status: 404, json: { code: 'not_found' } });
+        },
+      );
+      await page.goto(
+        canWrite ? entry : entry.replace('screen=club', 'screen=finance'),
+      );
+      if (canWrite) {
+        await page.getByRole('button', { name: 'Управление клубом' }).click();
+        await page
+          .getByRole('button', { name: /Финансовые настройки/ })
+          .click();
+      }
+      await expect(
+        page.getByRole('heading', { name: 'Финансовый шаблон', exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByText('Источник не указан', { exact: false }),
+      ).toBeVisible();
+      const classify = page.getByRole('button', {
+        name: 'Источник · Деньги столов',
+      });
+      if (canWrite) {
+        await classify.click();
+        await expect(page.getByLabel('Название', { exact: true })).toHaveCount(
+          0,
+        );
+        await page
+          .getByLabel('Источник показателя для новых смен')
+          .selectOption('TABLE_RECEIPTS');
+        await page.getByRole('button', { name: 'Сохранить настройку' }).click();
+        await expect(
+          page.getByText(/Все активные статьи классифицированы/),
+        ).toBeVisible();
+        await expect(
+          page.getByText(/Автоматические поступления по столам/),
+        ).toBeVisible();
+        const screenshots = process.env.CLB_FINANCE_SCREENSHOT_DIR;
+        if (screenshots && test.info().project.name === 'chromium') {
+          await page.screenshot({
+            path: join(screenshots, 'published-finance-sources.png'),
+            fullPage: true,
+          });
+        }
+      } else {
+        await expect(classify).toHaveCount(0);
+        await expect(page.getByText(/Доступно только чтение/)).toBeVisible();
+      }
+    },
+  );
+}

@@ -813,3 +813,34 @@ test('table editor displays fixed, per-guest and canonical night rules', async (
   await expect(page.getByText(/26\s000\s₽/)).toBeVisible();
   await capture(page, 'deposit-settings-night-390-dark.png');
 });
+
+test('Telegram notice launch opens the current own booking and hides a missing booking', async ({ page }) => {
+  let owner = true;
+  const booking = {
+    ...night, id: uuid, nightId: night.id, hallName: 'Зал', tableNumber: 2, guests: 3,
+    status: 'CANCELLED', upcoming: false, canCancel: false,
+  };
+  await page.route('**/api/**', (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === scope + '/entry') return route.fulfill({ json: directory });
+    if (pathname === scope) return route.fulfill({ json: {
+      clubId: '1', name: directory.clubs[0].name, address: directory.clubs[0].address, timezone: night.timezone,
+      guestName: 'Анна', guestId: '11', holdMinutes: 5, supportReady: false,
+      nights: [night], bookings: owner ? [booking] : [],
+    } });
+    return route.fulfill({ status: 403, json: { code: 'forbidden' } });
+  });
+  const telegram = new URLSearchParams(launch);
+  const startParam = 'gc_1_b_' + uuid;
+  telegram.set('tgWebAppStartParam', startParam);
+  telegram.set('tgWebAppData', new URLSearchParams({ start_param: startParam, hash: 'fixture' }).toString());
+  const url = '/app?mode=cabinet#' + telegram;
+  await page.goto(url);
+  await expect(page.getByText('Отменена', { exact: true })).toBeVisible();
+
+  owner = false;
+  await page.goto('about:blank');
+  await page.goto(url);
+  await expect(page.getByRole('heading', { name: 'Бронь недоступна' })).toBeVisible();
+  await expect(page.getByText('Отменена', { exact: true })).toHaveCount(0);
+});

@@ -256,6 +256,14 @@ analytics/quotas или готовая миграция. Следующие opti
   закрытие. Закрытие сохраняет исходный итог и существующую процедуру
   разрешённых поправок. [Контракт выпуска](PRODUCT_SPEC.md#client-financial-shift-close).
 
+- **Принято 2026-12-08:** для новых смен с явно настроенными источниками
+  фактические поступления по столам автоматически входят в выручку. Ручные
+  показатели накопительные. Финансист может отправлять их в любое время и
+  отдельно подтверждает закрытие. Для этой модели обязательная ручная
+  статья сверки с журналом исключена. Уже созданные смены сохраняют прежний
+  порядок, а закрытые итоги и снимки сохраняют исходный смысл.
+  [Контракт новой модели](PRODUCT_SPEC.md#financial-interim-reports).
+
 - **Context:** current API уже поддерживает people/bracelets/revenue/reconciliation/freeze, но ownership/lifecycle расходятся.
 - **Source tension:** auto-open, finance-only close, freeze, configurable articles.
 - **Code tension:** lazy draft create; close разрешён admin/global roles; finance role отсутствует; no post-close correction.

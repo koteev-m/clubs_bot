@@ -49,7 +49,7 @@ private const val DEFAULT_DEPOSIT_MISMATCH_THRESHOLD_MINOR = 10_000L
 
 @Serializable
 data class ShiftReportTotalsResponse(
-    val totalAmountMinor: Long,
+    val totalAmountMinor: Long?,
     val groups: List<RevenueGroupTotalResponse>,
 )
 
@@ -91,6 +91,7 @@ data class ShiftReportResponse(
     val updatedAt: String,
     val bracelets: List<ShiftReportBraceletResponse>,
     val revenueEntries: List<ShiftReportRevenueEntryResponse>,
+    val automaticRevenue: Boolean = false,
 )
 
 @Serializable
@@ -146,6 +147,7 @@ data class RevenueArticleResponse(
     val includeInTotal: Boolean,
     val showSeparately: Boolean,
     val orderIndex: Int,
+    val reportSource: String? = null,
 )
 
 @Serializable
@@ -215,7 +217,9 @@ fun Application.adminFinanceShiftRoutes(
                                 return@get call.respondForbidden()
                             }
 
-                            val report = shiftReportRepository.getOrCreateDraft(clubId, nightStartUtc)
+                            val report =
+                                shiftReportRepository.getOrCreateLegacyAdminDraft(clubId, nightStartUtc)
+                                    ?: return@get call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
                             val details =
                                 shiftReportRepository.getDetails(report.id)
                                     ?: return@get call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
@@ -333,7 +337,7 @@ fun Application.adminFinanceShiftRoutes(
                                 clubId = clubId,
                                 nightStartUtc = refreshed.report.nightStartUtc,
                                 reportId = reportId,
-                                totalAmountMinor = totals.totalAmountMinor,
+                                totalAmountMinor = checkNotNull(totals.totalAmountMinor),
                                 groupTotals = groupTotals,
                                 depositSumMinor = depositHints.sumDepositsForNight,
                                 allocationSummary = depositHints.allocationSummaryForNight,
@@ -361,7 +365,12 @@ private fun buildShiftReportDetailsResponse(
     template: ClubReportTemplateData,
     depositHints: DepositHints,
 ): ShiftReportDetailsResponse {
-    val totals = buildTotalsResponse(details.revenueEntries, template)
+    val totals =
+        if (details.report.automaticRevenue) {
+            ShiftReportTotalsResponse(details.report.closedRevenueMinor, emptyList())
+        } else {
+            buildTotalsResponse(details.revenueEntries, template)
+        }
     val nonTotals = nonTotalIndicators(details.revenueEntries).toResponse()
     return ShiftReportDetailsResponse(
         report = details.toResponse(),
@@ -408,6 +417,7 @@ private fun ShiftReport.toResponse(): ShiftReportResponse =
         updatedAt = updatedAt.toString(),
         bracelets = emptyList(),
         revenueEntries = emptyList(),
+        automaticRevenue = automaticRevenue,
     )
 
 private fun com.example.bot.data.finance.ShiftReportRevenueEntry.toResponse(): ShiftReportRevenueEntryResponse =

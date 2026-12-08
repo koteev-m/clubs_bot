@@ -59,6 +59,8 @@ internal abstract class ControlHeadContract {
             assertEquals(1, db.migrate("103"))
             assertEquals(1, db.migrate("104"))
             assertEquals(before, tables.associateWith { db.rows("SELECT * FROM $it ORDER BY 1") })
+            assertEquals(1, db.migrate("105"))
+            assertEquals(1, db.migrate("106"))
             assertEquals(0, db.migrate())
         }
     }

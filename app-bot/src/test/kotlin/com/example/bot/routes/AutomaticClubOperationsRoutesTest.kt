@@ -70,6 +70,8 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "102"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "103"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "104"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "105"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "106"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             clock.time = start.plusSeconds(30)
             val maintenance = ClientWorkingNightMaintenance(source, clock)
@@ -396,6 +398,10 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals(HttpStatusCode.Conflict, editBookedNight.status)
                 assertTrue(editBookedNight.bodyAsText().contains("calendar_night_dependencies"))
                 assertEquals("0", source.scalar("SELECT COUNT(*) FROM shift_reports"))
+                val reports =
+                    com.example.bot.data.finance
+                        .ShiftReportRepository(Database.connect(source), clock)
+                assertEquals(null, reports.getOrCreateLegacyAdminDraft(club.toLong(), start))
                 val deposit =
                     JsonObject(
                         baseCommand +
@@ -426,6 +432,7 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals("1000000", receipt.string("cardMinor"))
                 assertEquals(receipt, ok(operations, THIRD_MANAGER, deposit, key = key))
                 assertEquals("1", source.scalar("SELECT COUNT(*) FROM shift_reports WHERE status='DRAFT'"))
+                assertEquals("AUTOMATIC", source.scalar("SELECT reporting_model FROM shift_reports"))
                 val sessionId = receipt.string("sessionId")
                 val existing =
                     baseCommand + obj("sessionId" to sessionId, "expectedLastSessionId" to sessionId)

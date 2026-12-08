@@ -245,7 +245,16 @@ class JdbcClientOnboardingRepository(
                             }
                         sql.lockActor(userId)
                         val session =
-                            OnboardingSession(sql, actor, userId, configuredOwnerId, clock, keyHash, phoneCipher)
+                            OnboardingSession(
+                                sql,
+                                actor,
+                                userId,
+                                configuredOwnerId,
+                                clock,
+                                keyHash,
+                                phoneCipher,
+                                publishedGuestClubIds,
+                            )
                         val existing =
                             sql.row(
                                 "SELECT * FROM client_commands WHERE actor_user_id=? AND " +
@@ -348,16 +357,11 @@ class JdbcClientOnboardingRepository(
         clubId: Long,
     ): JsonObject {
         val profile = ClubOnboardingOperations(session).get(clubId)
-        if (clubId !in publishedGuestClubIds) return profile
-        val published =
-            session.sql.row(
-                "SELECT c.id FROM clubs c JOIN client_working_clubs w ON w.club_id=c.id " +
-                    "JOIN clients a ON a.id=w.client_id WHERE c.id=? AND w.client_id=? " +
-                    "AND c.is_active=FALSE AND a.is_active=TRUE AND a.archived_at IS NULL",
-                clubId,
-                profile.id("clientId"),
-            ) != null
-        return if (published) JsonObject(profile + ("guestPublished" to JsonPrimitive(true))) else profile
+        return if (session.isPublishedWorkingClub(profile.id("clientId"), clubId)) {
+            JsonObject(profile + ("guestPublished" to JsonPrimitive(true)))
+        } else {
+            profile
+        }
     }
 
     private fun commandRequestHash(
@@ -509,6 +513,8 @@ class JdbcClientOnboardingRepository(
                     command["result_type"] == "prep_submit",
                 )
             "club_finance" -> ClubFinanceOperations(session).get(command.long("result_id"), write = true)
+            "club_financial_interim" ->
+                ClubFinancialShift.replayInterim(session, command.long("result_id"), command.long("client_id"))
             "club_financial_shift" ->
                 ClubFinancialShift.replay(
                     session,

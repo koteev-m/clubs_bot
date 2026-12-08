@@ -159,8 +159,11 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         publication: GuestPublication =
             GuestPublication(setOfNotNull(fixture.club.toLong().takeIf { enabled }), allowedTelegramIds),
         showcase: Boolean = false,
+        deskClock: Clock = Clock.systemUTC(),
+        installExtra: ApplicationTestBuilder.() -> Unit = {},
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) = testApplication {
+        installExtra()
         application {
             val clock = Clock.fixed(guestTime, ZoneOffset.UTC)
             install(ContentNegotiation) { json() }
@@ -243,6 +246,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                 JdbcClientOnboardingRepository(
                     source,
                     OWNER,
+                    clock = deskClock,
                     phoneCipher = cipher,
                     publishedGuestClubIds = publication.clubIds,
                 ),

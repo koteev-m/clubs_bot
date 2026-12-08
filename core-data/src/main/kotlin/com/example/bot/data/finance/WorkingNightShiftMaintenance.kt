@@ -3,6 +3,7 @@ package com.example.bot.data.finance
 import com.example.bot.data.booking.core.lockBookingAdmission
 import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.client.onboarding.automaticWorkingClub
+import com.example.bot.data.client.onboarding.hasClassifiedRevenueSources
 import com.example.bot.data.client.onboarding.instant
 import com.example.bot.data.client.onboarding.lockLinkedCanonicalNight
 import com.example.bot.data.client.onboarding.long
@@ -161,15 +162,27 @@ private fun OnboardingSql.insertPreparedShift(
         } else {
             " ON CONFLICT DO NOTHING"
         }
+    val automatic = hasClassifiedRevenueSources(clubId)
     val inserted =
-        update(
-            "INSERT INTO shift_reports(club_id,night_start_utc,status,created_at,updated_at) " +
-                "VALUES (?,?,'DRAFT',?,?)" + conflict,
-            clubId,
-            start,
-            now,
-            now,
-        )
+        if (automatic) {
+            update(
+                "INSERT INTO shift_reports(club_id,night_start_utc,status,created_at,updated_at,reporting_model) " +
+                    "VALUES (?,?,'DRAFT',?,?,'AUTOMATIC')" + conflict,
+                clubId,
+                start,
+                now,
+                now,
+            )
+        } else {
+            update(
+                "INSERT INTO shift_reports(club_id,night_start_utc,status,created_at,updated_at) " +
+                    "VALUES (?,?,'DRAFT',?,?)" + conflict,
+                clubId,
+                start,
+                now,
+                now,
+            )
+        }
     if (inserted == 1) {
         val report =
             checkNotNull(row("SELECT id FROM shift_reports WHERE club_id=? AND night_start_utc=?", clubId, start))

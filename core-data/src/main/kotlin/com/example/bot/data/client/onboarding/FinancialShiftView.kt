@@ -2,11 +2,11 @@ package com.example.bot.data.client.onboarding
 
 import com.example.bot.data.finance.ShiftReportRevenueEntry
 import com.example.bot.data.finance.nonTotalIndicators
-import com.example.bot.data.finance.totalRevenue
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import java.math.BigInteger
 
@@ -17,6 +17,7 @@ internal class FinancialShiftView(
     report: DbRow,
     receipts: FinancialShiftReceipts,
 ) {
+    val automatic = report["reporting_model"] == AUTOMATIC_FINANCIAL_MODEL
     val reportId = report.long("id")
     val start = report.instant("night_start_utc")
     val closed = report["status"] == "CLOSED"
@@ -60,11 +61,20 @@ internal class FinancialShiftView(
         }
 
     val braceletTemplate = braceletRows.filterValues { it.active("enabled") }
-    val articleTemplate =
+    private val enabledArticles =
         articleRows.filterValues {
             it.active("enabled") &&
                 groups[it["group_id"]]?.active("enabled") == true
         }
+    private val unclassifiedRevenueSources = enabledArticles.values.any { it["report_source"] == null }
+    private val unclassified = automatic && unclassifiedRevenueSources
+    val articleTemplate =
+        if (automatic) {
+            enabledArticles.filterValues { it["report_source"] in setOf("MANUAL", "REFERENCE", "COUNT") }
+        } else {
+            enabledArticles
+        }
+    val sourcesReady = !unclassified
     val braceletNames =
         buildJsonObject {
             storedBracelets.keys.forEach { put(it, braceletRows[it]?.get("name")) }
@@ -72,7 +82,9 @@ internal class FinancialShiftView(
 
     private val entries = storedArticles.values.map { it.revenueEntry() }
     private val mappedArticle =
-        if (closed) {
+        if (automatic) {
+            null
+        } else if (closed) {
             receipts.reconciliationArticleId
         } else {
             articleTemplate
@@ -93,14 +105,62 @@ internal class FinancialShiftView(
     // Reject stale group/flags even when the article ID itself survives an edit.
     private val complete =
         !closed &&
+            (!automatic || report.active("manual_inputs_confirmed")) &&
             storedBracelets.keys.containsAll(braceletTemplate.keys) &&
             storedArticles.keys.containsAll(articleTemplate.keys) &&
             entries.all { entry ->
-                articleTemplate[entry.articleId?.toString()]?.matchesArticle(entry) ?: true
+                val id = entry.articleId?.toString()
+                articleTemplate[id]?.let { definition ->
+                    definition.matchesArticle(entry) &&
+                        (!automatic || definition["report_source"] == storedArticles[id]?.get("report_source"))
+                } ?: true
             }
-    private val validTotal =
-        entries.filter { it.includeInTotal }.sumOf { it.amountMinor.toBigInteger() }.bitLength() < Long.SIZE_BITS
-    val ready = complete && difference != null && validTotal
+    private val manualRevenue =
+        if (automatic) {
+            if (closed) {
+                receipts.manualRevenue
+            } else if (complete && sourcesReady) {
+                articleTemplate.entries
+                    .filter { (_, article) ->
+                        article["report_source"] == "MANUAL" && article.active("include_in_total")
+                    }.sumOf { (id, _) -> storedArticles.getValue(id).long("amount_minor").toBigInteger() }
+            } else {
+                null
+            }
+        } else {
+            entries.filter { it.includeInTotal }.sumOf { it.amountMinor.toBigInteger() }
+        }
+    private val total =
+        if (automatic && closed) {
+            report["closed_revenue_minor"]?.toBigInteger()
+        } else {
+            if (automatic) {
+                manualRevenue?.takeIf { receipts.reliable }?.plus(receipts.amount)
+            } else {
+                manualRevenue
+            }?.takeIf { (!automatic || it.signum() >= 0) && it.bitLength() < Long.SIZE_BITS }
+        }
+    private val history = FinancialInterimReports(sql, reportId).takeIf { automatic }
+    private val submissions = history?.rows().orEmpty()
+    val activeArticleIds = JsonArray(articleTemplate.keys.map(::JsonPrimitive))
+    private val manualRevision =
+        digest(
+            canonical(
+                buildJsonObject {
+                    put("bracelets", bracelets(null))
+                    put("articles", articles())
+                },
+            ).toString(),
+        )
+    private val submittedCurrentManual = history?.manualRevision(submissions) == manualRevision
+    val ready =
+        complete &&
+            total != null &&
+            if (automatic) {
+                sourcesReady && submittedCurrentManual
+            } else {
+                difference != null
+            }
 
     val payload =
         buildJsonObject {
@@ -110,9 +170,36 @@ internal class FinancialShiftView(
             put("editable", !closed)
             put("people", people(report))
             put("bracelets", bracelets(receipts.braceletNames))
-            put("articles", articles())
+            put("articles", articles(receipts.activeArticleIds))
             put("receipts", receipts.view)
-            put("revenueMinor", if (validTotal) totalRevenue(entries).toString() else null)
+            put("revenueMinor", total?.toString())
+            if (!closed && !automatic && report["reporting_model"] != null) {
+                put("legacyReportSourcesPending", unclassifiedRevenueSources)
+            }
+            if (automatic) {
+                put("reportingModel", AUTOMATIC_FINANCIAL_MODEL)
+                put("clubId", clubId.toString())
+                put("shiftId", reportId.toString())
+                put("timezone", night["timezone"])
+                put("manualRevenueMinor", manualRevenue?.toString())
+                put("receiptCorrections", receipts.corrections)
+                put("interimReports", checkNotNull(history).view(submissions))
+                put("manualRevision", manualRevision)
+                put(
+                    "closeProblems",
+                    JsonArray(
+                        buildList {
+                            if (!closed && !sourcesReady) add(JsonPrimitive("unclassified"))
+                            if (!closed && (!complete || !submittedCurrentManual)) add(JsonPrimitive("incomplete"))
+                            if (!closed && !receipts.reliable) add(JsonPrimitive("receipts"))
+                            val calculated = complete && sourcesReady && receipts.reliable
+                            if (!closed && calculated && total == null) {
+                                add(JsonPrimitive("overflow"))
+                            }
+                        },
+                    ),
+                )
+            }
             put(
                 "reconciliation",
                 buildJsonObject {
@@ -120,7 +207,7 @@ internal class FinancialShiftView(
                     put("articleId", reconciliationArticleId?.toString())
                     put("actualMinor", receipts.amount.takeIf { receipts.reliable }?.toString())
                     put("differenceMinor", difference?.toString())
-                    put("ready", ready)
+                    put("ready", ready && !automatic)
                 },
             )
             put("closedAt", report["closed_at"]?.let { report.instant("closed_at").toString() })
@@ -132,9 +219,39 @@ internal class FinancialShiftView(
         return JsonObject(payload + ("revision" to JsonPrimitive(revision)))
     }
 
+    fun hasManualDecrease(after: FinancialShiftView): Boolean {
+        if (manualRevenue != null && after.manualRevenue != null && after.manualRevenue < manualRevenue) return true
+        val people = payload["people"] as JsonObject
+        val updatedPeople = after.payload["people"] as JsonObject
+        val fewerPeople =
+            people.keys.any { key ->
+                val previous = (people[key] as? JsonPrimitive)?.intOrNull ?: 0
+                val current = (updatedPeople[key] as? JsonPrimitive)?.intOrNull ?: 0
+                current < previous
+            }
+        return fewerPeople ||
+            after.storedBracelets.any { (id, row) ->
+                row.long("count") < (storedBracelets[id]?.long("count") ?: 0)
+            } ||
+            after.articleTemplate.keys.any { id ->
+                val old = storedArticles[id]
+                val updated = after.storedArticles.getValue(id)
+                old != null &&
+                    old["report_source"] == updated["report_source"] &&
+                    updated.long("amount_minor") < old.long("amount_minor")
+            }
+    }
+
     private fun people(report: DbRow): JsonObject =
         buildJsonObject {
-            val hasInput = closed || storedArticles.isNotEmpty() || storedBracelets.isNotEmpty()
+            val hasInput =
+                closed ||
+                    if (automatic) {
+                        report.active("manual_inputs_confirmed")
+                    } else {
+                        storedArticles.isNotEmpty() ||
+                            storedBracelets.isNotEmpty()
+                    }
             put("women", report["people_women"]?.toIntOrNull()?.takeIf { hasInput })
             put("men", report["people_men"]?.toIntOrNull()?.takeIf { hasInput })
             put("rejected", report["people_rejected"]?.toIntOrNull()?.takeIf { hasInput })
@@ -152,7 +269,7 @@ internal class FinancialShiftView(
             },
         )
 
-    private fun articles(): JsonArray =
+    private fun articles(sealedActiveIds: Set<String>? = null): JsonArray =
         JsonArray(
             (if (closed) storedArticles.keys else articleTemplate.keys + storedArticles.keys).map { id ->
                 val article =
@@ -160,10 +277,21 @@ internal class FinancialShiftView(
                 buildJsonObject {
                     put("id", id)
                     put("name", article["name"])
-                    put("amountMinor", storedArticles[id]?.get("amount_minor"))
+                    val stored =
+                        storedArticles[id]?.takeIf {
+                            !automatic ||
+                                it["report_source"] == article["report_source"]
+                        }
+                    put("amountMinor", stored?.get("amount_minor"))
                     put("editable", !closed && id in articleTemplate)
                     put("groupId", article["group_id"])
-                    put("includeInTotal", article.active("include_in_total"))
+                    val source = article["report_source"]
+                    if (automatic) put("reportSource", source)
+                    val included =
+                        !automatic ||
+                            source == "MANUAL" &&
+                            if (closed) id in sealedActiveIds.orEmpty() else id in articleTemplate
+                    put("includeInTotal", article.active("include_in_total") && included)
                     put("showSeparately", article.active("show_separately"))
                 }
             },
@@ -193,6 +321,10 @@ internal class FinancialShiftReceipts(
     snapshot: JsonObject?,
     hasUnclassified: Boolean = false,
 ) {
+    val manualRevenue = snapshot?.string("manualRevenueMinor")?.toBigIntegerOrNull()
+    val activeArticleIds =
+        (snapshot?.get("activeArticleIds") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }?.toSet()
+    val corrections = snapshot?.get("receiptCorrections") as? JsonArray ?: JsonArray(emptyList())
     val braceletNames = snapshot?.get("braceletNames") as? JsonObject
     val reconciliationArticleId = snapshot?.string("reconciliationArticleId")
     private val operations = (snapshot?.get("operations") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()

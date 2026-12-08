@@ -6,12 +6,25 @@ export type FinanceItem = {
   enabled: boolean;
   orderIndex: number;
 };
+export const financeSources = {
+  MANUAL: 'Ручное денежное поступление',
+  REFERENCE: 'Справочная денежная сумма',
+  COUNT: 'Числовой показатель',
+  TABLE_RECEIPTS: 'Автоматические поступления по столам',
+} as const;
+
+export type FinanceSource = keyof typeof financeSources;
+
 export type RevenueArticle = FinanceItem & {
   groupId: string;
+  reportSource?: FinanceSource | null;
   includeInTotal: boolean;
   showSeparately: boolean;
 };
 export type FinanceView = ConfigurationView & {
+  reportSourcesEnabled?: boolean;
+  sourcesOnly?: boolean;
+  automaticReady?: boolean;
   bracelets: FinanceItem[];
   revenueGroups: FinanceItem[];
   revenueArticles: RevenueArticle[];

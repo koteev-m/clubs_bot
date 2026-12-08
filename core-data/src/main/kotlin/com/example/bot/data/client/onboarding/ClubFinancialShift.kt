@@ -82,8 +82,12 @@ internal class ClubFinancialShift(
         // Both booking and shift locks may have been contended. Revalidate after waiting.
         requireAssignment(client)
         val action = body.string("action")
+        if (action == "submit") return submit(client, night, current, body)
         when (action) {
-            "save" -> save(current, body)
+            "save" -> {
+                if (current.automatic) fail("validation_error")
+                save(current, body)
+            }
             "close" -> close(current, body)
             else -> fail("validation_error")
         }
@@ -145,16 +149,46 @@ internal class ClubFinancialShift(
             if (closed) {
                 FinancialShiftReceipts(snapshot.original(report.long("id")))
             } else {
-                FinancialShiftReceipts(snapshot.snapshot(), snapshot.hasUnclassifiedReceipts())
+                FinancialShiftReceipts(
+                    snapshot.snapshot(includeCorrections = report["reporting_model"] == AUTOMATIC_FINANCIAL_MODEL),
+                    snapshot.hasUnclassifiedReceipts(),
+                )
             }
         return FinancialShiftView(sql, clubId, night, report, receipts)
+    }
+
+    private fun submit(
+        client: Long,
+        night: Long,
+        current: FinancialShiftView,
+        body: JsonObject,
+    ): MutationResult {
+        if (!current.automatic || !current.sourcesReady) fail("validation_error")
+        body.only(COMMON_FIELDS + listOf("people", "bracelets", "articles", "reason"))
+        val reason = body.text("reason", MAX_REASON_LENGTH, required = false).ifEmpty { null }
+        save(current, body)
+        val updated = load(client, night)
+        val history = FinancialInterimReports(sql, current.reportId)
+        val id = history.record(checkNotNull(session.userId), session.now, current, updated, reason)
+        session.audit(
+            "client.club.finance.shift.submit",
+            client,
+            clubId,
+            current.reportId,
+            buildJsonObject {
+                put("submissionId", id.toString())
+                put("nightId", night.toString())
+                put("reason", reason)
+            },
+        )
+        return MutationResult("club_financial_interim", id, client, history.receipt(id))
     }
 
     private fun save(
         current: FinancialShiftView,
         body: JsonObject,
     ) {
-        body.only(COMMON_FIELDS + listOf("people", "bracelets", "articles"))
+        if (!current.automatic) body.only(COMMON_FIELDS + listOf("people", "bracelets", "articles"))
         val people = body.objectField("people")
         val bracelets = body.objectField("bracelets")
         val articles = body.objectField("articles")
@@ -165,8 +199,9 @@ internal class ClubFinancialShift(
             fail("validation_error")
         }
         val id = current.reportId
+        val confirmed = if (current.automatic) ",manual_inputs_confirmed=TRUE" else ""
         sql.update(
-            "UPDATE shift_reports SET people_women=?,people_men=?,people_rejected=?,updated_at=? WHERE id=?",
+            "UPDATE shift_reports SET people_women=?,people_men=?,people_rejected=?,updated_at=?$confirmed WHERE id=?",
             people.count("women"),
             people.count("men"),
             people.count("rejected"),
@@ -191,20 +226,26 @@ internal class ClubFinancialShift(
                 id,
                 articleId.toLong(),
             )
-            sql.update(
-                """
-                INSERT INTO shift_report_revenue_entries
-                    (report_id,article_id,name,group_id,amount_minor,include_in_total,show_separately,order_index)
-                    VALUES (?,?,?,?,?,?,?,?)
-                """.trimIndent(),
-                id,
-                articleId.toLong(),
-                article["name"],
-                article.long("group_id"),
-                amount,
-                article.active("include_in_total"),
-                article.active("show_separately"),
-                article.long("order_index"),
+            val source = article["report_source"].takeIf { current.automatic }
+            val extraColumn = if (source == null) "" else ",report_source"
+            val extraValue = if (source == null) "" else ",?"
+            val args =
+                listOf(
+                    id,
+                    articleId.toLong(),
+                    article["name"],
+                    article.long("group_id"),
+                    amount,
+                    article.active("include_in_total"),
+                    article.active("show_separately"),
+                    article.long("order_index"),
+                )
+            sql.updateWithArguments(
+                "INSERT INTO shift_report_revenue_entries " +
+                    "(report_id,article_id,name,group_id,amount_minor," +
+                    "include_in_total,show_separately,order_index$extraColumn) " +
+                    "VALUES (?,?,?,?,?,?,?,?$extraValue)",
+                if (source == null) args else args + source,
             )
         }
     }
@@ -213,35 +254,50 @@ internal class ClubFinancialShift(
         current: FinancialShiftView,
         body: JsonObject,
     ) {
-        body.only(COMMON_FIELDS + listOf("confirmed", "reason", "reconciliationArticleId"))
+        body.only(
+            COMMON_FIELDS +
+                if (current.automatic) {
+                    listOf("confirmed")
+                } else {
+                    listOf("confirmed", "reason", "reconciliationArticleId")
+                },
+        )
         val confirmed = (body["confirmed"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-        if (confirmed != true ||
-            !current.ready ||
-            body.id("reconciliationArticleId") != current.reconciliationArticleId
-        ) {
+        if (confirmed != true || !current.ready) fail("validation_error")
+        if (!current.automatic && body.id("reconciliationArticleId") != current.reconciliationArticleId) {
             fail("validation_error")
         }
-        val reason = body.text("reason", MAX_REASON_LENGTH, required = current.hasDifference)
+        val reason = body.text("reason", MAX_REASON_LENGTH, required = !current.automatic && current.hasDifference)
         val id = current.reportId
         val snapshot = ClosedDepositSnapshot(sql, clubId, current.start)
         if (snapshot.original(id) != null) fail("version_conflict")
         val now = session.now
+        val sealedRevenue = if (current.automatic) ",closed_revenue_minor=?" else ""
+        val args = listOf(reason.ifEmpty { null }, session.userId, now, now)
         check(
-            sql.update(
-                "UPDATE shift_reports SET status='CLOSED',comment=?,closed_by=?,closed_at=?,updated_at=? " +
+            sql.updateWithArguments(
+                "UPDATE shift_reports SET status='CLOSED',comment=?,closed_by=?,closed_at=?," +
+                    "updated_at=?$sealedRevenue " +
                     "WHERE id=? AND status='DRAFT'",
-                reason.ifEmpty { null },
-                session.userId,
-                now,
-                now,
-                id,
+                args +
+                    listOfNotNull(
+                        current.payload
+                            .string("revenueMinor")
+                            ?.toLong()
+                            .takeIf { current.automatic },
+                    ) + id,
             ) == 1,
         )
         snapshot.capture(
             id,
             buildJsonObject {
                 put("braceletNames", current.braceletNames)
-                put("reconciliationArticleId", current.reconciliationArticleId.toString())
+                if (current.automatic) {
+                    put("manualRevenueMinor", current.payload.getValue("manualRevenueMinor"))
+                    put("activeArticleIds", current.activeArticleIds)
+                } else {
+                    put("reconciliationArticleId", current.reconciliationArticleId.toString())
+                }
             },
         )
         checkNotNull(snapshot.original(id))
@@ -262,27 +318,49 @@ internal class ClubFinancialShift(
                           WHERE f.club_id=n.club_id AND f.canonical_night_id=n.id)
             """.trimIndent()
 
+        fun replayInterim(
+            session: OnboardingSession,
+            id: Long,
+            client: Long,
+        ): JsonObject {
+            val row =
+                session.sql.row(
+                    "SELECT i.shift_id FROM client_finance_interim_reports i WHERE i.id=?",
+                    id,
+                ) ?: fail("not_found")
+            val shift = row.long("shift_id")
+            val report = boundReport(session, shift, client)
+            if (ClubFinancialShift(session, report.long("club_id")).authorize() != client) fail("not_found")
+            return FinancialInterimReports(session.sql, shift).receipt(id)
+        }
+
         fun replay(
             session: OnboardingSession,
             reportId: Long,
             client: Long,
         ): JsonObject {
-            val row =
-                session.sql.row(
-                    """
-                    SELECT r.club_id,n.id AS night_id FROM shift_reports r
-                    JOIN club_operational_nights n ON n.club_id=r.club_id AND n.start_at=r.night_start_utc
-                    WHERE r.id=? AND n.client_id=? AND n.status='SCHEDULED'
-                    """.trimIndent(),
-                    reportId,
-                    client,
-                ) ?: fail("not_found")
+            val row = boundReport(session, reportId, client)
             val command = ClubFinancialShift(session, row.long("club_id"))
             if (command.authorize() != client) fail("not_found")
             val view = command.load(client, row.long("night_id"))
             if (view.reportId != reportId) fail("not_found")
             return view.response()
         }
+
+        private fun boundReport(
+            session: OnboardingSession,
+            reportId: Long,
+            client: Long,
+        ): DbRow =
+            session.sql.row(
+                """
+                SELECT r.club_id,n.id AS night_id FROM shift_reports r
+                JOIN club_operational_nights n ON n.club_id=r.club_id AND n.start_at=r.night_start_utc
+                WHERE r.id=? AND n.client_id=? AND n.status='SCHEDULED'
+                """.trimIndent(),
+                reportId,
+                client,
+            ) ?: fail("not_found")
     }
 }
 

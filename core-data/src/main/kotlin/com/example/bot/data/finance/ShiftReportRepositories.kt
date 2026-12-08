@@ -1,5 +1,6 @@
 package com.example.bot.data.finance
 
+import com.example.bot.data.booking.core.lockBookingAdmission
 import com.example.bot.data.client.onboarding.ClosedDepositSnapshot
 import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.client.onboarding.isClientFinancialShift
@@ -17,6 +18,7 @@ import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.update
 import java.sql.Connection
@@ -82,12 +84,21 @@ class ShiftReportTemplateRepository(
                         .where { ClubRevenueGroupsTable.clubId eq clubId }
                         .orderBy(ClubRevenueGroupsTable.orderIndex, SortOrder.ASC)
                         .map { it.toClubRevenueGroup() }
+                val sql = currentReportSql()
+                val sources =
+                    if (sql.financialInterimPresent) {
+                        sql
+                            .rows("SELECT id,report_source FROM club_revenue_articles WHERE club_id=?", clubId)
+                            .associate { it.long("id") to it["report_source"] }
+                    } else {
+                        emptyMap()
+                    }
                 val articles =
                     ClubRevenueArticlesTable
                         .selectAll()
                         .where { ClubRevenueArticlesTable.clubId eq clubId }
                         .orderBy(ClubRevenueArticlesTable.orderIndex, SortOrder.ASC)
-                        .map { it.toClubRevenueArticle() }
+                        .map { it.toClubRevenueArticle(sources[it[ClubRevenueArticlesTable.id]]) }
                 ClubReportTemplateData(
                     template = template,
                     bracelets = bracelets,
@@ -293,6 +304,7 @@ class ShiftReportTemplateRepository(
         includeInTotal: Boolean,
         showSeparately: Boolean,
         orderIndex: Int,
+        reportSource: FinanceReportSource? = null,
     ): ClubRevenueArticle {
         val now = Instant.now(clock).toOffsetDateTimeUtc()
         return withRetriedTx(name = "shiftReportTemplate.createArticle", database = database) {
@@ -310,12 +322,13 @@ class ShiftReportTemplateRepository(
                         it[ClubRevenueArticlesTable.createdAt] = now
                         it[ClubRevenueArticlesTable.updatedAt] = now
                     }[ClubRevenueArticlesTable.id]
+                setReportSource(id, reportSource)
                 ClubRevenueArticlesTable
                     .selectAll()
                     .where { ClubRevenueArticlesTable.id eq id }
                     .limit(1)
                     .firstOrNull()
-                    ?.toClubRevenueArticle()
+                    ?.toClubRevenueArticle(loadReportSource(id))
                     ?: error("Failed to load revenue article id=$id")
             }
         }
@@ -328,6 +341,7 @@ class ShiftReportTemplateRepository(
         includeInTotal: Boolean,
         showSeparately: Boolean,
         groupId: Long,
+        reportSource: FinanceReportSource? = null,
     ): ClubRevenueArticle? {
         val now = Instant.now(clock).toOffsetDateTimeUtc()
         return withRetriedTx(name = "shiftReportTemplate.updateArticle", database = database) {
@@ -345,12 +359,13 @@ class ShiftReportTemplateRepository(
                         it[ClubRevenueArticlesTable.updatedAt] = now
                     }
                 if (updated == 0) return@newSuspendedTransaction null
+                setReportSource(id, reportSource)
                 ClubRevenueArticlesTable
                     .selectAll()
                     .where { ClubRevenueArticlesTable.id eq id }
                     .limit(1)
                     .firstOrNull()
-                    ?.toClubRevenueArticle()
+                    ?.toClubRevenueArticle(loadReportSource(id))
             }
         }
     }
@@ -431,10 +446,21 @@ class ShiftReportRepository(
         }
     }
 
+    suspend fun getOrCreateLegacyAdminDraft(
+        clubId: Long,
+        nightStartUtc: Instant,
+    ): ShiftReport? = findOrCreateDraft(clubId, nightStartUtc, legacyAdmin = true)
+
     suspend fun getOrCreateDraft(
         clubId: Long,
         nightStartUtc: Instant,
-    ): ShiftReport {
+    ): ShiftReport = checkNotNull(findOrCreateDraft(clubId, nightStartUtc, legacyAdmin = false))
+
+    private suspend fun findOrCreateDraft(
+        clubId: Long,
+        nightStartUtc: Instant,
+        legacyAdmin: Boolean,
+    ): ShiftReport? {
         val now = Instant.now(clock).toOffsetDateTimeUtc()
         val nightStart = nightStartUtc.toOffsetDateTimeUtc()
         return withRetriedTx(name = "shiftReport.getOrCreateDraft", database = database) {
@@ -442,6 +468,21 @@ class ShiftReportRepository(
             repeat(2) {
                 try {
                     return@withRetriedTx newSuspendedTransaction(context = Dispatchers.IO, db = database) {
+                        if (legacyAdmin) {
+                            val sql = OnboardingSql(connection.connection as Connection)
+                            if (sql.financialInterimPresent &&
+                                sql.lockBookingAdmission(clubId) &&
+                                sql.isClientFinancialShift(clubId, nightStartUtc)
+                            ) {
+                                return@newSuspendedTransaction ShiftReportsTable
+                                    .selectAll()
+                                    .where {
+                                        (ShiftReportsTable.clubId eq clubId) and
+                                            (ShiftReportsTable.nightStartUtc eq nightStart)
+                                    }.firstOrNull()
+                                    ?.toShiftReport()
+                            }
+                        }
                         val id =
                             ShiftReportsTable.insert {
                                 it[ShiftReportsTable.clubId] = clubId
@@ -824,7 +865,7 @@ class ShiftReportRepository(
         return ClubRevenueArticlesTable
             .selectAll()
             .where { (ClubRevenueArticlesTable.clubId eq clubId) and (ClubRevenueArticlesTable.id inList articleIds) }
-            .map { it.toClubRevenueArticle() }
+            .map { it.toClubRevenueArticle(source = null) }
             .associateBy { it.id }
     }
 
@@ -865,7 +906,7 @@ private fun ResultRow.toClubRevenueGroup(): ClubRevenueGroup =
         updatedAt = this[ClubRevenueGroupsTable.updatedAt].toInstant(),
     )
 
-private fun ResultRow.toClubRevenueArticle(): ClubRevenueArticle =
+private fun ResultRow.toClubRevenueArticle(source: String?): ClubRevenueArticle =
     ClubRevenueArticle(
         id = this[ClubRevenueArticlesTable.id],
         clubId = this[ClubRevenueArticlesTable.clubId],
@@ -877,10 +918,40 @@ private fun ResultRow.toClubRevenueArticle(): ClubRevenueArticle =
         orderIndex = this[ClubRevenueArticlesTable.orderIndex],
         createdAt = this[ClubRevenueArticlesTable.createdAt].toInstant(),
         updatedAt = this[ClubRevenueArticlesTable.updatedAt].toInstant(),
+        reportSource = source?.let(FinanceReportSource::valueOf),
     )
 
-private fun ResultRow.toShiftReport(): ShiftReport =
-    ShiftReport(
+private fun currentReportSql() = OnboardingSql(TransactionManager.current().connection.connection as Connection)
+
+private fun setReportSource(
+    id: Long,
+    source: FinanceReportSource?,
+) {
+    if (source == null) return
+    val sql = currentReportSql()
+    require(sql.financialInterimPresent) { "report_source_unavailable" }
+    sql.update("UPDATE club_revenue_articles SET report_source=? WHERE id=?", source.name, id)
+}
+
+private fun loadReportSource(id: Long): String? =
+    currentReportSql().let { sql ->
+        if (sql.financialInterimPresent) {
+            sql.row("SELECT report_source FROM club_revenue_articles WHERE id=?", id)?.get("report_source")
+        } else {
+            null
+        }
+    }
+
+private fun ResultRow.toShiftReport(): ShiftReport {
+    val sql = currentReportSql()
+    val id = this[ShiftReportsTable.id]
+    val storedRevenue =
+        if (sql.financialInterimPresent) {
+            sql.row("SELECT reporting_model,closed_revenue_minor FROM shift_reports WHERE id=?", id)
+        } else {
+            null
+        }
+    return ShiftReport(
         id = this[ShiftReportsTable.id],
         clubId = this[ShiftReportsTable.clubId],
         nightStartUtc = this[ShiftReportsTable.nightStartUtc].toInstant(),
@@ -893,7 +964,10 @@ private fun ResultRow.toShiftReport(): ShiftReport =
         closedBy = this[ShiftReportsTable.closedBy],
         createdAt = this[ShiftReportsTable.createdAt].toInstant(),
         updatedAt = this[ShiftReportsTable.updatedAt].toInstant(),
+        automaticRevenue = storedRevenue?.get("reporting_model") == "AUTOMATIC",
+        closedRevenueMinor = storedRevenue?.get("closed_revenue_minor")?.toLong(),
     )
+}
 
 private fun ResultRow.toShiftReportRevenueEntry(): ShiftReportRevenueEntry =
     ShiftReportRevenueEntry(
