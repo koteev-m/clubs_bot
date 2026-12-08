@@ -10,7 +10,6 @@ import com.example.bot.data.stories.PostEventStoryRepository
 import com.example.bot.data.stories.PostEventStoryStatus
 import com.example.bot.data.stories.SegmentType
 import com.example.bot.data.visits.VisitRepository
-import com.example.bot.owner.AttendanceHealth
 import com.example.bot.owner.OwnerHealthService
 import com.example.bot.routes.AnalyticsMeta
 import com.example.bot.routes.AnalyticsResponse
@@ -18,11 +17,6 @@ import com.example.bot.routes.DepositSummary
 import com.example.bot.routes.SegmentSummary
 import com.example.bot.routes.ShiftSummary
 import com.example.bot.routes.VisitSummary
-import java.time.Clock
-import java.time.Duration
-import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +26,11 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val STORY_SCHEMA_VERSION = 1
 
@@ -48,11 +47,15 @@ data class AnalyticsSnapshotRuntimeConfig(
                 cacheTtl = envDuration("ANALYTICS_SNAPSHOT_CACHE_TTL_SECONDS", Duration.ofSeconds(30)),
             )
 
-        private fun envDuration(key: String, fallback: Duration): Duration {
-            val value = System.getenv(key)?.toLongOrNull() ?: return fallback
-            if (value <= 0) return fallback
-            return Duration.ofSeconds(value)
-        }
+        private fun envDuration(
+            key: String,
+            fallback: Duration,
+        ): Duration =
+            System
+                .getenv(key)
+                ?.toLongOrNull()
+                ?.takeIf { it > 0 }
+                ?.let(Duration::ofSeconds) ?: fallback
     }
 }
 
@@ -83,12 +86,20 @@ class AdminAnalyticsSnapshotService(
     private val snapshotRepository: AnalyticsSnapshotRepository,
     private val clock: Clock = Clock.systemUTC(),
     private val runtimeConfig: AnalyticsSnapshotRuntimeConfig = AnalyticsSnapshotRuntimeConfig.fromEnv(),
-    private val json: Json = Json { encodeDefaults = true; explicitNulls = false },
+    private val json: Json =
+        Json {
+            encodeDefaults = true
+            explicitNulls = false
+        },
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val cache = ConcurrentHashMap<SnapshotKey, CacheValue>()
 
-    suspend fun fetchLatest(clubId: Long, nightStartUtc: Instant, windowDays: Int): AnalyticsSnapshotView? {
+    suspend fun fetchLatest(
+        clubId: Long,
+        nightStartUtc: Instant,
+        windowDays: Int,
+    ): AnalyticsSnapshotView? {
         val key = SnapshotKey(clubId, nightStartUtc, windowDays)
         val now = Instant.now(clock)
         val cached = cache[key]
@@ -96,17 +107,24 @@ class AdminAnalyticsSnapshotService(
             return cached.payload.toView(now)
         }
 
-        val snapshot = snapshotRepository.getByKey(clubId, nightStartUtc, windowDays, STORY_SCHEMA_VERSION) ?: return null
-        val response = json.decodeFromString<AnalyticsResponse>(snapshot.payloadJson)
-        val payload = CachedSnapshotPayload(response = response, snapshot = snapshot)
-        val view = payload.toView(now)
-        if (!runtimeConfig.cacheTtl.isZero && !runtimeConfig.cacheTtl.isNegative) {
-            cache[key] = CacheValue(payload = payload, cachedUntil = now.plus(runtimeConfig.cacheTtl))
+        val snapshot =
+            snapshotRepository.getByKey(clubId, nightStartUtc, windowDays, STORY_SCHEMA_VERSION)
+        return snapshot?.let {
+            val response = json.decodeFromString<AnalyticsResponse>(it.payloadJson)
+            val payload = CachedSnapshotPayload(response = response, snapshot = it)
+            val view = payload.toView(now)
+            if (!runtimeConfig.cacheTtl.isZero && !runtimeConfig.cacheTtl.isNegative) {
+                cache[key] = CacheValue(payload = payload, cachedUntil = now.plus(runtimeConfig.cacheTtl))
+            }
+            view
         }
-        return view
     }
 
-    suspend fun recompute(clubId: Long, nightStartUtc: Instant, windowDays: Int): AnalyticsSnapshot {
+    suspend fun recompute(
+        clubId: Long,
+        nightStartUtc: Instant,
+        windowDays: Int,
+    ): AnalyticsSnapshot {
         val generatedAt = Instant.now(clock)
         val caveats = mutableListOf<String>()
         var hasIncomplete = false
@@ -127,7 +145,9 @@ class AdminAnalyticsSnapshotService(
 
         if (attendance == null) {
             recordCaveat("attendance_unavailable")
-        } else if (attendance.channels.promoterBookings.plannedGuests > 0 && attendance.channels.promoterBookings.arrivedGuests == 0) {
+        } else if (attendance.channels.promoterBookings.plannedGuests > 0 &&
+            attendance.channels.promoterBookings.arrivedGuests == 0
+        ) {
             recordCaveat("promoter_arrived_unavailable")
         }
 
@@ -156,16 +176,25 @@ class AdminAnalyticsSnapshotService(
 
         val shift =
             runCatching {
-                val report = shiftReportRepository.getByClubAndNight(clubId, nightStartUtc)
-                    ?: return@runCatching null.also { recordCaveat("shift_report_missing") }
-                val details = shiftReportRepository.getDetails(report.id)
-                    ?: return@runCatching null.also { recordCaveat("shift_report_unavailable") }
+                val report =
+                    shiftReportRepository.getByClubAndNight(clubId, nightStartUtc)
+                        ?: return@runCatching null.also { recordCaveat("shift_report_missing") }
+                val details =
+                    shiftReportRepository.getDetails(report.id)
+                        ?: return@runCatching null.also { recordCaveat("shift_report_unavailable") }
                 ShiftSummary(
                     status = report.status.name,
                     peopleWomen = report.peopleWomen,
                     peopleMen = report.peopleMen,
                     peopleRejected = report.peopleRejected,
-                    revenueTotalMinor = totalRevenue(details.revenueEntries),
+                    revenueTotalMinor =
+                        if (report.automaticRevenue) {
+                            report.closedRevenueMinor
+                        } else {
+                            totalRevenue(
+                                details.revenueEntries,
+                            )
+                        },
                 )
             }.getOrElseNonCancellation {
                 recordCaveat("shift_report_unavailable")
@@ -253,7 +282,10 @@ class AdminAnalyticsSnapshotService(
             state = stateFor(snapshot.generatedAt, now),
         )
 
-    private fun stateFor(generatedAt: Instant, now: Instant): SnapshotState {
+    private fun stateFor(
+        generatedAt: Instant,
+        now: Instant,
+    ): SnapshotState {
         val age = Duration.between(generatedAt, now)
         return when {
             age <= runtimeConfig.freshTtl -> SnapshotState.FRESH
@@ -279,7 +311,11 @@ class AdminAnalyticsRefreshWorker(
     private val inFlight = ConcurrentHashMap<WorkerKey, Boolean>()
     private val isShutdown = AtomicBoolean(false)
 
-    fun schedule(clubId: Long, nightStartUtc: Instant, windowDays: Int) {
+    fun schedule(
+        clubId: Long,
+        nightStartUtc: Instant,
+        windowDays: Int,
+    ) {
         if (isShutdown.get()) {
             logger.debug(
                 "Ignoring analytics recompute schedule after shutdown for clubId={} nightStartUtc={} windowDays={}",
@@ -300,7 +336,13 @@ class AdminAnalyticsRefreshWorker(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                logger.warn("Analytics snapshot recompute failed for clubId={} nightStartUtc={} windowDays={}", clubId, nightStartUtc, windowDays, t)
+                logger.warn(
+                    "Analytics snapshot recompute failed for clubId={} nightStartUtc={} windowDays={}",
+                    clubId,
+                    nightStartUtc,
+                    windowDays,
+                    t,
+                )
             } finally {
                 inFlight.remove(key)
             }

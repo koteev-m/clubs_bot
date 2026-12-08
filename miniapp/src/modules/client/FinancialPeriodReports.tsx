@@ -3,6 +3,9 @@ import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { isFinancialReportDenial, OnboardingError } from './onboarding.api';
 import { useRemote } from './onboarding.hooks';
 import { RemoteState } from './OnboardingShared';
+import InterimFinanceHistory, {
+  type InterimFinanceEntry,
+} from './InterimFinanceHistory';
 import './financial-period-reports.css';
 
 type Period = 'week' | 'month' | 'range';
@@ -10,6 +13,7 @@ type Query = { period: Period; from?: string; to?: string };
 type Amounts = {
   people: number;
   revenueMinor: string;
+  currentRevenueMinor?: string | null;
   originalReceiptsMinor: string | null;
   currentReceiptsMinor: string | null;
 };
@@ -25,15 +29,22 @@ type PeriodReport = {
     currentReceiptsKnown: number;
   };
   reports: Shift[];
+  openReports?: {
+    id: string;
+    date: string;
+    interimReports: InterimFinanceEntry[];
+  }[];
 };
 type ShiftDetail = {
   clubId: string;
   report: Shift;
+  interimReports?: InterimFinanceEntry[];
   people: { women: number; men: number; rejected: number };
   articles: {
     id: string;
     name: string;
     amountMinor: string;
+    reportSource?: string;
     includeInTotal: boolean;
     showSeparately: boolean;
   }[];
@@ -77,6 +88,7 @@ function validAmounts(value: Amounts) {
     value &&
       count(value.people) &&
       minor(value.revenueMinor) &&
+      (value.currentRevenueMinor == null || minor(value.currentRevenueMinor)) &&
       (value.originalReceiptsMinor === null ||
         minor(value.originalReceiptsMinor)) &&
       (value.currentReceiptsMinor === null ||
@@ -231,6 +243,17 @@ export default function FinancialPeriodReports({
               <p className="po-muted">
                 {displayDate(view.from)} – {displayDate(view.to)}
               </p>
+              {!!view.openReports?.length && (
+                <div className="period-finance-block">
+                  <h3>Открытые смены</h3>
+                  {view.openReports.map((open) => (
+                    <details key={open.id}>
+                      <summary>Смена {displayDate(open.date)}</summary>
+                      <InterimFinanceHistory rows={open.interimReports} />
+                    </details>
+                  ))}
+                </div>
+              )}
               {totals.closedCount === 0 ? (
                 <p>За этот период закрытых смен нет.</p>
               ) : (
@@ -245,9 +268,19 @@ export default function FinancialPeriodReports({
                       <dd>{totals.people}</dd>
                     </div>
                     <div>
-                      <dt>Итоговая выручка</dt>
+                      <dt>
+                        {totals.currentRevenueMinor === undefined
+                          ? 'Итоговая выручка'
+                          : 'Выручка на закрытии'}
+                      </dt>
                       <dd>{formatMinor(totals.revenueMinor)}</dd>
                     </div>
+                    {totals.currentRevenueMinor !== undefined && (
+                      <div>
+                        <dt>Выручка с учётом поправок</dt>
+                        <dd>{formatMinor(totals.currentRevenueMinor)}</dd>
+                      </div>
+                    )}
                   </dl>
                   <div className="period-finance-block">
                     <h3>Фактические поступления по столам</h3>
@@ -369,9 +402,19 @@ function ClosedShiftDetail({
           </p>
           <dl className="period-finance-values">
             <div>
-              <dt>Итоговая выручка</dt>
+              <dt>
+                {view.report.currentRevenueMinor === undefined
+                  ? 'Итоговая выручка'
+                  : 'Выручка на закрытии'}
+              </dt>
               <dd>{formatMinor(view.report.revenueMinor)}</dd>
             </div>
+            {view.report.currentRevenueMinor !== undefined && (
+              <div>
+                <dt>Выручка с учётом поправок</dt>
+                <dd>{formatMinor(view.report.currentRevenueMinor)}</dd>
+              </div>
+            )}
             <div>
               <dt>Женщины</dt>
               <dd>{view.people.women}</dd>
@@ -403,11 +446,18 @@ function ClosedShiftDetail({
                           : 'Отдельно от выручки'}
                       </small>
                     </dt>
-                    <dd>{formatMinor(article.amountMinor)}</dd>
+                    <dd>
+                      {article.reportSource === 'COUNT'
+                        ? article.amountMinor
+                        : formatMinor(article.amountMinor)}
+                    </dd>
                   </div>
                 ))}
               </dl>
             </div>
+          )}
+          {view.interimReports && (
+            <InterimFinanceHistory rows={view.interimReports} />
           )}
           {view.bracelets.length > 0 && (
             <div className="period-finance-block">

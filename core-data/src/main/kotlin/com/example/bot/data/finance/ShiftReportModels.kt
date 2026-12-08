@@ -35,6 +35,13 @@ data class ClubRevenueGroup(
     val updatedAt: Instant,
 )
 
+enum class FinanceReportSource {
+    MANUAL,
+    REFERENCE,
+    COUNT,
+    TABLE_RECEIPTS,
+}
+
 data class ClubRevenueArticle(
     val id: Long,
     val clubId: Long,
@@ -46,6 +53,7 @@ data class ClubRevenueArticle(
     val orderIndex: Int,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val reportSource: FinanceReportSource? = null,
 )
 
 enum class ShiftReportStatus {
@@ -66,6 +74,8 @@ data class ShiftReport(
     val closedBy: Long?,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val automaticRevenue: Boolean = false,
+    val closedRevenueMinor: Long? = null,
 )
 
 data class ShiftReportBracelet(

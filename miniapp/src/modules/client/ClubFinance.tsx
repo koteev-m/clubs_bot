@@ -9,6 +9,8 @@ import {
 import { useClubConfiguration } from './configuration.hooks';
 import {
   FinanceItem,
+  financeSources,
+  type FinanceSource,
   FinanceView,
   RevenueArticle,
   validFinance,
@@ -23,6 +25,7 @@ type Draft = {
   name: string;
   orderIndex: string;
   groupId: string;
+  reportSource: FinanceSource | '';
   includeInTotal: boolean;
   showSeparately: boolean;
 };
@@ -95,12 +98,30 @@ export default function ClubFinance({
       name: item?.name ?? '',
       orderIndex: String(item?.orderIndex ?? items.length),
       groupId: article?.groupId ?? '',
+      reportSource: article?.reportSource ?? '',
       includeInTotal: article?.includeInTotal ?? false,
       showSeparately: article?.showSeparately ?? false,
     });
   };
   const save = () => {
     if (!draft || !view || config.blocked || stale) return;
+    if (view.sourcesOnly) {
+      if (!draft.id || !draft.reportSource) {
+        setValidation('Выберите источник показателя.');
+        return;
+      }
+      config.run(
+        {
+          expectedVersion: draft.version,
+          entity: 'article',
+          action: 'classify',
+          id: draft.id,
+          reportSource: draft.reportSource,
+        },
+        () => setDraft(undefined),
+      );
+      return;
+    }
     if (
       !draft.name.trim() ||
       draft.name.trim().length > 120 ||
@@ -127,6 +148,9 @@ export default function ClubFinance({
               groupId: draft.groupId,
               includeInTotal: draft.includeInTotal,
               showSeparately: draft.showSeparately,
+              ...(draft.reportSource
+                ? { reportSource: draft.reportSource }
+                : {}),
             }
           : {}),
       },
@@ -161,6 +185,28 @@ export default function ClubFinance({
     ) : (
       <CommandState command={command} refresh={remote.refresh} />
     ));
+  const sourceField = (entry: Draft) => (
+    <Field label="Источник показателя для новых смен">
+      <select
+        value={entry.reportSource}
+        onChange={(event) =>
+          setDraft({
+            ...entry,
+            reportSource: event.target.value as Draft['reportSource'],
+          })
+        }
+      >
+        <option value="" disabled>
+          Выберите источник
+        </option>
+        {Object.entries(financeSources).map(([source, label]) => (
+          <option key={source} value={source}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
   const section = (entity: Entity, items: FinanceItem[]) => (
     <section
       className="po-card ob-card"
@@ -187,9 +233,17 @@ export default function ClubFinance({
                     )?.name
                   }{' '}
                   ·{' '}
-                  {article.includeInTotal
-                    ? 'Входит в общую выручку'
-                    : 'Не входит в общую выручку'}{' '}
+                  {view?.reportSourcesEnabled
+                    ? article.reportSource
+                      ? financeSources[article.reportSource]
+                      : 'Источник не указан'
+                    : article.includeInTotal
+                      ? 'Входит в общую выручку'
+                      : 'Не входит в общую выручку'}
+                  {article.reportSource === 'MANUAL' &&
+                    (article.includeInTotal
+                      ? ' · Входит в выручку новой смены'
+                      : ' · Учитывается отдельно')}{' '}
                   ·{' '}
                   {article.showSeparately
                     ? 'Показывается отдельно'
@@ -197,7 +251,24 @@ export default function ClubFinance({
                 </p>
               );
             })()}
-          {view?.canWrite && item.enabled && (
+          {view?.canWrite &&
+            view.sourcesOnly &&
+            entity === 'article' &&
+            item.enabled &&
+            view.revenueGroups.some(
+              (group) =>
+                group.enabled && group.id === (item as RevenueArticle).groupId,
+            ) && (
+              <button
+                type="button"
+                className="ob-button"
+                disabled={config.blocked}
+                onClick={() => begin(entity, item)}
+              >
+                Источник · {item.name}
+              </button>
+            )}
+          {view?.canWrite && !view.sourcesOnly && item.enabled && (
             <div className="ob-actions">
               <button
                 type="button"
@@ -217,7 +288,7 @@ export default function ClubFinance({
               </button>
             </div>
           )}
-          {view?.canWrite && index > 0 && (
+          {view?.canWrite && !view.sourcesOnly && index > 0 && (
             <button
               type="button"
               className="ob-button"
@@ -234,7 +305,7 @@ export default function ClubFinance({
           {feedback(entity + item.id)}
         </div>
       ))}
-      {view?.canWrite && (
+      {view?.canWrite && !view.sourcesOnly && (
         <button
           type="button"
           className="ob-button"
@@ -258,69 +329,76 @@ export default function ClubFinance({
         >
           <h3>{draft.id ? 'Изменение настройки' : addLabels[entity]}</h3>
           <fieldset disabled={config.blocked || stale}>
-            <Field label="Название">
-              <input
-                value={draft.name}
-                maxLength={120}
-                onChange={(event) =>
-                  setDraft({ ...draft, name: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Порядок отображения">
-              <input
-                inputMode="numeric"
-                value={draft.orderIndex}
-                onChange={(event) =>
-                  setDraft({ ...draft, orderIndex: event.target.value })
-                }
-              />
-            </Field>
-            {entity === 'article' && (
+            {view?.sourcesOnly ? (
+              sourceField(draft)
+            ) : (
               <>
-                <Field label="Категория выручки">
-                  <select
-                    value={draft.groupId}
+                <Field label="Название">
+                  <input
+                    value={draft.name}
+                    maxLength={120}
                     onChange={(event) =>
-                      setDraft({ ...draft, groupId: event.target.value })
+                      setDraft({ ...draft, name: event.target.value })
                     }
-                  >
-                    <option value="">Выберите категорию</option>
-                    {view?.revenueGroups
-                      .filter((group) => group.enabled)
-                      .map((group) => (
-                        <option key={group.id} value={group.id}>
-                          {group.name}
-                        </option>
-                      ))}
-                  </select>
+                  />
                 </Field>
-                <label className="ob-checkbox">
+                <Field label="Порядок отображения">
                   <input
-                    type="checkbox"
-                    checked={draft.includeInTotal}
+                    inputMode="numeric"
+                    value={draft.orderIndex}
                     onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        includeInTotal: event.target.checked,
-                      })
+                      setDraft({ ...draft, orderIndex: event.target.value })
                     }
                   />
-                  Включать в общую выручку
-                </label>
-                <label className="ob-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={draft.showSeparately}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        showSeparately: event.target.checked,
-                      })
-                    }
-                  />
-                  Показывать отдельно
-                </label>
+                </Field>
+                {entity === 'article' && (
+                  <>
+                    <Field label="Категория выручки">
+                      <select
+                        value={draft.groupId}
+                        onChange={(event) =>
+                          setDraft({ ...draft, groupId: event.target.value })
+                        }
+                      >
+                        <option value="">Выберите категорию</option>
+                        {view?.revenueGroups
+                          .filter((group) => group.enabled)
+                          .map((group) => (
+                            <option key={group.id} value={group.id}>
+                              {group.name}
+                            </option>
+                          ))}
+                      </select>
+                    </Field>
+                    {view?.reportSourcesEnabled && sourceField(draft)}
+                    <label className="ob-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={draft.includeInTotal}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            includeInTotal: event.target.checked,
+                          })
+                        }
+                      />
+                      Включать в общую выручку
+                    </label>
+                    <label className="ob-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={draft.showSeparately}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            showSeparately: event.target.checked,
+                          })
+                        }
+                      />
+                      Показывать отдельно
+                    </label>
+                  </>
+                )}
               </>
             )}
             <button type="submit" className="po-primary">
@@ -376,6 +454,26 @@ export default function ClubFinance({
             <p className="po-notice">
               Доступно только чтение финансового шаблона.
             </p>
+          )}
+          {view.reportSourcesEnabled && (
+            <section className="po-card ob-card" aria-label="Правила выручки">
+              <h2>Источники выручки</h2>
+              <p>
+                {view.automaticReady
+                  ? 'Все активные статьи классифицированы. Новые смены учтут поступления по столам автоматически.'
+                  : 'Укажите источник каждой активной статьи. Смены, открытые до завершения настройки, используют прежний порядок сверки.'}
+              </p>
+              <p>
+                Вручную указывают поступления вне журнала столов. Справочные
+                суммы и количества показываются отдельно.
+              </p>
+              {view.sourcesOnly && (
+                <p>
+                  В опубликованном клубе здесь меняется источник статьи.
+                  Действующие признаки включения сохраняются.
+                </p>
+              )}
+            </section>
           )}
           {section('bracelet', view.bracelets)}
           {section('group', view.revenueGroups)}

@@ -4,6 +4,7 @@ import com.example.bot.data.finance.ClubBraceletType
 import com.example.bot.data.finance.ClubReportTemplateData
 import com.example.bot.data.finance.ClubRevenueArticle
 import com.example.bot.data.finance.ClubRevenueGroup
+import com.example.bot.data.finance.FinanceReportSource
 import com.example.bot.data.finance.ShiftReportTemplateRepository
 import com.example.bot.data.security.Role
 import com.example.bot.http.ErrorCodes
@@ -55,6 +56,7 @@ data class RevenueArticleCreateRequest(
     val includeInTotal: Boolean? = null,
     val showSeparately: Boolean? = null,
     val orderIndex: Int? = null,
+    val reportSource: FinanceReportSource? = null,
 )
 
 @Serializable
@@ -63,6 +65,7 @@ data class RevenueArticleUpdateRequest(
     val name: String,
     val includeInTotal: Boolean,
     val showSeparately: Boolean,
+    val reportSource: FinanceReportSource? = null,
 )
 
 @Serializable
@@ -96,8 +99,9 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@post call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<BraceletTypeCreateRequest>() }.getOrNull()
-                                ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<BraceletTypeCreateRequest>() }.getOrNull()
+                                    ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val errors = mutableMapOf<String, String>()
                             val name = payload.name.trim()
                             if (name.isEmpty()) {
@@ -120,14 +124,16 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@put call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<BraceletTypeUpdateRequest>() }.getOrNull()
-                                ?: return@put call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<BraceletTypeUpdateRequest>() }.getOrNull()
+                                    ?: return@put call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val name = payload.name.trim()
                             if (name.isEmpty()) {
                                 return@put call.respondValidationErrors(mapOf("name" to "required"))
                             }
-                            val updated = templateRepository.updateBraceletType(clubId, braceletId, name)
-                                ?: return@put call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+                            val updated =
+                                templateRepository.updateBraceletType(clubId, braceletId, name)
+                                    ?: return@put call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
                             call.respond(HttpStatusCode.OK, updated.toResponse())
                         }
 
@@ -149,8 +155,9 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@post call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<ReorderRequest>() }.getOrNull()
-                                ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<ReorderRequest>() }.getOrNull()
+                                    ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val errors = validateReorder(payload)
                             if (errors.isNotEmpty()) {
                                 return@post call.respondValidationErrors(errors)
@@ -169,8 +176,9 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@post call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<RevenueGroupCreateRequest>() }.getOrNull()
-                                ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<RevenueGroupCreateRequest>() }.getOrNull()
+                                    ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val errors = mutableMapOf<String, String>()
                             val name = payload.name.trim()
                             if (name.isEmpty()) {
@@ -193,14 +201,16 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@put call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<RevenueGroupUpdateRequest>() }.getOrNull()
-                                ?: return@put call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<RevenueGroupUpdateRequest>() }.getOrNull()
+                                    ?: return@put call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val name = payload.name.trim()
                             if (name.isEmpty()) {
                                 return@put call.respondValidationErrors(mapOf("name" to "required"))
                             }
-                            val updated = templateRepository.updateRevenueGroup(clubId, groupId, name)
-                                ?: return@put call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+                            val updated =
+                                templateRepository.updateRevenueGroup(clubId, groupId, name)
+                                    ?: return@put call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
                             call.respond(HttpStatusCode.OK, updated.toResponse())
                         }
 
@@ -222,8 +232,9 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@post call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<ReorderRequest>() }.getOrNull()
-                                ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<ReorderRequest>() }.getOrNull()
+                                    ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val errors = validateReorder(payload)
                             if (errors.isNotEmpty()) {
                                 return@post call.respondValidationErrors(errors)
@@ -242,8 +253,9 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@post call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<RevenueArticleCreateRequest>() }.getOrNull()
-                                ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<RevenueArticleCreateRequest>() }.getOrNull()
+                                    ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val errors = mutableMapOf<String, String>()
                             val name = payload.name.trim()
                             if (name.isEmpty()) {
@@ -269,10 +281,15 @@ fun Application.adminFinanceTemplateRoutes(
                                         name = name,
                                         includeInTotal = includeInTotal,
                                         showSeparately = showSeparately,
+                                        reportSource = payload.reportSource,
                                         orderIndex = orderIndex,
                                     )
                                 } catch (ex: IllegalArgumentException) {
-                                    return@post call.respondValidationErrors(mapOf("groupId" to (ex.message ?: "invalid")))
+                                    return@post call.respondValidationErrors(
+                                        mapOf(
+                                            "groupId" to (ex.message ?: "invalid"),
+                                        ),
+                                    )
                                 }
                             call.respond(HttpStatusCode.OK, created.toResponse())
                         }
@@ -283,8 +300,9 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@put call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<RevenueArticleUpdateRequest>() }.getOrNull()
-                                ?: return@put call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<RevenueArticleUpdateRequest>() }.getOrNull()
+                                    ?: return@put call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val errors = mutableMapOf<String, String>()
                             val name = payload.name.trim()
                             if (name.isEmpty()) {
@@ -304,10 +322,13 @@ fun Application.adminFinanceTemplateRoutes(
                                         name = name,
                                         includeInTotal = payload.includeInTotal,
                                         showSeparately = payload.showSeparately,
+                                        reportSource = payload.reportSource,
                                         groupId = payload.groupId,
                                     )
                                 } catch (ex: IllegalArgumentException) {
-                                    return@put call.respondValidationErrors(mapOf("groupId" to (ex.message ?: "invalid")))
+                                    return@put call.respondValidationErrors(
+                                        mapOf("groupId" to (ex.message ?: "invalid")),
+                                    )
                                 }
                             updated ?: return@put call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
                             call.respond(HttpStatusCode.OK, updated.toResponse())
@@ -331,8 +352,9 @@ fun Application.adminFinanceTemplateRoutes(
                             if (!call.isAdminClubAllowed(clubId)) {
                                 return@post call.respondForbidden()
                             }
-                            val payload = runCatching { call.receive<ReorderRequest>() }.getOrNull()
-                                ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+                            val payload =
+                                runCatching { call.receive<ReorderRequest>() }.getOrNull()
+                                    ?: return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
                             val errors = validateReorder(payload)
                             if (errors.isNotEmpty()) {
                                 return@post call.respondValidationErrors(errors)
@@ -384,6 +406,7 @@ private fun ClubRevenueArticle.toResponse(): RevenueArticleResponse =
         enabled = enabled,
         includeInTotal = includeInTotal,
         showSeparately = showSeparately,
+        reportSource = reportSource?.name,
         orderIndex = orderIndex,
     )
 

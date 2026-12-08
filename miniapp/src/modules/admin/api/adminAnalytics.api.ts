@@ -41,7 +41,7 @@ export type ShiftSummary = {
   peopleWomen: number;
   peopleMen: number;
   peopleRejected: number;
-  revenueTotalMinor: number;
+  revenueTotalMinor: number | null;
 };
 
 export type SegmentSummary = {

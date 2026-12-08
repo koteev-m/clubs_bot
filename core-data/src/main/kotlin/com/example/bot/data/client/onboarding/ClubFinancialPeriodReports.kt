@@ -30,7 +30,7 @@ internal class ClubFinancialPeriodReports(
         val reports =
             sql
                 .rows(
-                    REPORT_QUERY + " " +
+                    reportQuery() + " " +
                         """
                         AND (r.night_start_utc>=? AND r.night_start_utc<? OR EXISTS (
                             SELECT 1 FROM club_operational_nights n
@@ -60,19 +60,50 @@ internal class ClubFinancialPeriodReports(
             put("timezone", zone.id)
             put("totals", totals(reports))
             put("reports", JsonArray(reports.map(Report::summary)))
+            if (sql.financialInterimPresent) put("openReports", openReports(client, period.from, period.to))
         }
     }
 
+    private fun openReports(
+        client: Long,
+        from: LocalDate,
+        to: LocalDate,
+    ): JsonArray =
+        JsonArray(
+            sql
+                .rows(
+                    """
+                    SELECT r.id,n.business_date FROM shift_reports r
+                    JOIN club_operational_nights n ON n.club_id=r.club_id AND n.start_at=r.night_start_utc
+                    WHERE r.club_id=? AND n.client_id=? AND n.status='SCHEDULED' AND n.business_date BETWEEN ? AND ?
+                      AND r.status='DRAFT' AND r.reporting_model='AUTOMATIC'
+                      AND EXISTS (SELECT 1 FROM client_finance_interim_reports i WHERE i.shift_id=r.id)
+                    ORDER BY n.business_date DESC,r.id DESC
+                    """.trimIndent(),
+                    clubId,
+                    client,
+                    from,
+                    to,
+                ).map { row ->
+                    buildJsonObject {
+                        put("id", row["id"])
+                        put("date", row["business_date"])
+                        val history = FinancialInterimReports(sql, row.long("id"))
+                        put("interimReports", history.view(history.rows()))
+                    }
+                },
+        )
+
     fun detail(reportId: Long): JsonObject {
         val client = authorize()
-        val row = sql.row("$REPORT_QUERY AND r.id=?", client, clubId, reportId) ?: fail("not_found")
+        val row = sql.row("${reportQuery()} AND r.id=?", client, clubId, reportId) ?: fail("not_found")
         val date = row.businessDate(zone())
         val report = report(row, date)
         val view =
             FinancialShiftView(
                 sql,
                 clubId,
-                mapOf("business_date" to date.toString()),
+                mapOf("business_date" to date.toString(), "timezone" to zone().id),
                 row,
                 report.original,
             ).payload
@@ -80,11 +111,13 @@ internal class ClubFinancialPeriodReports(
             view.getValue("articles").jsonArray.filter {
                 val article = it.jsonObject
                 article.getValue("includeInTotal").jsonPrimitive.boolean ||
-                    article.getValue("showSeparately").jsonPrimitive.boolean
+                    article.getValue("showSeparately").jsonPrimitive.boolean ||
+                    (report.automatic && article.string("reportSource") == "COUNT")
             }
         return buildJsonObject {
             put("clubId", clubId.toString())
             put("report", report.summary())
+            if (report.automatic) put("interimReports", view.getValue("interimReports"))
             put("people", view.getValue("people"))
             put("bracelets", view.getValue("bracelets"))
             put("articles", JsonArray(articles))
@@ -118,7 +151,9 @@ internal class ClubFinancialPeriodReports(
         val unclassified = hasLedger && ledger.hasUnclassifiedReceipts()
         val originalSnapshot = if (hasLedger) ledger.original(row.long("id")) else null
         // Legacy snapshots omit unclassified operations without recording a reconciliation decision.
-        val incompleteOriginal = unclassified && originalSnapshot?.string("reconciliationArticleId") == null
+        val automatic = row["reporting_model"] == AUTOMATIC_FINANCIAL_MODEL
+        val incompleteOriginal =
+            !automatic && unclassified && originalSnapshot?.string("reconciliationArticleId") == null
         val original = FinancialShiftReceipts(originalSnapshot, incompleteOriginal)
         val current =
             if (hasLedger) FinancialShiftReceipts(ledger.snapshot(), unclassified) else null
@@ -130,6 +165,7 @@ internal class ClubFinancialPeriodReports(
             revenue = checkNotNull(row["total_revenue"]).toBigInteger(),
             original = original,
             current = current?.amount?.takeIf { current.reliable },
+            automatic = automatic,
         )
     }
 
@@ -140,6 +176,13 @@ internal class ClubFinancialPeriodReports(
             put("closedCount", reports.size)
             put("people", reports.sumOf { it.people })
             put("revenueMinor", reports.sumOf { it.revenue }.toString())
+            if (reports.any { it.automatic }) {
+                val currentRevenue = reports.mapNotNull { it.currentRevenue }
+                put(
+                    "currentRevenueMinor",
+                    currentRevenue.sumOf { it }.takeIf { currentRevenue.size == reports.size }?.toString(),
+                )
+            }
             put("originalReceiptsMinor", original.sumOf { it }.takeIf { original.size == reports.size }?.toString())
             put("currentReceiptsMinor", current.sumOf { it }.takeIf { current.size == reports.size }?.toString())
             put("originalReceiptsKnown", original.size)
@@ -154,8 +197,12 @@ internal class ClubFinancialPeriodReports(
         val revenue: BigInteger,
         val original: FinancialShiftReceipts,
         val current: BigInteger?,
+        val automatic: Boolean,
     ) {
         val originalTotal: BigInteger? get() = original.amount.takeIf { original.reliable }
+
+        val currentRevenue: BigInteger?
+            get() = if (automatic) current?.let { original.manualRevenue?.plus(it) } else revenue
 
         fun summary(): JsonObject =
             buildJsonObject {
@@ -164,20 +211,22 @@ internal class ClubFinancialPeriodReports(
                 put("closedAt", closedAt)
                 put("people", people)
                 put("revenueMinor", revenue.toString())
+                if (automatic) put("currentRevenueMinor", currentRevenue?.toString())
                 put("originalReceiptsMinor", originalTotal?.toString())
                 put("currentReceiptsMinor", current?.toString())
             }
     }
 
+    private fun reportQuery(): String =
+        sql.closedShiftSelect() +
+            """
+            ,(SELECT MIN(n.business_date) FROM club_operational_nights n
+                WHERE n.club_id=r.club_id AND n.client_id=? AND n.start_at=r.night_start_utc AND n.status='SCHEDULED'
+                HAVING COUNT(DISTINCT n.business_date)=1) AS business_date
+            FROM shift_reports r
+            """.trimIndent() + " " + CLOSED_SHIFT_FILTER
+
     private companion object {
         const val MAX_REPORT_YEAR = 9999
-        val REPORT_QUERY =
-            CLOSED_SHIFT_SELECT +
-                """
-                ,(SELECT MIN(n.business_date) FROM club_operational_nights n
-                    WHERE n.club_id=r.club_id AND n.client_id=? AND n.start_at=r.night_start_utc AND n.status='SCHEDULED'
-                    HAVING COUNT(DISTINCT n.business_date)=1) AS business_date
-                FROM shift_reports r
-                """.trimIndent() + " " + CLOSED_SHIFT_FILTER
     }
 }

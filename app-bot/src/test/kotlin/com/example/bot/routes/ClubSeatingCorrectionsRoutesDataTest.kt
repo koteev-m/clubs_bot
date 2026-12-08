@@ -1,14 +1,17 @@
 package com.example.bot.routes
 
 import com.example.bot.data.finance.ShiftReportRepository
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.jetbrains.exposed.sql.Database
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -235,6 +238,97 @@ open class ClubSeatingCorrectionsRoutesDataTest : ClubNightDeskFixture() {
                 val version = source.scalar("SELECT id FROM client_seating_corrections")
                 val retry = JsonObject(confirmed + obj("expectedVersion" to version))
                 assertEquals(HttpStatusCode.Conflict, requestAs(desk.path, THIRD_MANAGER, retry).status)
+            }
+        }
+
+    @Test
+    fun `automatic revenue ignores unpaid agreement and preserves the original after authorized correction`() =
+        database { source ->
+            withApp(source) {
+                val desk = setup(source)
+                val staff = "$C/clubs/${desk.club}/managers"
+                val finance = 998107L
+                claim(invite(staff, SECOND_MANAGER, "FINANCE_MANAGER"), finance)
+                source.execute(
+                    "INSERT INTO client_working_night_events(club_id,night_id,event_id) VALUES (${desk.club},${desk.night},8801)",
+                    "UPDATE shift_reports SET reporting_model='AUTOMATIC' WHERE club_id=${desk.club}",
+                )
+                val root = "$C/clubs/${desk.club}/finance/shifts"
+                val detail = "$root/${desk.night}"
+                val booking = UUID.randomUUID()
+                source.execute(
+                    """
+                    INSERT INTO bookings(id,event_id,club_id,table_id,table_number,guest_name,guests_count,
+                        min_deposit,total_deposit,slot_start,slot_end,status,qr_secret,idempotency_key,
+                        staff_booking_deposit_minor,staff_created,booking_channel)
+                    SELECT '$booking',e.id,e.club_id,t.id,t.table_number,'Guest',2,0,0,e.start_at,e.end_at,
+                        'BOOKED','$booking','$booking',450000,TRUE,'CLUB'
+                    FROM events e JOIN tables t ON t.club_id=e.club_id WHERE e.id=8801 AND t.table_number=1
+                    """.trimIndent(),
+                )
+                val blank = ok(detail, finance)
+                assertEquals("0", blank.getValue("receipts").jsonObject.string("amountMinor"))
+                val paid =
+                    ok(
+                        desk.path,
+                        THIRD_MANAGER,
+                        JsonObject(
+                            seat(desk, desk.table, "310000", "CASH") + obj("bookingId" to booking.toString()),
+                        ),
+                    )
+                val ready = ok(detail, finance)
+                val submitted =
+                    JsonObject(
+                        obj("action" to "submit", "nightId" to desk.night, "revision" to ready.string("revision")) +
+                            mapOf(
+                                "people" to
+                                    buildJsonObject {
+                                        put("women", 0)
+                                        put("men", 0)
+                                        put("rejected", 0)
+                                    },
+                                "bracelets" to JsonObject(emptyMap()),
+                                "articles" to JsonObject(emptyMap()),
+                            ),
+                    )
+                val receipt = ok(root, finance, submitted)
+                assertEquals("310000", receipt.getValue("submission").jsonObject.string("revenueMinor"))
+                val beforeClose = ok(detail, finance)
+                ok(
+                    root,
+                    finance,
+                    JsonObject(
+                        obj(
+                            "action" to "close",
+                            "nightId" to desk.night,
+                            "revision" to beforeClose.string("revision"),
+                        ) +
+                            ("confirmed" to JsonPrimitive(true)),
+                    ),
+                )
+                val original = source.scalar("SELECT original_operations FROM client_closed_deposit_snapshots")
+                val access = desk.path + "/closed-correction-access"
+                val assignment =
+                    ok(staff, SECOND_MANAGER)
+                        .getValue("assignments")
+                        .jsonArray
+                        .map { it.jsonObject }
+                        .single { it.string("role") == "FLOOR_MANAGER" }
+                val grant =
+                    JsonObject(
+                        obj("assignmentId" to assignment.string("id"), "expectedVersion" to "1") +
+                            ("active" to JsonPrimitive(true)),
+                    )
+                ok(access, RECIPIENT, grant, HttpMethod.Patch)
+                val correction = paymentCorrection(desk, paid.string("sessionId"), paid.string("operationId"))
+                ok(desk.path, THIRD_MANAGER, JsonObject(correction + ("confirmed" to JsonPrimitive(true))))
+                assertEquals(original, source.scalar("SELECT original_operations FROM client_closed_deposit_snapshots"))
+                val period = ok(desk.path + "/financial-reports", RECIPIENT, obj("period" to "week"))
+                val totals = period.getValue("totals").jsonObject
+                assertEquals("1", totals.string("closedCount"))
+                assertEquals("310000", totals.string("revenueMinor"))
+                assertEquals("3000000", totals.string("currentRevenueMinor"))
+                assertEquals("310000", ok(detail, finance).string("revenueMinor"))
             }
         }
 

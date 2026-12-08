@@ -21,10 +21,10 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
-import java.time.Instant
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import java.time.Instant
 
 private const val DEFAULT_WINDOW_DAYS = 30
 private const val MAX_WINDOW_DAYS = 365
@@ -57,7 +57,7 @@ data class ShiftSummary(
     val peopleWomen: Int,
     val peopleMen: Int,
     val peopleRejected: Int,
-    val revenueTotalMinor: Long,
+    val revenueTotalMinor: Long?,
 )
 
 @Serializable
@@ -162,16 +162,17 @@ fun Application.adminAnalyticsRoutes(
                         call.respond(
                             HttpStatusCode.OK,
                             StoryListResponse(
-                                stories = stories.map { story ->
-                                    StoryListItem(
-                                        id = story.id,
-                                        nightStartUtc = story.nightStartUtc.toString(),
-                                        schemaVersion = story.schemaVersion,
-                                        status = story.status.name,
-                                        generatedAt = story.generatedAt.toString(),
-                                        updatedAt = story.updatedAt.toString(),
-                                    )
-                                },
+                                stories =
+                                    stories.map { story ->
+                                        StoryListItem(
+                                            id = story.id,
+                                            nightStartUtc = story.nightStartUtc.toString(),
+                                            schemaVersion = story.schemaVersion,
+                                            status = story.status.name,
+                                            generatedAt = story.generatedAt.toString(),
+                                            updatedAt = story.updatedAt.toString(),
+                                        )
+                                    },
                                 limit = limit,
                                 offset = offset,
                             ),
@@ -185,8 +186,9 @@ fun Application.adminAnalyticsRoutes(
                         }
 
                         val nightStartUtc = call.requireNightStartUtcPath() ?: return@get
-                        val story = storyRepository.getByClubAndNight(clubId, nightStartUtc, STORY_SCHEMA_VERSION)
-                            ?: return@get call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+                        val story =
+                            storyRepository.getByClubAndNight(clubId, nightStartUtc, STORY_SCHEMA_VERSION)
+                                ?: return@get call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
                         val payload = json.parseToJsonElement(story.payloadJson)
                         call.respond(
                             HttpStatusCode.OK,

@@ -22,6 +22,7 @@ export type AdminShiftReport = {
   clubId: number;
   nightStartUtc: string;
   status: string;
+  automaticRevenue?: boolean;
   peopleWomen: number;
   peopleMen: number;
   peopleRejected: number;
@@ -68,7 +69,7 @@ export type AdminFinanceTemplate = {
 };
 
 export type AdminShiftReportTotals = {
-  totalAmountMinor: number;
+  totalAmountMinor: number | null;
   groups: Array<{ groupId: number; groupName?: string | null; amountMinor: number }>;
 };
 

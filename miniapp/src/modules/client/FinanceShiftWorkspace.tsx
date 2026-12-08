@@ -11,6 +11,9 @@ import { minorToRubles, rublesToMinor } from '../../shared/depositMoney';
 import { errorMessage, OnboardingError } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { RemoteState } from './OnboardingShared';
+import InterimFinanceHistory, {
+  type InterimFinanceEntry,
+} from './InterimFinanceHistory';
 import './finance-shift.css';
 
 const peopleLabels = {
@@ -45,6 +48,11 @@ type Receipts = {
 type Shift = {
   nightId: string;
   date: string;
+  reportingModel?: 'AUTOMATIC';
+  legacyReportSourcesPending?: boolean;
+  manualRevenueMinor?: string | null;
+  closeProblems?: ('unclassified' | 'incomplete' | 'receipts' | 'overflow')[];
+  interimReports?: InterimFinanceEntry[];
   status: Night['status'];
   editable: boolean;
   revision: string;
@@ -62,6 +70,7 @@ type Shift = {
     editable?: boolean;
     includeInTotal: boolean;
     showSeparately: boolean;
+    reportSource?: 'MANUAL' | 'REFERENCE' | 'COUNT' | 'TABLE_RECEIPTS' | null;
   }[];
   receipts: Receipts;
   revenueMinor: string | null;
@@ -74,6 +83,8 @@ type Shift = {
   };
   reason?: string | null;
 };
+
+type Submission = { submission: { nightId: string; id: string } };
 
 type ShiftFields = {
   people: Record<Person, string>;
@@ -94,9 +105,13 @@ function shiftFields(shift: Shift): ShiftFields {
       shift.bracelets.map(({ id, count }) => [id, String(count ?? '')]),
     ),
     articles: Object.fromEntries(
-      shift.articles.map(({ id, amountMinor }) => [
+      shift.articles.map(({ id, amountMinor, reportSource }) => [
         id,
-        amountMinor === null ? '' : reportAmountText(amountMinor),
+        amountMinor === null
+          ? ''
+          : reportSource === 'COUNT'
+            ? amountMinor
+            : reportAmountText(amountMinor),
       ]),
     ),
   };
@@ -204,6 +219,8 @@ function failureText(error: unknown) {
       error.code === 'shift_report_closed'
     )
       return 'Данные смены изменились. Обновите отчёт и повторите сверку.';
+    if (error.code === 'finance_correction_reason_required')
+      return 'Укажите причину уменьшения ручных показателей и отправьте снова.';
     if (error.code === 'validation_error')
       return 'Сервер не подтвердил данные сверки. Проверьте отчёт перед повтором.';
   }
@@ -344,9 +361,11 @@ function ShiftReport({
   const [edit, setEdit] = useState<ShiftEdit>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [stale, setStale] = useState(false);
+  const [correctionReason, setCorrectionReason] = useState('');
+  const [sent, setSent] = useState(false);
   const review = useRef<HTMLElement>(null);
   const attention = useRef<HTMLDivElement>(null);
-  const command = useCommand<Shift>(credential, {
+  const command = useCommand<Shift | Submission>(credential, {
     onError: (error) => {
       if (
         error instanceof OnboardingError &&
@@ -365,6 +384,7 @@ function ShiftReport({
     accepted && (remote.loading || remote.data?.revision === accepted.from)
       ? accepted.shift
       : remote.data;
+  const automatic = shift?.reportingModel === 'AUTOMATIC';
   const closed = shift?.status === 'CLOSED';
   const editable = Boolean(shift?.editable && !closed);
   const dirty = Boolean(edit && !closed);
@@ -399,13 +419,53 @@ function ShiftReport({
     fields &&
     Object.values(fields.people).every(countValid) &&
     bracelets.every(([, value]) => countValid(value)) &&
-    articles.every(([, value]) => reportAmountMinor(value) !== null);
+    articles.every(([id, value]) =>
+      shift?.articles.find((row) => row.id === id)?.reportSource === 'COUNT'
+        ? countValid(value)
+        : reportAmountMinor(value) !== null,
+    );
+  const reasonRequired =
+    automatic &&
+    Boolean(
+      shift &&
+        fields &&
+        ((Object.keys(fields.people) as Person[]).some(
+          (key) =>
+            shift.people[key] !== null &&
+            Number(fields.people[key]) < Number(shift.people[key]),
+        ) ||
+          bracelets.some(
+            ([id, value]) =>
+              Number(value) <
+              Number(
+                shift.bracelets.find((item) => item.id === id)?.count ?? 0,
+              ),
+          ) ||
+          articles.some(([id, value]) => {
+            const row = shift.articles.find((item) => item.id === id);
+            const amount =
+              row?.reportSource === 'COUNT'
+                ? BigInt(countValid(value) ? value : '0')
+                : reportAmountMinor(value);
+            return (
+              row?.amountMinor != null &&
+              amount !== null &&
+              amount < BigInt(row.amountMinor)
+            );
+          })),
+    );
+  const canSend =
+    (automatic || dirty) &&
+    !shift?.closeProblems?.includes('unclassified') &&
+    (!reasonRequired || !!correctionReason.trim());
 
   const clearDraft = () => {
     setAccepted(undefined);
     setEdit(undefined);
     setConfirmation(undefined);
     setStale(false);
+    setCorrectionReason('');
+    setSent(false);
     command.reset();
   };
   const changeNight = (value: string) => {
@@ -443,7 +503,12 @@ function ShiftReport({
     );
     setConfirmation(undefined);
   };
-  const accept = (result: Shift, from: string, action: 'save' | 'close') => {
+  const accept = (
+    result: Shift | Submission,
+    from: string,
+    action: 'save' | 'close',
+  ) => {
+    if ('submission' in result) throw new OnboardingError(0, 'unknown_outcome');
     if (
       result.nightId !== nightId ||
       (action === 'close' && result.status !== 'CLOSED')
@@ -462,7 +527,7 @@ function ShiftReport({
       !shift ||
       !fields ||
       !valid ||
-      !dirty ||
+      !canSend ||
       !editable ||
       blocked ||
       mustRefresh
@@ -471,7 +536,10 @@ function ShiftReport({
     command.run(
       path,
       {
-        action: 'save',
+        action: automatic ? 'submit' : 'save',
+        ...(automatic && correctionReason.trim()
+          ? { reason: correctionReason.trim() }
+          : {}),
         nightId,
         revision: shift.revision,
         people: Object.fromEntries(
@@ -484,10 +552,29 @@ function ShiftReport({
           bracelets.map(([id, value]) => [id, Number(value)]),
         ),
         articles: Object.fromEntries(
-          articles.map(([id, value]) => [id, String(reportAmountMinor(value))]),
+          articles.map(([id, value]) => [
+            id,
+            shift.articles.find((item) => item.id === id)?.reportSource ===
+            'COUNT'
+              ? String(Number(value))
+              : String(reportAmountMinor(value)),
+          ]),
         ),
       },
-      (result) => accept(result, shift.revision, 'save'),
+      (result) => {
+        if (!automatic) return accept(result, shift.revision, 'save');
+        if (
+          !('submission' in result) ||
+          result.submission.nightId !== nightId
+        ) {
+          throw new OnboardingError(0, 'unknown_outcome');
+        }
+        setAccepted(undefined);
+        setEdit(undefined);
+        setCorrectionReason('');
+        setSent(true);
+        remote.refresh();
+      },
     );
   };
 
@@ -495,16 +582,20 @@ function ShiftReport({
     ({ id }) => id === shift.reconciliation.articleId,
   );
   const canReview = Boolean(
-    shift?.reconciliation.ready &&
-      comparisonArticle?.name &&
-      shift.reconciliation.differenceMinor !== null &&
+    shift &&
+      (automatic
+        ? shift.closeProblems?.length === 0 && shift.revenueMinor !== null
+        : shift.reconciliation.ready &&
+          comparisonArticle?.name &&
+          shift.reconciliation.differenceMinor !== null) &&
       editable &&
       !dirty &&
       !blocked &&
       !mustRefresh,
   );
   const needsReason = Boolean(
-    shift?.reconciliation.differenceMinor &&
+    !automatic &&
+      shift?.reconciliation.differenceMinor &&
       shift.reconciliation.differenceMinor !== '0',
   );
   const close = (event: FormEvent) => {
@@ -512,7 +603,7 @@ function ShiftReport({
     if (
       !shift ||
       !confirmation?.matched ||
-      !comparisonArticle ||
+      (!automatic && !comparisonArticle) ||
       !canReview ||
       (needsReason && !confirmation.reason.trim())
     )
@@ -524,7 +615,9 @@ function ShiftReport({
         nightId,
         revision: confirmation.revision,
         confirmed: true,
-        reconciliationArticleId: comparisonArticle.id,
+        ...(!automatic && comparisonArticle
+          ? { reconciliationArticleId: comparisonArticle.id }
+          : {}),
         ...(needsReason ? { reason: confirmation.reason.trim() } : {}),
       },
       (result) => accept(result, shift.revision, 'close'),
@@ -591,6 +684,16 @@ function ShiftReport({
       )}
       {shift && fields && (
         <>
+          {shift.legacyReportSourcesPending !== undefined && (
+            <p className="po-notice">
+              Эта смена работает по прежнему порядку. Поступления из журнала
+              столов используются для сверки и автоматически в выручку этой
+              смены не добавляются.
+              {shift.legacyReportSourcesPending
+                ? ' Попросите сотрудника с правом настройки указать источники в финансовом шаблоне клуба.'
+                : ' Настроенные источники применятся к следующим сменам.'}
+            </p>
+          )}
           <form className="finance-shift-sections" onSubmit={save}>
             <fieldset
               className="po-card finance-shift-card"
@@ -651,6 +754,12 @@ function ShiftReport({
               disabled={!editable || blocked || mustRefresh}
             >
               <legend>Статьи выручки</legend>
+              {automatic && (
+                <p>
+                  Вносите накопительно с начала смены только то, что ещё не
+                  учтено автоматически.
+                </p>
+              )}
               {shift.articles.length ? (
                 <ReportRows
                   rows={shift.articles}
@@ -662,6 +771,7 @@ function ShiftReport({
                     name,
                     includeInTotal,
                     showSeparately,
+                    reportSource,
                     editable: rowEditable,
                   }) => (
                     <label key={id}>
@@ -675,14 +785,26 @@ function ShiftReport({
                               : 'Не входит в общую выручку'}
                         </small>
                       </span>
-                      <MoneyInput
-                        aria-label={name ?? 'Статья без названия'}
-                        value={fields.articles[id] ?? ''}
-                        disabled={rowEditable === false}
-                        onChange={(event) =>
-                          change('articles', id, event.target.value)
-                        }
-                      />
+                      {reportSource === 'COUNT' ? (
+                        <input
+                          aria-label={name ?? 'Показатель без названия'}
+                          inputMode="numeric"
+                          value={fields.articles[id] ?? ''}
+                          disabled={rowEditable === false}
+                          onChange={(event) =>
+                            change('articles', id, event.target.value)
+                          }
+                        />
+                      ) : (
+                        <MoneyInput
+                          aria-label={name ?? 'Статья без названия'}
+                          value={fields.articles[id] ?? ''}
+                          disabled={rowEditable === false}
+                          onChange={(event) =>
+                            change('articles', id, event.target.value)
+                          }
+                        />
+                      )}
                     </label>
                   )}
                 />
@@ -696,19 +818,37 @@ function ShiftReport({
                 </div>
               </dl>
             </fieldset>
+            {editable && automatic && (
+              <label>
+                Причина исправления
+                <textarea
+                  maxLength={500}
+                  required={reasonRequired}
+                  value={correctionReason}
+                  onChange={(event) => setCorrectionReason(event.target.value)}
+                />
+              </label>
+            )}
             {editable && (
               <button
                 className="po-primary"
                 type="submit"
-                disabled={!valid || !dirty || blocked || mustRefresh}
+                disabled={!valid || !canSend || blocked || mustRefresh}
               >
                 {command.saving && !confirmation
                   ? 'Сохраняем…'
-                  : 'Сохранить отчёт'}
+                  : automatic
+                    ? 'Отправить показатели'
+                    : 'Сохранить отчёт'}
               </button>
             )}
           </form>
-
+          {sent && !closed && (
+            <p role="status">Показатели отправлены. Смена открыта.</p>
+          )}
+          {automatic && (
+            <InterimFinanceHistory rows={shift.interimReports ?? []} />
+          )}
           <section
             className="po-card finance-shift-card"
             aria-label="Поступления по столам"
@@ -789,37 +929,72 @@ function ShiftReport({
           <section
             ref={review}
             className="po-card finance-shift-card"
-            aria-label="Сверка отчёта"
+            aria-label={automatic ? 'Итог перед закрытием' : 'Сверка отчёта'}
           >
             <h2>
               <ClipboardCheck size={19} aria-hidden="true" />
-              Сверка отчёта
+              {automatic ? 'Итог перед закрытием' : 'Сверка отчёта'}
             </h2>
-            <dl className="finance-shift-data">
-              <div>
-                <dt>
-                  {comparisonArticle?.name
-                    ? 'По отчёту · ' + comparisonArticle.name
-                    : 'Отдельный показатель по отчёту'}
-                </dt>
-                <dd>{formatMoney(shift.reconciliation.reportedMinor)}</dd>
-              </div>
-              <div>
-                <dt>Поступления по столам</dt>
-                <dd>{formatMoney(shift.reconciliation.actualMinor)}</dd>
-              </div>
-              <div>
-                <dt>Расхождение</dt>
-                <dd>{describeDifference(shift.reconciliation)}</dd>
-              </div>
-            </dl>
+            {automatic ? (
+              <>
+                <dl className="finance-shift-data">
+                  <div>
+                    <dt>Ручная выручка</dt>
+                    <dd>{formatMoney(shift.manualRevenueMinor ?? null)}</dd>
+                  </div>
+                  <div>
+                    <dt>Поступления по столам</dt>
+                    <dd>{formatMoney(shift.receipts.amountMinor)}</dd>
+                  </div>
+                  <div>
+                    <dt>Общая выручка</dt>
+                    <dd>{formatMoney(shift.revenueMinor)}</dd>
+                  </div>
+                </dl>
+                {shift.closeProblems?.map((problem) => (
+                  <p className="po-notice" key={problem}>
+                    {
+                      {
+                        unclassified:
+                          'В шаблоне есть статьи без указанного источника.',
+                        incomplete:
+                          'Заполните обязательные показатели и отправьте их. Введите 0, если показатель подтверждён.',
+                        receipts:
+                          'Журнал поступлений неполон или недоступен. Закрытие заблокировано.',
+                        overflow: 'Итог превышает допустимый размер суммы.',
+                      }[problem]
+                    }
+                  </p>
+                ))}
+              </>
+            ) : (
+              <dl className="finance-shift-data">
+                <div>
+                  <dt>
+                    {comparisonArticle?.name
+                      ? 'По отчёту · ' + comparisonArticle.name
+                      : 'Отдельный показатель по отчёту'}
+                  </dt>
+                  <dd>{formatMoney(shift.reconciliation.reportedMinor)}</dd>
+                </div>
+                <div>
+                  <dt>Поступления по столам</dt>
+                  <dd>{formatMoney(shift.reconciliation.actualMinor)}</dd>
+                </div>
+                <div>
+                  <dt>Расхождение</dt>
+                  <dd>{describeDifference(shift.reconciliation)}</dd>
+                </div>
+              </dl>
+            )}
             {closed ? (
               <p className="po-notice">
                 {shift.receipts.available
                   ? 'Смена закрыта. Исходные данные закрытия сохранены.'
                   : 'Смена закрыта. Исходный срез поступлений для этой смены недоступен.'}
               </p>
-            ) : shift.reconciliation.ready && comparisonArticle?.name ? (
+            ) : automatic ? null : shift.reconciliation.ready &&
+              comparisonArticle?.name ? (
               <p className="po-muted">
                 {dirty
                   ? 'Сохраните изменения перед сверкой.'
@@ -854,7 +1029,7 @@ function ShiftReport({
             )}
             {!closed &&
               confirmation &&
-              comparisonArticle?.name &&
+              (automatic || comparisonArticle?.name) &&
               !mustRefresh && (
                 <form className="finance-shift-confirm" onSubmit={close}>
                   <p>
@@ -873,14 +1048,20 @@ function ShiftReport({
                         })
                       }
                     />
-                    <span>
-                      Подтверждаю назначение статьи «{comparisonArticle.name}»:
-                      в неё вносят поступления по столам за эту ночь.
-                      <small>
-                        Это подтверждение выбора статьи. Результат сверки
-                        показан выше.
-                      </small>
-                    </span>
+                    {automatic ? (
+                      <span>
+                        Подтверждаю окончательные суммы и закрытие смены.
+                      </span>
+                    ) : (
+                      <span>
+                        Подтверждаю назначение статьи «{comparisonArticle?.name}
+                        »: в неё вносят поступления по столам за эту ночь.
+                        <small>
+                          Это подтверждение выбора статьи. Результат сверки
+                          показан выше.
+                        </small>
+                      </span>
+                    )}
                   </label>
                   {needsReason && (
                     <label>

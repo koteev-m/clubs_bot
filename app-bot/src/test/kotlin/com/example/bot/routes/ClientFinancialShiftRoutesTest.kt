@@ -4,6 +4,7 @@ import com.example.bot.data.finance.ShiftReportRepository
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.put
 import org.jetbrains.exposed.sql.Database
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -47,6 +49,8 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "102"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "103"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "104"))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "105"))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "106"))
                 assertEquals(0, migrateBookingRulesFixture(source, dialect))
                 assertEquals(
                     "1",
@@ -200,6 +204,172 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals(HttpStatusCode.BadRequest, requestAs(root, THIRD_MANAGER, close(unknown, "Note")).status)
                 assertEquals("DRAFT", source.scalar("SELECT status FROM shift_reports WHERE club_id=$club"))
             }
+        }
+
+    @Test
+    fun `automatic reports freeze cumulative totals and replay despite newer readings`() =
+        database { source ->
+            val clock = DeskClock().apply { time = time.truncatedTo(ChronoUnit.MICROS) }
+            withApp(source, clock) {
+                val (club, other) = business(source)
+                val staff = "$C/clubs/$club/managers"
+                claim(invite(staff, RECIPIENT, "CLUB_MANAGER"), SECOND_MANAGER)
+                claim(invite(staff, SECOND_MANAGER, "FINANCE_MANAGER"), THIRD_MANAGER)
+                val night = source.seedFinanceNight(club)
+                source.enableAutomatic(club)
+                source.statement("UPDATE club_operational_nights SET timezone='Europe/Moscow' WHERE id=$NIGHT")
+                val root = "$C/clubs/$club/finance/shifts"
+                val detail = "$root/$NIGHT"
+                val blank = ok(detail, THIRD_MANAGER)
+                val blankClose = automaticClose(blank)
+                assertEquals(JsonNull, blank["revenueMinor"])
+                assertEquals(HttpStatusCode.BadRequest, requestAs(root, THIRD_MANAGER, blankClose).status)
+                val manualOnly = submission(blank, "23000")
+                val firstKey = UUID.randomUUID().toString()
+                val first = ok(root, THIRD_MANAGER, manualOnly, key = firstKey)
+                val original = first.getValue("submission").jsonObject
+                assertEquals("23000", original.string("revenueMinor"))
+                assertEquals("0", original.getValue("receipts").jsonObject.string("amountMinor"))
+                assertEquals(clock.time.toString(), original.string("submittedAt"))
+                assertEquals("Europe/Moscow", original.string("timezone"))
+                assertEquals("DRAFT", ok(detail, THIRD_MANAGER).string("status"))
+                val period = "$C/clubs/$club/operations/financial-reports"
+                val date = blank.string("date")
+                val range = obj("period" to "range", "from" to date, "to" to date)
+                val open = ok(period, RECIPIENT, range)
+                assertEquals("0", open.getValue("totals").jsonObject.string("closedCount"))
+                assertEquals(1, open.getValue("openReports").jsonArray.size)
+                assertEquals(HttpStatusCode.NotFound, requestAs(period, SECOND_MANAGER, range).status)
+
+                source.receipt(night, 10_000, "MIXED", ",4000,6000")
+                clock.time = clock.time.plusSeconds(45)
+                val fresh = ok(detail, THIRD_MANAGER)
+                assertEquals(HttpStatusCode.Conflict, requestAs(root, THIRD_MANAGER, submission(blank, "24000")).status)
+                assertEquals(
+                    HttpStatusCode.BadRequest,
+                    requestAs(root, THIRD_MANAGER, submission(fresh, "22000")).status,
+                )
+                val change = submission(fresh, "22000", "Counted cash again")
+                val second =
+                    coroutineScope {
+                        val a = async { requestAs(root, THIRD_MANAGER, change) }
+                        val b = async { requestAs(root, THIRD_MANAGER, change) }
+                        val results = listOf(a.await().status, b.await().status)
+                        assertEquals(setOf(HttpStatusCode.Conflict, HttpStatusCode.OK), results.toSet())
+                        ok(detail, THIRD_MANAGER)
+                    }
+                assertEquals("32000", second.string("revenueMinor"))
+                val history = second.getValue("interimReports").jsonArray
+                assertEquals(2, history.size)
+                assertEquals("23000", history.first().jsonObject.string("revenueMinor"))
+                val last = history.last().jsonObject
+                assertEquals("9000", last.string("revenueDeltaMinor"))
+                assertEquals("-1000", last.string("manualDeltaMinor"))
+                assertEquals("10000", last.string("receiptsDeltaMinor"))
+                assertEquals("Counted cash again", last.string("reason"))
+                assertEquals(original["submittedAt"], last["previousAt"])
+                assertEquals(clock.time.toString(), last.string("submittedAt"))
+                assertEquals(original["submittedAt"], history.first().jsonObject["submittedAt"])
+                assertEquals(
+                    Duration.ofSeconds(45),
+                    Duration.between(
+                        Instant.parse(last.string("previousAt")),
+                        Instant.parse(last.string("submittedAt")),
+                    ),
+                )
+                if (source.connection.use { it.metaData.databaseProductName } == "PostgreSQL") {
+                    kotlin.test.assertFailsWith<java.sql.SQLException> {
+                        source.statement("UPDATE client_finance_interim_reports SET snapshot='{}'")
+                    }
+                    kotlin.test.assertFailsWith<java.sql.SQLException> {
+                        source.statement("DELETE FROM client_finance_interim_reports")
+                    }
+                }
+                assertEquals(first, ok(root, THIRD_MANAGER, manualOnly, key = firstKey))
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("$C/clubs/$other/finance/shifts/$NIGHT", THIRD_MANAGER).status,
+                )
+                assertEquals(HttpStatusCode.NotFound, requestAs(detail, SECOND_MANAGER).status)
+
+                val command = automaticClose(second)
+                val key = UUID.randomUUID().toString()
+                val closed = ok(root, THIRD_MANAGER, command, key = key)
+                assertEquals("32000", closed.string("revenueMinor"))
+                assertEquals("CLOSED", closed.string("status"))
+                assertEquals(closed, ok(root, THIRD_MANAGER, command, key = key))
+                assertEquals(first, ok(root, THIRD_MANAGER, manualOnly, key = firstKey))
+
+                val result = ok(period, RECIPIENT, range)
+                assertTrue(result.getValue("openReports").jsonArray.isEmpty())
+                val totals = result.getValue("totals").jsonObject
+                assertEquals("1", totals.string("closedCount"))
+                assertEquals("32000", totals.string("revenueMinor"))
+                assertEquals("32000", totals.string("currentRevenueMinor"))
+                val closedDetail = "$period/${closed.string("shiftId")}"
+                assertEquals(history, ok(closedDetail, RECIPIENT).getValue("interimReports"))
+                assertEquals(HttpStatusCode.NotFound, requestAs(closedDetail, SECOND_MANAGER).status)
+            }
+        }
+
+    @Test
+    fun `first submission can be the final one but an incomplete journal blocks closure`() =
+        database { source ->
+            withApp(source) {
+                val (club, _) = business(source)
+                val staff = "$C/clubs/$club/managers"
+                claim(invite(staff, RECIPIENT, "CLUB_MANAGER"), SECOND_MANAGER)
+                claim(invite(staff, SECOND_MANAGER, "FINANCE_MANAGER"), THIRD_MANAGER)
+                val night = source.seedFinanceNight(club)
+                source.enableAutomatic(club)
+                source.depositHeader(night, 100)
+                val root = "$C/clubs/$club/finance/shifts"
+                val detail = "$root/$NIGHT"
+                val command = submission(ok(detail, THIRD_MANAGER), "0")
+                val result = ok(root, THIRD_MANAGER, command).getValue("submission").jsonObject
+                assertEquals("0", result.string("manualRevenueMinor"))
+                assertEquals(JsonNull, result["revenueMinor"])
+                val invalid = ok(detail, THIRD_MANAGER)
+                assertEquals(HttpStatusCode.BadRequest, requestAs(root, THIRD_MANAGER, automaticClose(invalid)).status)
+                source.appendReceipt(night, 100, "CASH", ",NULL,NULL")
+                val balanced = ok(detail, THIRD_MANAGER)
+                assertEquals("100", balanced.string("revenueMinor"))
+                val closed = ok(root, THIRD_MANAGER, automaticClose(balanced))
+                assertEquals("CLOSED", closed.string("status"))
+                assertEquals("100", closed.string("revenueMinor"))
+                val only =
+                    closed
+                        .getValue("interimReports")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                assertEquals(JsonNull, only["revenueMinor"])
+            }
+        }
+
+    private fun DataSource.enableAutomatic(club: String) {
+        statement("UPDATE shift_reports SET reporting_model='AUTOMATIC' WHERE club_id=$club")
+        statement("UPDATE club_revenue_articles SET report_source='TABLE_RECEIPTS' WHERE id=$INDICATOR")
+        statement("UPDATE club_revenue_articles SET report_source='MANUAL' WHERE id=$REVENUE")
+    }
+
+    private fun submission(
+        view: JsonObject,
+        manual: String,
+        reason: String? = null,
+    ) = buildJsonObject {
+        draft(view, "0").forEach { (key, value) -> put(key, value) }
+        put("action", "submit")
+        put("articles", buildJsonObject { put(REVENUE.toString(), manual) })
+        if (reason != null) put("reason", reason)
+    }
+
+    private fun automaticClose(view: JsonObject) =
+        buildJsonObject {
+            put("action", "close")
+            put("nightId", NIGHT.toString())
+            put("revision", view.string("revision"))
+            put("confirmed", true)
         }
 
     private fun JsonObject.reconciliation() = getValue("reconciliation").jsonObject

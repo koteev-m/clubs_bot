@@ -160,6 +160,13 @@ internal class OnboardingSql(
         ) != null
     }
 
+    val financialInterimPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='client_finance_interim_reports'",
+        ) != null
+    }
+
     val closedCorrectionsPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
@@ -464,6 +471,19 @@ internal class OnboardingSession(
             }
         }
     }
+
+    fun isPublishedWorkingClub(
+        clientId: Long,
+        clubId: Long,
+    ): Boolean =
+        clubId in publishedGuestClubIds &&
+            sql.row(
+                "SELECT c.id FROM clubs c JOIN client_working_clubs w ON w.club_id=c.id " +
+                    "JOIN clients a ON a.id=w.client_id WHERE c.id=? AND w.client_id=? " +
+                    "AND c.is_active=FALSE AND a.is_active=TRUE AND a.archived_at IS NULL",
+                clubId,
+                clientId,
+            ) != null
 
     fun requireBusinessIdentity() {
         actor.requireFreshManagerIdentity(now)

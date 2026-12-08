@@ -18,7 +18,7 @@ internal class ClosedDepositSnapshot(
         reportEvidence: JsonObject = JsonObject(emptyMap()),
     ) {
         if (!sql.closedCorrectionsPresent || original(shiftId) != null) return
-        val sealed = JsonObject(snapshot() + reportEvidence)
+        val sealed = JsonObject(snapshot(includeCorrections = "manualRevenueMinor" in reportEvidence) + reportEvidence)
         sql.update(
             "INSERT INTO client_closed_deposit_snapshots(shift_id,original_operations) VALUES (?,?)",
             shiftId,
@@ -72,7 +72,7 @@ internal class ClosedDepositSnapshot(
             start,
         ) != null
 
-    fun snapshot(): JsonObject {
+    fun snapshot(includeCorrections: Boolean = false): JsonObject {
         val operations =
             sql.rows(
                 "SELECT o.id,o.type,o.amount_minor,o.received_method,o.received_cash_minor,o.received_card_minor," +
@@ -97,7 +97,8 @@ internal class ClosedDepositSnapshot(
                     start,
                 ).groupBy { it["operation_id"] }
         return buildJsonObject {
-            put("amountMinor", operations.sumOf { it.long("amount_minor") }.toString())
+            put("amountMinor", operations.sumOf { it.long("amount_minor").toBigInteger() }.toString())
+            if (includeCorrections) put("receiptCorrections", corrections())
             put(
                 "operations",
                 JsonArray(
@@ -129,4 +130,28 @@ internal class ClosedDepositSnapshot(
             )
         }
     }
+
+    private fun corrections(): JsonArray =
+        JsonArray(
+            if (sql.seatingCorrectionsPresent) {
+                sql
+                    .rows(
+                        """
+                        SELECT c.id,c.operation_id,c.reason FROM client_seating_corrections c
+                        JOIN table_deposit_operations o ON o.id=c.operation_id AND o.session_id=c.session_id
+                        WHERE o.club_id=? AND o.night_start_utc=? ORDER BY c.id
+                        """.trimIndent(),
+                        club,
+                        start,
+                    ).map { row ->
+                        buildJsonObject {
+                            put("id", row["id"])
+                            put("operationId", row["operation_id"])
+                            put("reason", row["reason"])
+                        }
+                    }
+            } else {
+                emptyList()
+            },
+        )
 }
