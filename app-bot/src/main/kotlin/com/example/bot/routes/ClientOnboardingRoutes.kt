@@ -1,6 +1,7 @@
 package com.example.bot.routes
 
 import com.example.bot.data.client.onboarding.ClientOnboardingRepository
+import com.example.bot.data.client.onboarding.ClubExportKind
 import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingFailure
 import com.example.bot.data.client.onboarding.OnboardingMutation
@@ -10,12 +11,15 @@ import com.example.bot.http.respondError
 import com.example.bot.plugins.TrustedBotConnection
 import com.example.bot.plugins.verifiedClientIdentity
 import com.example.bot.plugins.withPlatformOnboardingAuth
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
@@ -136,12 +140,17 @@ private fun Route.clubOperationsEndpoints(api: OnboardingHttp) {
     get("/clubs/{id}/deposit-configuration") { api.read(call, OnboardingRead.CLUB_DEPOSIT_CONFIG_GET, "id") }
     patch("/clubs/{id}/deposit-configuration") { api.mutate(call, OnboardingMutation.CLUB_DEPOSIT_CONFIG_UPDATE, "id") }
     post("/clubs/{id}/operations/reports") { api.read(call, OnboardingRead.CLUB_OPERATING_REPORTS, "id", body = true) }
+    post("/clubs/{id}/operations/reports/export") { api.export(call, ClubExportKind.OPERATIONS) }
     get("/clubs/{id}/operations/financial-reports") { api.read(call, OnboardingRead.CLUB_FINANCIAL_REPORTS, "id") }
     post("/clubs/{id}/operations/financial-reports") {
         api.read(call, OnboardingRead.CLUB_FINANCIAL_REPORT_PERIOD, "id", body = true)
     }
     get("/clubs/{id}/operations/financial-reports/{reportId}") {
         api.read(call, OnboardingRead.CLUB_CLOSED_SHIFT_REPORT, "id", pathIds = listOf("reportId"))
+    }
+    post("/clubs/{id}/operations/financial-reports/export") { api.export(call, ClubExportKind.FINANCE_PERIOD) }
+    post("/clubs/{id}/operations/financial-reports/{reportId}/export") {
+        api.export(call, ClubExportKind.FINANCE_SHIFT, call.parameters["reportId"])
     }
     get(
         "/clubs/{id}/operations/financial-report-access",
@@ -194,6 +203,26 @@ private class OnboardingHttp(
     botUsername: String?,
 ) {
     private val username = botUsername?.removePrefix("@")?.takeIf { BOT_USERNAME.matches(it) }
+
+    suspend fun export(
+        call: ApplicationCall,
+        kind: ClubExportKind,
+        reportId: String? = null,
+    ) = call.onboardingResponse {
+        val body = call.onboardingBody()
+        val request =
+            if (reportId == null) {
+                body
+            } else {
+                if ("reportId" in body) invalidOnboardingInput()
+                JsonObject(body + ("reportId" to JsonPrimitive(call.positiveId("reportId").toString())))
+            }
+        val file = repository.exportReport(call.onboardingActor(), call.positiveId("id"), kind, request)
+        call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
+        call.response.headers.append(HttpHeaders.ContentDisposition, "attachment; filename=\"${file.name}\"")
+        call.response.headers.append("X-Content-Type-Options", "nosniff")
+        call.respondBytes(file.bytes, ContentType.parse("text/csv; charset=utf-8"))
+    }
 
     suspend fun read(
         call: ApplicationCall,
@@ -354,9 +383,14 @@ private suspend fun ApplicationCall.onboardingBody(limit: Long = MAX_BODY_BYTES)
 
 private fun invalidOnboardingInput(): Nothing = throw OnboardingFailure("validation_error")
 
-private suspend fun ApplicationCall.safeOnboarding(block: suspend () -> JsonObject) {
-    try {
+private suspend fun ApplicationCall.safeOnboarding(block: suspend () -> JsonObject) =
+    onboardingResponse {
         respond(block())
+    }
+
+private suspend fun ApplicationCall.onboardingResponse(block: suspend () -> Unit) {
+    try {
+        block()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: OnboardingFailure) {

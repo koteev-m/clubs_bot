@@ -26,6 +26,7 @@ import io.ktor.server.response.respondOutputStream
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.serialization.Serializable
@@ -47,14 +48,32 @@ fun Application.guestMusicRoutes(
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = botTokenProvider)
             get {
                 call.guestReply {
-                    requireGuestAccess(guestActor())
-                    respond(repository.catalogue(guestClub(), request.queryParameters["before"]?.let(::guestId)))
+                    val actor = guestActor()
+                    requireGuestAccess(actor)
+                    respond(repository.catalogue(actor, guestClub(), request.queryParameters["before"]?.let(::guestId)))
+                }
+            }
+            get("/favourites") {
+                call.guestReply {
+                    val actor = guestActor()
+                    requireGuestAccess(actor)
+                    val before = request.queryParameters["before"]?.let(::guestId)
+                    respond(repository.catalogue(actor, guestClub(), before, favouritesOnly = true))
                 }
             }
             get("/{item}") {
                 call.guestReply {
-                    requireGuestAccess(guestActor())
-                    respond(repository.publishedRelease(guestClub(), guestId(parameters["item"])))
+                    val actor = guestActor()
+                    requireGuestAccess(actor)
+                    respond(repository.publishedRelease(actor, guestClub(), guestId(parameters["item"])))
+                }
+            }
+            put("/{item}/favourite") {
+                call.guestReply {
+                    val actor = guestActor()
+                    requireGuestAccess(actor)
+                    val body = guestBody<FavouriteBody>()
+                    respond(repository.setFavourite(actor, guestClub(), guestId(parameters["item"]), body.saved))
                 }
             }
             musicMedia(repository, assets, staff = false, requireGuestAccess)
@@ -216,4 +235,9 @@ private data class PublicationBody(
     val revision: String,
     val publish: Boolean,
     val rightsConfirmed: Boolean,
+)
+
+@Serializable
+private data class FavouriteBody(
+    val saved: Boolean,
 )

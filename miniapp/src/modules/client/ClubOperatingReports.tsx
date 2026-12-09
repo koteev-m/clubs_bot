@@ -3,6 +3,7 @@ import { OnboardingError } from './onboarding.api';
 import { useRemote } from './onboarding.hooks';
 import { RemoteState, Shell } from './OnboardingShared';
 import { PromoterOutcomeMetrics, type PromoterOutcomeReport } from './PromoterAnalytics';
+import ReportExportButton from './ReportExportButton';
 import './operationalReports.css';
 
 type Query = { period: string; from?: string; to?: string; comparisonClubId?: string; promoterId?: string };
@@ -44,6 +45,7 @@ type ClubReport = {
 type Subject = { id: string; name: string };
 type SelectedPromoter = { subject: Subject; outcomes: PromoterOutcomeReport };
 type Report = ClubReport & {
+  exportVersion?: string;
   promoterOptions?: Subject[];
   promoter?: SelectedPromoter;
   promoterUnavailable?: true;
@@ -266,6 +268,11 @@ export function OperationalReportPanel({ id, credential }: { id: string; credent
         <>
           {report.comparisonUnavailable && <p role="status">Клуб для сравнения недоступен.</p>}
           {report.promoterUnavailable && <p role="status">Результаты выбранного промоутера недоступны.</p>}
+          {!report.comparisonUnavailable && !report.promoterUnavailable && (
+            <ReportExportButton credential={credential} path={'/api/client/clubs/' + id + '/operations/reports/export'}
+              filters={query} version={report.exportVersion} filename={'operations-' + id + '.csv'}
+              refresh={remote.refresh} description="В CSV войдут операционные ночи, статусы данных и выбранные сравнения." />
+          )}
           <ClubResults report={report} />
           {report.promoter && <PromoterResults {...report.promoter} />}
           {(report.previousPeriod || report.comparison) && (

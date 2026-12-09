@@ -64,6 +64,7 @@ internal abstract class ControlHeadContract {
             val beforeNotices = tables.associateWith { db.rows("SELECT * FROM $it ORDER BY 1") }
             assertEquals(1, db.migrate("107"))
             assertEquals(1, db.migrate("108"))
+            assertEquals(1, db.migrate("109"))
             assertEquals(0, db.migrate())
             assertEquals(beforeNotices, tables.associateWith { db.rows("SELECT * FROM $it ORDER BY 1") })
         }

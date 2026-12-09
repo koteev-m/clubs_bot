@@ -5,11 +5,16 @@ import { commandKey } from '../../shared/api/commandKey';
 import { errorStatus, guestApi, guestError } from './guest-api';
 import { musicPath, nightLabel, ReleaseCard, type MusicContext, type MusicWorkspace, type Release } from './GuestMusic';
 
-export function GuestMusicStaff(props: MusicContext) {
+type StaffMusicContext = MusicContext & {
+  openNews?: (release: Release, trigger: HTMLButtonElement) => void;
+  reportPending?: (pending: boolean) => void;
+};
+
+export function GuestMusicStaff(props: StaffMusicContext) {
   return <MusicWorkspaceView key={props.clubId + '/' + props.credential} {...props} />;
 }
 
-function MusicWorkspaceView({ clubId, credential }: MusicContext) {
+function MusicWorkspaceView({ clubId, credential, openNews, reportPending }: StaffMusicContext) {
   const [workspace, setWorkspace] = useState<MusicWorkspace>();
   const [cursor, setCursor] = useState<string | null>(null);
   const [attempt, retry] = useState(0);
@@ -36,6 +41,10 @@ function MusicWorkspaceView({ clubId, credential }: MusicContext) {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [base, credential, cursor, attempt]);
+  useEffect(() => {
+    reportPending?.(busy);
+    return () => reportPending?.(false);
+  }, [busy, reportPending]);
   async function change(action: () => Promise<void>) {
     if (mutating.current) return;
     mutating.current = true; setBusy(true); setError('');
@@ -98,6 +107,10 @@ function MusicWorkspaceView({ clubId, credential }: MusicContext) {
           publish={confirmed => change(async () => updated(await request<Release>(base + '/' + item.id + '/publication', {
             method: 'POST', data: { revision: item.revision, publish: !item.published, rightsConfirmed: confirmed },
           })))} />
+        {workspace.publish && item.published && openNews && <button className="gc-secondary" type="button"
+          disabled={busy} onClick={event => { select(''); openNews(item, event.currentTarget); }}>
+          К предпросмотру новости
+        </button>}
       </ReleaseCard>)}
       {workspace.catalogue.next && <button className="gc-secondary" onClick={() => setCursor(workspace.catalogue.next)}>Следующие материалы</button>}
       {cursor && <button className="gc-link" onClick={() => setCursor(null)}>К новым материалам</button>}

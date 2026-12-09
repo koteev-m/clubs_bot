@@ -55,6 +55,7 @@ internal class ClubFinancialPeriodReports(
                 }.sortedByDescending { it.date }
         return buildJsonObject {
             put("clubId", clubId.toString())
+            put("clubName", session.calendarClub(clubId)["name"])
             put("from", period.from.toString())
             put("to", period.to.toString())
             put("timezone", zone.id)
@@ -116,6 +117,8 @@ internal class ClubFinancialPeriodReports(
             }
         return buildJsonObject {
             put("clubId", clubId.toString())
+            put("clubName", session.calendarClub(clubId)["name"])
+            put("timezone", zone().id)
             put("report", report.summary())
             if (report.automatic) put("interimReports", view.getValue("interimReports"))
             put("people", view.getValue("people"))

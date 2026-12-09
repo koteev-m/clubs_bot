@@ -12,6 +12,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import javax.sql.DataSource
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
@@ -63,6 +64,15 @@ open class ClientOperationalAnalyticsRoutesTest : ClubNightDeskFixture() {
                 assertEquals(JsonNull, report.getValue("previousPeriod").jsonObject["metrics"])
                 assertEquals("BOOKED", source.scalar("SELECT status FROM bookings WHERE id='$SELF'"))
                 assertFalse(counters.containsKey("revenueMinor"))
+                val csv =
+                    requestAs("$path/export", SECOND_MANAGER, range.withExportVersion(report))
+                        .csv("operations-${desk.club}.csv")
+                assertContains(csv, "Предварительно, неполные данные")
+                assertContains(csv, "\"Ночи с полученными данными\";1")
+                assertContains(csv, "\"Зарегистрированные приходы\";4")
+                assertContains(csv, "\"Учтённые гости за столами\";\"Недоступно\"")
+                assertContains(csv, "\"Брони по телефону\";0")
+                assertFalse(SELF in csv || PROMOTER in csv || UNKNOWN in csv)
                 val finance = desk.path + "/financial-reports"
                 assertEquals(HttpStatusCode.NotFound, requestAs(finance, SECOND_MANAGER, range).status)
             }
@@ -94,10 +104,15 @@ open class ClientOperationalAnalyticsRoutesTest : ClubNightDeskFixture() {
                 val networkReport = ok(path, FOREIGN, compare)
                 val networkComparison = networkReport.getValue("comparison").jsonObject
                 assertEquals(desk.other, networkComparison.string("clubId"))
+                val export = compare.withExportVersion(networkReport)
+                val csv = requestAs("$path/export", FOREIGN, export).csv("operations-${desk.club}.csv")
+                assertContains(csv, "Клуб для сравнения")
+                assertEquals(HttpStatusCode.NotFound, requestAs("$path/export", SECOND_MANAGER, export).status)
                 val secondRoster = ok(second, RECIPIENT)
                 val assignments = secondRoster.getValue("assignments").jsonArray
                 val networkAssignment = assignments.single().jsonObject
                 ok(second, RECIPIENT, revokeSource(secondRoster, networkAssignment, "revoke_assignment"))
+                assertEquals(HttpStatusCode.NotFound, requestAs("$path/export", FOREIGN, export).status)
                 assertComparisonUnavailable(ok(path, FOREIGN, compare))
                 val secondReport = "$C/clubs/${desk.other}/operations/reports"
                 assertEquals(HttpStatusCode.NotFound, requestAs(secondReport, FOREIGN, current).status)
@@ -124,11 +139,21 @@ open class ClientOperationalAnalyticsRoutesTest : ClubNightDeskFixture() {
                     "UPDATE canonical_night_event_links SET legacy_start_at='$start',legacy_end_at='$end' " +
                         "WHERE event_id=8801",
                 )
-                val report = ok(desk.path + "/reports", RECIPIENT, obj("period" to "week"))
+                val path = desk.path + "/reports"
+                val week = obj("period" to "week")
+                val report = ok(path, RECIPIENT, week)
                 val summary = report.getValue("summary").jsonObject
                 assertEquals(businessDate.toString(), summary.string("to"))
                 assertEquals(businessDate.minusDays(6).toString(), summary.string("from"))
                 assertEquals("1", summary.string("verifiedNights"))
+                val csv =
+                    requestAs(
+                        "$path/export",
+                        RECIPIENT,
+                        week.withExportVersion(report),
+                    ).csv("operations-${desk.club}.csv")
+                assertContains(csv, "\"Конец периода\";\"$businessDate\"")
+                assertContains(csv, "Предварительно")
             }
         }
 

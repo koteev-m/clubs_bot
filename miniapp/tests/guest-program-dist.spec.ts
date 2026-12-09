@@ -1043,3 +1043,112 @@ test('club news manager previews, confirms and reads delivery at 320 px', async 
   await screenshot(page, 'news-manager-status');
   expect(confirmations).toBe(1);
 });
+
+for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'light' }]) {
+  test(`music favourites persist after reopening at ${variant.width}`, async ({ page }) => {
+    await page.setViewportSize({ width: variant.width, height: 820 });
+    await page.addInitScript(theme => localStorage.setItem('clubs.guest.1.11.theme', theme), variant.theme);
+    const saved = new Set<string>();
+    const cover = await sampleCover(page);
+    const audio = readFileSync(new URL('./fixtures/guest-program-silent.mp3', import.meta.url));
+    await page.route('**/api/**', route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      const account = req.headers()['x-telegram-init-data'];
+      const release = { ...track, favourite: saved.has(account) };
+      if (path === published) return route.fulfill({ json: {
+        clubId: '1', name: club, guestId: '11', guestName: 'Анна', timezone: night.timezone,
+        nights: [], bookings: [], holdMinutes: 5, supportReady: false,
+      } });
+      if (path === published + '/entry') return route.fulfill({ json: { clubs: [{ id: '1', name: club }] } });
+      if (path === music) return route.fulfill({ json: { items: [release], next: null } });
+      if (path === music + '/favourites') return route.fulfill({
+        json: { items: release.favourite ? [release] : [], next: null },
+      });
+      if (path === music + '/22/favourite') {
+        expect(req.method()).toBe('PUT');
+        const next = req.postDataJSON().saved;
+        if (next) saved.add(account);
+        else saved.delete(account);
+        return route.fulfill({ json: { favourite: saved.has(account) } });
+      }
+      if (path === music + '/22/cover') return route.fulfill({ contentType: 'image/png', body: cover });
+      if (path === music + '/22/audio') return route.fulfill({ contentType: 'audio/mpeg', body: audio });
+      return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    });
+    async function openMusic(account: string) {
+      const launch = new URLSearchParams({ tgWebAppData: account, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
+      await page.goto('about:blank');
+      await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
+      await page.getByRole('navigation', { name: 'Разделы гостевого кабинета' }).getByRole('button', { name: 'Музыка' }).click();
+    }
+    await openMusic('synthetic-original');
+    await page.getByRole('button', { name: 'В избранное', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Убрать из избранного' })).toBeVisible();
+    await openMusic('synthetic-alternate');
+    await page.getByRole('button', { name: 'Избранное', exact: true }).click();
+    await expect(page.getByText(/В избранном пока нет/)).toBeVisible();
+    await openMusic('synthetic-original');
+    await page.getByRole('button', { name: 'Избранное', exact: true }).click();
+    await page.getByRole('button', { name: 'Слушать' }).click();
+    await expect(page.locator('audio')).toBeVisible();
+    expect(await page.locator('.gc-music').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await screenshot(page, 'music-favourites-' + variant.theme);
+    await page.getByRole('button', { name: 'Убрать из избранного' }).click();
+    await expect(page.getByText(/В избранном пока нет/)).toBeVisible();
+  });
+}
+
+test('music manager opens a revision-bound news preview and returns to the release', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  const credential = new URLSearchParams({
+    user: JSON.stringify({ id: 880011, first_name: 'Ирина' }), auth_date: '1', hash: 'fixture',
+  }).toString();
+  const news = '/api/client/clubs/1/news';
+  const profile = {
+    id: '1', clientId: '7', clientName: club, name: club, timezone: night.timezone,
+    businessRole: 'CLUB_MANAGER', permissions: ['client.club.read', 'client.club.operations.read'],
+    guestProgramPermissions: ['music.publish'], availableActions: [], guestLink: 'https://t.me/synthetic_bot?startapp=gc_1',
+  };
+  let previewCount = 0;
+  let staffReads = 0;
+  await page.route('**/api/**', route => {
+    const req = route.request();
+    switch (new URL(req.url()).pathname) {
+      case '/api/client/clubs/1/profile': return route.fulfill({ json: profile });
+      case '/api/client/clubs/1/operations': return route.fulfill({ json: { clubId: '1', clientId: '7', blocked: 'no_current_night' } });
+      case music + '/staff':
+        staffReads++;
+        return route.fulfill({ json: {
+          publish: true, upload: false, nights: [], catalogue: { items: [{ ...track, hasCover: false }], next: null },
+        } });
+      case news + '/MUSIC': return route.fulfill({ json: { items: [{ id: '22', title: track.title }] } });
+      case news + '/preview':
+        previewCount++;
+        expect(req.postDataJSON()).toEqual({ topic: 'MUSIC', material: '22', expectedMusicRevision: '1' });
+        return route.fulfill({ json: {
+          id: 'efdf530d-4b61-44a9-888f-3792a97eec29', topic: 'MUSIC', club, text: track.title, audience: 3,
+        } });
+      case news + '/confirm': throw new Error('Opening a release preview must not confirm delivery');
+      default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    }
+  });
+  const launch = new URLSearchParams({ tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
+  await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
+  await page.getByRole('button', { name: /Музыка.*Треки и DJ-сеты/ }).click();
+  const entry = page.getByRole('button', { name: 'К предпросмотру новости' });
+  await entry.click();
+  await expect(page.getByLabel('Тема')).toHaveValue('MUSIC');
+  await expect(page.getByLabel('Опубликованный материал')).toHaveValue('22');
+  expect(previewCount).toBe(0);
+  await page.getByRole('button', { name: 'Предпросмотр', exact: true }).click();
+  await expect(page.getByText(/Подписчиков на момент предпросмотра: 3/)).toBeVisible();
+  await screenshot(page, 'music-staff-news-preview');
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { Telegram: { WebView: { receiveEvent: (name: string, value: object) => void } } }).Telegram.WebView;
+    bridge.receiveEvent('back_button_pressed', {});
+  });
+  await expect(entry).toBeFocused();
+  expect(previewCount).toBe(1);
+  expect(staffReads).toBe(1);
+});
