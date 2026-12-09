@@ -26,6 +26,7 @@ export default defineConfig({
     'financial-shift.spec.ts',
     'entrance-cabinet.spec.ts',
     'guest-program-dist.spec.ts',
+    'staff-notices.spec.ts',
   ],
   outputDir: join(tmpdir(), `clubs-owner-ux-${randomUUID()}`),
   use: {

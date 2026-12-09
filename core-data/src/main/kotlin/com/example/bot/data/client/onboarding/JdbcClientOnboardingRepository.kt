@@ -54,6 +54,8 @@ class JdbcClientOnboardingRepository(
                             OnboardingRead.CLUB_PROFILE_GET,
                             OnboardingRead.CLUB_BUSINESS_OVERVIEW,
                             OnboardingRead.CLUB_OPERATIONS_GET,
+                            OnboardingRead.STAFF_NOTICE_SETTINGS_GET,
+                            OnboardingRead.STAFF_NOTICE_OPEN,
                             OnboardingRead.CLUB_DEPOSIT_CONFIG_GET,
                             OnboardingRead.CLUB_FINANCIAL_REPORTS,
                             OnboardingRead.CLUB_FINANCIAL_REPORT_PERIOD,
@@ -144,6 +146,12 @@ class JdbcClientOnboardingRepository(
                     OnboardingRead.PROMOTER_WORKSPACE_GET -> PromoterWorkspace(session, required(resourceId)).get(body)
                     OnboardingRead.PROMOTER_ANALYTICS_GET -> PromoterAnalytics(session, required(resourceId)).read(body)
                     OnboardingRead.CLUB_OPERATIONS_GET -> ClubNightDesk(session, required(resourceId)).read(body)
+                    OnboardingRead.STAFF_NOTICE_SETTINGS_GET ->
+                        StaffNoticeSettings(
+                            session,
+                            required(resourceId),
+                        ).read()
+                    OnboardingRead.STAFF_NOTICE_OPEN -> session.openStaffNotice(body)
                     OnboardingRead.CLUB_DEPOSIT_CONFIG_GET ->
                         ClubDepositConfiguration(session, required(resourceId)).get(includeInactive = true)
                     OnboardingRead.CLUB_OPERATING_REPORTS ->
@@ -357,10 +365,24 @@ class JdbcClientOnboardingRepository(
         clubId: Long,
     ): JsonObject {
         val profile = ClubOnboardingOperations(session).get(clubId)
+        val categories = StaffNoticeSettings(session, clubId).profileCategories()
+        val view =
+            if (categories.isEmpty()) {
+                profile
+            } else {
+                JsonObject(
+                    profile + (
+                        "staffNoticeCategories" to
+                            kotlinx.serialization.json.JsonArray(
+                                categories.map(::JsonPrimitive),
+                            )
+                    ),
+                )
+            }
         return if (session.isPublishedWorkingClub(profile.id("clientId"), clubId)) {
-            JsonObject(profile + ("guestPublished" to JsonPrimitive(true)))
+            JsonObject(view + ("guestPublished" to JsonPrimitive(true)))
         } else {
-            profile
+            view
         }
     }
 
@@ -440,6 +462,11 @@ class JdbcClientOnboardingRepository(
                     required(resourceId),
                 ).mutate(body, promoter = true)
             OnboardingMutation.CLUB_OPERATIONS_UPDATE -> ClubNightDesk(session, required(resourceId)).mutate(body)
+            OnboardingMutation.STAFF_NOTICE_SETTINGS_UPDATE ->
+                StaffNoticeSettings(
+                    session,
+                    required(resourceId),
+                ).change(body)
             OnboardingMutation.CLUB_DEPOSIT_CONFIG_UPDATE ->
                 ClubDepositConfiguration(
                     session,
@@ -488,6 +515,7 @@ class JdbcClientOnboardingRepository(
                 val club = session.sql.row("SELECT club_id FROM guest_lists WHERE id=?", id) ?: fail("not_found")
                 PromoterGuestLists(session, club.long("club_id")).receipt(command.long("client_id"), id)
             }
+            "staff_notice_settings" -> StaffNoticeSettings(session, command.long("result_id")).read()
             "club_operations" -> {
                 val id = command.long("result_id")
                 val client = command.long("client_id")

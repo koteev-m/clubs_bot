@@ -4,6 +4,8 @@ import com.example.bot.audit.StandardAuditAction
 import com.example.bot.audit.StandardAuditEntityType
 import com.example.bot.data.audit.AuditLogTable
 import com.example.bot.data.client.onboarding.OnboardingSql
+import com.example.bot.data.client.onboarding.StaffNoticeKind
+import com.example.bot.data.client.onboarding.enqueueStaffNotice
 import com.example.bot.data.security.PermissionCode
 import com.example.bot.data.security.PermissionCodes
 import com.example.bot.data.security.Role
@@ -126,13 +128,24 @@ internal class SupportMutationPersistence(
         userId: Long,
         text: String,
         attachments: String?,
-    ): AddGuestMessageResult =
-        newSuspendedTransaction(
+    ): AddGuestMessageResult {
+        val key = currentSupportGuestKey()
+        return newSuspendedTransaction(
             context = supportTransactionContext(),
             db = db,
             transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
         ) {
             repetitionAttempts = 1
+            val receipt =
+                supportSql().supportGuestReceipt(
+                    key,
+                    userId,
+                    publishedClubId,
+                    "message",
+                    ticketId.toString(),
+                    text,
+                    attachments,
+                )
             val ticketRow =
                 TicketsTable
                     .selectAll()
@@ -145,36 +158,45 @@ internal class SupportMutationPersistence(
             if (ticketRow[TicketsTable.userId] != userId) {
                 return@newSuspendedTransaction AddGuestMessageResult.Failure(AddGuestMessageFailure.Forbidden)
             }
-            when (TicketStatus.fromWire(ticketRow[TicketsTable.status])) {
-                TicketStatus.NEW,
-                TicketStatus.IN_PROGRESS,
-                ->
-                    persistGuestMessage(
-                        ticketRow = ticketRow,
-                        ticketId = ticketId,
-                        userId = userId,
-                        text = text,
-                        attachments = attachments,
-                        resumed = false,
-                    )
-
-                TicketStatus.RESOLVED ->
-                    persistGuestMessage(
-                        ticketRow = ticketRow,
-                        ticketId = ticketId,
-                        userId = userId,
-                        text = text,
-                        attachments = attachments,
-                        resumed = true,
-                    )
-
-                TicketStatus.CLOSED -> AddGuestMessageResult.Failure(AddGuestMessageFailure.Closed)
-                TicketStatus.OPENED,
-                TicketStatus.ANSWERED,
-                null,
-                -> AddGuestMessageResult.Failure(AddGuestMessageFailure.InvalidState)
+            receipt?.previous()?.let { id ->
+                val message = TicketMessagesTable.selectAll().where { TicketMessagesTable.id eq id }.single()
+                check(message[TicketMessagesTable.ticketId] == ticketId)
+                return@newSuspendedTransaction AddGuestMessageResult.Success(message.asPersistedGuestMessage())
             }
+            val result =
+                when (TicketStatus.fromWire(ticketRow[TicketsTable.status])) {
+                    TicketStatus.NEW,
+                    TicketStatus.IN_PROGRESS,
+                    ->
+                        persistGuestMessage(
+                            ticketRow = ticketRow,
+                            ticketId = ticketId,
+                            userId = userId,
+                            text = text,
+                            attachments = attachments,
+                            resumed = false,
+                        )
+
+                    TicketStatus.RESOLVED ->
+                        persistGuestMessage(
+                            ticketRow = ticketRow,
+                            ticketId = ticketId,
+                            userId = userId,
+                            text = text,
+                            attachments = attachments,
+                            resumed = true,
+                        )
+
+                    TicketStatus.CLOSED -> AddGuestMessageResult.Failure(AddGuestMessageFailure.Closed)
+                    TicketStatus.OPENED,
+                    TicketStatus.ANSWERED,
+                    null,
+                    -> AddGuestMessageResult.Failure(AddGuestMessageFailure.InvalidState)
+                }
+            if (result is AddGuestMessageResult.Success) receipt?.record(result.message.id)
+            result
         }
+    }
 
     suspend fun setStatus(
         ticketId: Long,
@@ -436,7 +458,7 @@ internal class SupportMutationPersistence(
             if (resumed) {
                 nextMutationTimestamp(ticketRow)
             } else {
-                clock.instant().atOffset(ZoneOffset.UTC)
+                clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).atOffset(ZoneOffset.UTC)
             }
         val updated =
             TicketsTable.update({ TicketsTable.id eq ticketId }) {
@@ -454,6 +476,16 @@ internal class SupportMutationPersistence(
                 it[TicketMessagesTable.attachments] = attachments
                 it[TicketMessagesTable.createdAt] = occurredAt
             }[TicketMessagesTable.id]
+        val clubId = ticketRow[TicketsTable.clubId]
+        if (publishedClubId == clubId) {
+            supportSql().enqueueStaffNotice(
+                clubId,
+                StaffNoticeKind.GUEST_MESSAGE,
+                ticketId.toString(),
+                messageId.toString(),
+                occurredAt.toInstant(),
+            )
+        }
         if (resumed) {
             auditWriter.appendGuestStatusChange(
                 ticketId = ticketId,

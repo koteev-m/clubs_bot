@@ -212,7 +212,7 @@ internal fun Application.installGuestBookingNoticeDelivery(
     monitor.subscribe(ApplicationStopped) { client.close() }
 }
 
-private fun noticeHttpClient(): HttpClient =
+internal fun noticeHttpClient(): HttpClient =
     HttpClient(CIO) {
         followRedirects = false
         expectSuccess = false
@@ -235,7 +235,7 @@ internal fun telegramGuestBookingTransport(
         TelegramBookingReply(response.status.value, response.bodyAsText())
     }
 
-private fun JsonObject.number(key: String): Int? =
+internal fun JsonObject.number(key: String): Int? =
     (get(key) as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.intOrNull
 
 private fun bookingNoticeText(
@@ -272,16 +272,16 @@ private fun bookingNoticeText(
 }
 
 private val noticeLogger = LoggerFactory.getLogger("GuestBookingNoticeDelivery")
-private val BOT_NAME = Regex("[A-Za-z][A-Za-z0-9_]{4,31}")
+internal val BOT_NAME = Regex("[A-Za-z][A-Za-z0-9_]{4,31}")
 private val DATE = DateTimeFormatter.ofPattern("dd.MM.uuuu")
 private val WHEN = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm")
-private val TELEGRAM_SUCCESS = 200..299
-private val TELEGRAM_SERVER_ERRORS = 500..599
-private const val TOO_MANY_REQUESTS = 429
+internal val TELEGRAM_SUCCESS = 200..299
+internal val TELEGRAM_SERVER_ERRORS = 500..599
+internal const val TOO_MANY_REQUESTS = 429
 private const val MAX_ATTEMPTS = 4
-private const val RETRY_STEP_SECONDS = 15L
+internal const val RETRY_STEP_SECONDS = 15L
 private const val MAX_RETRY_SECONDS = 86_400L
-private const val DEFAULT_RATE_LIMIT_SECONDS = 30L
+internal const val DEFAULT_RATE_LIMIT_SECONDS = 30L
 private const val TELEGRAM_TIMEOUT_MS = 8_000L
 private const val MONEY_SCALE = 2
 private const val POLL_MILLIS = 1_000L

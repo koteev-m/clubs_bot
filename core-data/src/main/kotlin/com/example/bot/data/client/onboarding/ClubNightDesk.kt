@@ -207,12 +207,19 @@ internal class ClubNightDesk(
         nightId: Long,
     ): DbRow? = sql.row(NIGHT_SELECT + " AND n.end_at>? AND n.id=?", client, clubId, session.now, nightId)
 
+    internal fun readableBookingNight(
+        client: Long,
+        id: Long,
+    ): DbRow? =
+        selectedNight(client, id)?.takeIf {
+            sql.ownedWorkingEvent(clubId, id) != null || currentNights(client).singleOrNull()?.long("id") == id
+        }
+
     private fun readableNight(
         client: Long,
         id: Long,
     ): DbRow? {
-        val current = selectedNight(client, id)
-        if (current != null && sql.ownedWorkingEvent(clubId, id) != null) return current
+        readableBookingNight(client, id)?.let { return it }
         return if (canReadHistory(client)) {
             sql.row(
                 NIGHT_SELECT + " AND n.end_at<=? AND n.id=? AND l.event_id IS NOT NULL",

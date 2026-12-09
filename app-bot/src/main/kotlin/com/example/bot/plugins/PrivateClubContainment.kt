@@ -146,6 +146,7 @@ private val canonicalGuestCabinetRoots =
     setOf(
         "guest-cabinet",
         "guest-cabinet-invitations",
+        "guest-club-news",
         "guest-cabinet-support",
         "guest-club-support",
         "guest-list-registration",

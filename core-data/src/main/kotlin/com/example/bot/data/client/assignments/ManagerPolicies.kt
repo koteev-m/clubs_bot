@@ -177,7 +177,7 @@ internal fun OnboardingSession.managerSources(
         loadManagerSources(clientId, clubId, user)
     }
 
-private fun OnboardingSession.loadManagerSources(
+internal fun OnboardingSession.loadManagerSources(
     clientId: Long,
     clubId: Long,
     user: Long,

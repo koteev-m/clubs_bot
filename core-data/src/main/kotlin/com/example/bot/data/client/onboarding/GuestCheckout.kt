@@ -150,6 +150,7 @@ internal class GuestCheckout(
         record(receipt, id)
         guest.deadline = minOf(hold.instant("expires_at"), night.cutoffAt)
         sql.enqueueGuestBookingNotice(id, clubId, GuestBookingNoticeKind.CONFIRMED, now)
+        sql.enqueueStaffBookingNotice(id, clubId, StaffNoticeKind.CONFIRMED, now)
         return guest.bookingView(id)
     }
 

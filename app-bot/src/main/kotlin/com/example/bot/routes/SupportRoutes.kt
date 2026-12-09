@@ -10,6 +10,7 @@ import com.example.bot.data.security.Role
 import com.example.bot.data.security.UserRepository
 import com.example.bot.data.security.UserRolePermissionRepository
 import com.example.bot.data.support.CabinetSupportAuthentication
+import com.example.bot.data.support.SupportGuestCommand
 import com.example.bot.http.ErrorCodes
 import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.http.respondError
@@ -257,28 +258,32 @@ fun Application.supportRoutes(
 
                 when (
                     val result =
-                        supportService.createTicket(
-                            clubId = clubId,
-                            userId = userId,
-                            bookingId = null,
-                            listEntryId = null,
-                            topic = topic,
-                            text = text,
-                            attachments = request.attachments,
-                        )
+                        call.withSupportGuestCommand(publishedCabinet != null) {
+                            supportService.createTicket(
+                                clubId = clubId,
+                                userId = userId,
+                                bookingId = null,
+                                listEntryId = null,
+                                topic = topic,
+                                text = text,
+                                attachments = request.attachments,
+                            )
+                        } ?: return@post
                 ) {
                     is SupportServiceResult.Success -> {
                         val ticket = result.value.ticket
-                        logger.info("support.ticket.create id={} club_id={}", ticket.id, clubId)
-                        runCatching {
-                            opsPublisher.enqueue(
-                                OpsDomainNotification(
-                                    clubId = ticket.clubId,
-                                    event = OpsNotificationEvent.SUPPORT_QUESTION_CREATED,
-                                    subjectId = ticket.id.toString(),
-                                    occurredAt = ticket.createdAt,
-                                ),
-                            )
+                        if (!result.value.replayed) {
+                            logger.info("support.ticket.create id={} club_id={}", ticket.id, clubId)
+                            runCatching {
+                                opsPublisher.enqueue(
+                                    OpsDomainNotification(
+                                        clubId = ticket.clubId,
+                                        event = OpsNotificationEvent.SUPPORT_QUESTION_CREATED,
+                                        subjectId = ticket.id.toString(),
+                                        occurredAt = ticket.createdAt,
+                                    ),
+                                )
+                            }
                         }
                         call.respond(
                             HttpStatusCode.Created,
@@ -293,6 +298,9 @@ fun Application.supportRoutes(
                     }
 
                     is SupportServiceResult.Failure -> {
+                        if (result.error == SupportServiceError.CommandConflict) {
+                            return@post call.respondError(HttpStatusCode.Conflict, ErrorCodes.idempotency_conflict)
+                        }
                         if (result.error == SupportServiceError.TicketNotFound) {
                             return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.support_ticket_not_found)
                         }
@@ -363,12 +371,14 @@ fun Application.supportRoutes(
 
                 when (
                     val result =
-                        supportService.addGuestMessage(
-                            ticketId = ticketId,
-                            userId = userId,
-                            text = text,
-                            attachments = request.attachments,
-                        )
+                        call.withSupportGuestCommand(publishedCabinet != null) {
+                            supportService.addGuestMessage(
+                                ticketId = ticketId,
+                                userId = userId,
+                                text = text,
+                                attachments = request.attachments,
+                            )
+                        } ?: return@post
                 ) {
                     is SupportServiceResult.Success -> {
                         val message = result.value
@@ -851,8 +861,22 @@ private fun mapSupportStaffReadError(error: SupportServiceError): Pair<HttpStatu
         else -> HttpStatusCode.InternalServerError to ErrorCodes.internal_error
     }
 
+private suspend fun <T> ApplicationCall.withSupportGuestCommand(
+    published: Boolean,
+    execute: suspend () -> T,
+): T? {
+    val key = request.headers["Idempotency-Key"].takeIf { published } ?: return execute()
+    return if (Regex("[A-Za-z0-9._:-]{8,128}").matches(key)) {
+        withContext(SupportGuestCommand(key)) { execute() }
+    } else {
+        respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
+        null
+    }
+}
+
 private fun mapSupportError(error: SupportServiceError): Pair<HttpStatusCode, String> =
     when (error) {
+        SupportServiceError.CommandConflict -> HttpStatusCode.Conflict to ErrorCodes.idempotency_conflict
         SupportServiceError.PersistenceFailure -> HttpStatusCode.InternalServerError to ErrorCodes.internal_error
         SupportServiceError.InvalidState -> HttpStatusCode.Conflict to ErrorCodes.invalid_state
         SupportServiceError.TicketNotFound -> HttpStatusCode.NotFound to ErrorCodes.support_ticket_not_found

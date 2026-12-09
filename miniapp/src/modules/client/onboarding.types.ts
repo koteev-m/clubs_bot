@@ -44,6 +44,7 @@ export interface Club {
   permissions?: string[];
 }
 export interface ClubProfile {
+  staffNoticeCategories?: ('BOOKINGS' | 'SUPPORT')[];
   businessRole?: BusinessRole | null;
   promoterAssigned?: boolean;
   entranceAssigned?: boolean;

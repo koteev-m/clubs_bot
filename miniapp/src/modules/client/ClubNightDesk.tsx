@@ -85,6 +85,7 @@ type Draft = {
 type Props = {
   credential: string;
   profile: ClubProfile;
+  initialBooking?: { nightId: string; bookingId: string };
   reportDirty?: (dirty: boolean) => void;
   reportPending?: (pending: boolean) => void;
   reportBack?: (handler?: () => boolean) => void;
@@ -347,12 +348,13 @@ export default function ClubNightDesk(props: Props) {
 
 function NightDesk({
   credential, profile, reportDirty, reportPending, reportBack, openClub, openLayout, openCalendar, openManagement,
-  menu = [], financialReport, workspaceMemory,
+  menu = [], financialReport, workspaceMemory, initialBooking,
 }: Props) {
   const path = '/api/client/clubs/' + profile.id + '/operations';
   const scope = useClubRequestScope();
   const savedLocation = workspaceMemory?.get(profile.id);
   const [selectedNight, setSelectedNight] = useState(() => {
+    if (initialBooking) return initialBooking.nightId;
     const query = new URLSearchParams(window.location.search);
     const night = query.get('night');
     return query.get('screen') === 'club' && query.get('resource') === profile.id &&
@@ -373,7 +375,7 @@ function NightDesk({
   const [bookingDraft, setBookingDraft] = useState<BookingDraft>();
   const [findingTable, setFindingTable] = useState<'seat' | 'booking'>();
   const pickerOrigin = useRef<WorkspaceTab>('shift');
-  const [tab, setTab] = useState<WorkspaceTab>(savedLocation?.tab ?? 'shift');
+  const [tab, setTab] = useState<WorkspaceTab>(initialBooking ? 'bookings' : savedLocation?.tab ?? 'shift');
   const [statusFilter, setStatusFilter] = useState<TableStatus | undefined>(savedLocation?.status);
   const [tableId, setTableId] = useState(savedLocation?.tableId);
   const [tableMap, setTableMap] = useState(savedLocation?.tableMap ?? false);
@@ -386,7 +388,7 @@ function NightDesk({
   const content = useRef<HTMLDivElement>(null);
   const context = useRemote<{ clients: ClientSummary[] }>(credential, openClub ? '/api/client/context' : null);
   const clubs = context.data?.clients.flatMap((client) => client.clubs ?? []) ?? [];
-  const [bookingId, setBookingId] = useState(savedLocation?.bookingId);
+  const [bookingId, setBookingId] = useState(initialBooking?.bookingId ?? savedLocation?.bookingId);
   const storageKey = useRef<string>();
   const actor = useRef<string>();
   const running = useRef<AbortController>();
@@ -1266,6 +1268,8 @@ function NightDesk({
               )}
             </section>
           )}
+          {initialBooking && bookingId === initialBooking.bookingId && !view.bookings.some(({ id }) => id === bookingId) &&
+            <p role="status">Бронь недоступна в этой операционной ночи.</p>}
           {((tab === 'bookings' && !view.blocked) || bookingId) && (
             <BookingsList
               view={view}

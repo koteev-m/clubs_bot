@@ -51,6 +51,12 @@ fun Application.guestMusicRoutes(
                     respond(repository.catalogue(guestClub(), request.queryParameters["before"]?.let(::guestId)))
                 }
             }
+            get("/{item}") {
+                call.guestReply {
+                    requireGuestAccess(guestActor())
+                    respond(repository.publishedRelease(guestClub(), guestId(parameters["item"])))
+                }
+            }
             musicMedia(repository, assets, staff = false, requireGuestAccess)
             route("/staff") {
                 get {

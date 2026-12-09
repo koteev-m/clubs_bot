@@ -51,6 +51,8 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "104"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "105"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "106"))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "107"))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "108"))
                 assertEquals(0, migrateBookingRulesFixture(source, dialect))
                 assertEquals(
                     "1",

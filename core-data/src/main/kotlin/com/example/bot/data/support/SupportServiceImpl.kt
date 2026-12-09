@@ -44,6 +44,8 @@ class SupportServiceImpl(
             )
         } catch (error: CancellationException) {
             throw error
+        } catch (_: SupportGuestCommandConflict) {
+            SupportServiceResult.Failure(SupportServiceError.CommandConflict)
         } catch (_: PrivateSupportClubException) {
             SupportServiceResult.Failure(SupportServiceError.TicketNotFound)
         } catch (_: Exception) {
@@ -97,6 +99,8 @@ class SupportServiceImpl(
             }
         } catch (error: CancellationException) {
             throw error
+        } catch (_: SupportGuestCommandConflict) {
+            SupportServiceResult.Failure(SupportServiceError.CommandConflict)
         } catch (_: Exception) {
             SupportServiceResult.Failure(SupportServiceError.PersistenceFailure)
         }

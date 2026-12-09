@@ -17,7 +17,8 @@ const server = createServer(async (request, response) => {
     const start = url.searchParams.get('tgWebAppStartParam') ?? url.searchParams.get('startapp');
     file = resolve(
       (['client', 'platform-owner', 'cabinet', 'guest-cabinet', 'guest-cabinet-support'].includes(mode)
-        || /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbq]_[a-z0-9-]{1,36}|_i_[0-9a-f]{32})?)$/.test(start ?? ''))
+        || /^wn_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(start ?? '')
+        || /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbqerm]_[a-z0-9-]{1,36}|_[is]_[0-9a-f]{32})?)$/.test(start ?? ''))
         ? dist
         : legacy,
       'index.html',

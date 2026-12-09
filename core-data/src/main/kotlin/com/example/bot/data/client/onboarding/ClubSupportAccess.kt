@@ -89,7 +89,11 @@ internal class ClubSupportAccess(
         if (target !in supportRoles || target !in roles) fail("not_found")
         if (assignment.long("user_id") == session.userId) fail("not_found")
         if (session.isBusinessOwner(client, assignment.long("user_id"))) fail("not_found")
+        val wasGranted = code in permissions(id)
         changeGrant(id, code, enabled)
+        if (wasGranted && !enabled && code == "support.view") {
+            sql.clearStaffNoticePreference(club, assignment.long("user_id"), StaffNoticeCategory.SUPPORT)
+        }
         session.audit(
             "client.club.support." + if (enabled) "grant" else "revoke",
             client,

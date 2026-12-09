@@ -138,6 +138,7 @@ internal fun GuestCabinetSession.cancelBooking(id: UUID): JsonObject {
         )
     if (updated != 1) fail("invalid_state")
     sql.enqueueGuestBookingNotice(id, clubId, GuestBookingNoticeKind.CANCELLED, now)
+    sql.enqueueStaffBookingNotice(id, clubId, StaffNoticeKind.CANCELLED, now)
     return bookingView(id)
 }
 

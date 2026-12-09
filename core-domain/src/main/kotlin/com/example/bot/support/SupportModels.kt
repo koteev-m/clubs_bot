@@ -3,37 +3,46 @@ package com.example.bot.support
 import java.time.Instant
 import java.util.UUID
 
-enum class TicketTopic(val wire: String) {
+enum class TicketTopic(
+    val wire: String,
+) {
     ADDRESS("address"),
     DRESSCODE("dresscode"),
     BOOKING("booking"),
     INVITE("invite"),
     LOST_FOUND("lost_found"),
     COMPLAINT("complaint"),
-    OTHER("other");
+    OTHER("other"),
+    ;
 
     companion object {
         fun fromWire(value: String): TicketTopic? = entries.firstOrNull { it.wire == value }
     }
 }
 
-enum class TicketStatus(val wire: String) {
+enum class TicketStatus(
+    val wire: String,
+) {
     NEW("new"),
     OPENED("opened"),
     IN_PROGRESS("in_progress"),
     ANSWERED("answered"),
     RESOLVED("resolved"),
-    CLOSED("closed");
+    CLOSED("closed"),
+    ;
 
     companion object {
         fun fromWire(value: String): TicketStatus? = entries.firstOrNull { it.wire == value }
     }
 }
 
-enum class TicketSenderType(val wire: String) {
+enum class TicketSenderType(
+    val wire: String,
+) {
     GUEST("guest"),
     AGENT("agent"),
-    SYSTEM("system");
+    SYSTEM("system"),
+    ;
 
     companion object {
         fun fromWire(value: String): TicketSenderType? = entries.firstOrNull { it.wire == value }
@@ -97,6 +106,7 @@ data class TicketMessage(
 data class TicketWithMessage(
     val ticket: Ticket,
     val initialMessage: TicketMessage,
+    val replayed: Boolean = false,
 )
 
 data class SupportReplyResult(
@@ -176,21 +186,31 @@ fun interface SupportReplyDeliveryService {
 }
 
 sealed interface SupportServiceError {
+    data object CommandConflict : SupportServiceError
+
     data object PersistenceFailure : SupportServiceError
 
     data object InvalidState : SupportServiceError
 
     data object TicketNotFound : SupportServiceError
+
     data object TicketForbidden : SupportServiceError
+
     data object TicketClosed : SupportServiceError
+
     data object RatingNotAllowed : SupportServiceError
+
     data object RatingAlreadySet : SupportServiceError
 }
 
 sealed interface SupportServiceResult<out T> {
-    data class Success<T>(val value: T) : SupportServiceResult<T>
+    data class Success<T>(
+        val value: T,
+    ) : SupportServiceResult<T>
 
-    data class Failure(val error: SupportServiceError) : SupportServiceResult<Nothing>
+    data class Failure(
+        val error: SupportServiceError,
+    ) : SupportServiceResult<Nothing>
 }
 
 interface SupportService : SupportLifecycleService {
@@ -204,9 +224,7 @@ interface SupportService : SupportLifecycleService {
         attachments: String?,
     ): SupportServiceResult<TicketWithMessage>
 
-    suspend fun listMyTickets(
-        userId: Long,
-    ): List<TicketSummary>
+    suspend fun listMyTickets(userId: Long): List<TicketSummary>
 
     suspend fun getMyTicket(
         ticketId: Long,
@@ -249,9 +267,7 @@ interface SupportService : SupportLifecycleService {
         rating: Int,
     ): SupportServiceResult<Ticket>
 
-    suspend fun getTicket(
-        ticketId: Long,
-    ): Ticket?
+    suspend fun getTicket(ticketId: Long): Ticket?
 }
 
 interface StaffSupportReadService {

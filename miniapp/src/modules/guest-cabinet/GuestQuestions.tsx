@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { commandKey } from '../../shared/api/commandKey';
 import { ChevronLeft } from 'lucide-react';
 import {
   ticketTopicLabels, ticketTopics, ticketStatusLabels, type TicketTopic, type TicketStatus,
@@ -29,6 +30,7 @@ export function GuestQuestions({
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
+  const pending = useRef<{ request: string; key: string }>();
   const root = `${supportRoot}/${club}/tickets`;
   const prefix = !ticket && context ? context + '\n\n' : '';
   useEffect(() => {
@@ -51,16 +53,20 @@ export function GuestQuestions({
     busy.current = true;
     setSaving(true);
     setError('');
+    const path = ticket ? `${root}/${ticket}/messages` : root;
+    const data = ticket ? { text } : { clubId: Number(club), topic, text: prefix + text };
+    const signature = JSON.stringify({ path, data });
+    if (pending.current?.request !== signature) pending.current = { request: signature, key: commandKey() };
+    const key = pending.current.key;
     try {
       if (ticket) {
-        await request(`${root}/${ticket}/messages`, { method: 'POST', data: { text } });
+        await request(path, { method: 'POST', data, key });
         setRevision((value) => value + 1);
       } else {
-        const created = await request<SupportTicketResponse>(root, {
-          method: 'POST', data: { clubId: Number(club), topic, text: prefix + text },
-        });
+        const created = await request<SupportTicketResponse>(path, { method: 'POST', data, key });
         open(String(created.id));
       }
+      pending.current = undefined;
       setText('');
     } catch (error) {
       setError(guestError(error));

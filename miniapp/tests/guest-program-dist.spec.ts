@@ -910,3 +910,136 @@ test('chat fallback opens only the current invitation QR', async ({ page }) => {
   await expect(page.getByText('Отозвано', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Показать QR для входа' })).toHaveCount(0);
 });
+
+for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'light' }]) {
+  test(`club news guest consent and deep links at ${variant.width}`, async ({ page }) => {
+    await page.setViewportSize({ width: variant.width, height: 820 });
+    await page.addInitScript((theme) => localStorage.setItem('clubs.guest.1.11.theme', theme), variant.theme);
+    const news = '/api/guest-club-news/clubs/1';
+    const album = '4f7d8b5a-7821-4501-bbfd-ad22d542428d';
+    await page.addInitScript(() => {
+      const original = Intl.DateTimeFormat.prototype.resolvedOptions;
+      Intl.DateTimeFormat.prototype.resolvedOptions = function () {
+        return { ...original.call(this), timeZone: 'America/Los_Angeles' };
+      };
+    });
+    let stored = { version: '0', topics: [] as string[], quietStart: null, quietEnd: null };
+    const event = { ...night, businessDate: night.date, cutoffAt: night.endsAt };
+    await page.route('**/api/**', (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path === news) {
+        if (req.method() === 'PUT') {
+          const input = req.postDataJSON();
+          const { quietMode, version, topics, quietStart, quietEnd } = input;
+          const keys = topics.length ? ['quietEnd', 'quietMode', 'quietStart', 'topics', 'version'] :
+            ['quietEnd', 'quietStart', 'topics', 'version'];
+          expect(Object.keys(input).sort()).toEqual(keys);
+          if (topics.length) expect(quietMode).toBe(quietStart == null ? 'NONE' : 'WINDOW');
+          expect(version).toBe(stored.version);
+          stored = { version: String(Number(version) + 1), topics, quietStart, quietEnd };
+        }
+        return route.fulfill({ json: stored });
+      }
+      if (path === published) return route.fulfill({ json: {
+        clubId: '1', name: club, guestId: '11', guestName: 'Анна', timezone: night.timezone,
+        nights: [event], bookings: [], holdMinutes: 5, supportReady: false,
+      } });
+      if (path === published + '/entry') return route.fulfill({ json: { clubs: [{ id: '1', name: club }] } });
+      if (path === published + '/clubs/1/nights/18') return route.fulfill({ json: { night: event, halls: [] } });
+      if (path === published + '/clubs/1/photo-reports/' + album) return route.fulfill({ json: {
+        report: { id: album, title: 'Альбом вечеринки', eventDate: night.date, photoCount: 1, published: true }, photos: [],
+      } });
+      if (path === music + '/22') return route.fulfill({ json: { ...track, hasAudio: false, hasCover: false } });
+      return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    });
+    const launch = (start?: string) => new URLSearchParams({
+      tgWebAppData: start ? new URLSearchParams({ start_param: start, hash: 'fixture' }).toString() : 'synthetic',
+      tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+      ...(start ? { tgWebAppStartParam: start } : {}),
+    });
+    await page.goto('/app?mode=guest-cabinet&club=1#' + launch());
+    await page.getByRole('button', { name: 'Профиль', exact: true }).click();
+    await page.getByRole('button', { name: 'Новости клуба', exact: true }).click();
+    await page.getByLabel('Мероприятия и афиши').check();
+    await expect(page.getByRole('button', { name: 'Сохранить подписки' })).toBeDisabled();
+    await expect(page.getByText('Тихие часы указаны по времени клуба')).toBeVisible();
+    await expect(page.getByLabel('Часовой пояс', { exact: true })).toHaveCount(0);
+    await page.getByLabel('Тихие часы', { exact: true }).check();
+    await page.getByRole('button', { name: 'Сохранить подписки' }).click();
+    await expect(page.getByText('Подписки сохранены.')).toBeVisible();
+    expect(stored.quietStart).toBe(1380);
+    await expect(page.getByText('23:00–09:00')).toBeVisible();
+    await page.getByRole('button', { name: 'К профилю' }).click();
+    await page.getByRole('button', { name: 'Новости клуба', exact: true }).click();
+    await expect(page.getByLabel('Мероприятия и афиши')).toBeChecked();
+    await expect(page.getByText('23:00–09:00')).toBeVisible();
+    expect(await page.locator('.gc-news-settings').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await screenshot(page, 'news-guest-' + variant.theme);
+    await page.getByRole('button', { name: 'Отключить все новости клуба' }).click();
+    await expect(page.getByText('Новости клуба отключены.')).toBeVisible();
+    await page.getByLabel('Музыкальные релизы').check();
+    await page.getByLabel('Без тихих часов', { exact: true }).check();
+    await page.getByRole('button', { name: 'Сохранить подписки' }).click();
+    await expect(page.getByText('Подписки сохранены.')).toBeVisible();
+    expect(stored.quietStart).toBeNull();
+
+    for (const [start, title] of [[`gc_1_e_18`, 'Глубокий звук'], [`gc_1_r_${album}`, 'Альбом вечеринки'], ['gc_1_m_22', 'DJ Severn']]) {
+      await page.goto('about:blank');
+      await page.goto('/app?mode=cabinet#' + launch(start));
+      await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
+    }
+  });
+}
+
+test('club news manager previews, confirms and reads delivery at 320 px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 840 });
+  const credential = new URLSearchParams({
+    user: JSON.stringify({ id: 880011, first_name: 'Ирина' }), auth_date: '1', hash: 'fixture',
+  }).toString();
+  const path = '/api/client/clubs/1/news';
+  const id = 'efdf530d-4b61-44a9-888f-3792a97eec29';
+  const profile = {
+    id: '1', clientId: '7', clientName: 'Тестовое заведение', name: club, timezone: night.timezone,
+    businessRole: 'CLUB_MANAGER', permissions: ['client.club.read', 'client.club.operations.read'], availableActions: [],
+    guestLink: 'https://t.me/synthetic_bot?startapp=gc_1',
+  };
+  let confirmations = 0;
+  const receipt = (sent: number) => ({ id, total: 3, statuses: {
+    QUEUED: 3 - sent, SENDING: 0, SENT: sent, FAILED: 0, UNKNOWN: 0, SKIPPED: 0,
+  } });
+  await page.route('**/api/**', (route) => {
+    const req = route.request();
+    const pathname = new URL(req.url()).pathname;
+    switch (pathname) {
+      case '/api/client/clubs/1/profile': return route.fulfill({ json: profile });
+      case '/api/client/clubs/1/operations': return route.fulfill({ json: { clubId: '1', clientId: '7', blocked: 'no_current_night' } });
+      case path + '/EVENTS': return route.fulfill({ json: { items: [{ id: '18', title: night.title }] } });
+      case path + '/preview':
+        expect(req.postDataJSON()).toEqual({ topic: 'EVENTS', material: '18' });
+        return route.fulfill({ json: { id, topic: 'EVENTS', club, text: 'Клуб\nМероприятие: Глубокий звук', audience: 3 } });
+      case path + '/confirm':
+        confirmations++;
+        expect(req.postDataJSON()).toEqual({ id });
+        return route.fulfill({ json: receipt(0) });
+      case path + '/receipt/' + id: return route.fulfill({ json: receipt(2) });
+      default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    }
+  });
+  const launch = new URLSearchParams({ tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
+  await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
+  await page.getByRole('button', { name: /Новости клуба/ }).click();
+  await page.getByLabel('Опубликованный материал').selectOption('18');
+  await page.getByRole('button', { name: 'Предпросмотр' }).click();
+  await expect(page.getByText('Подписчиков на момент предпросмотра: 3')).toBeVisible();
+  expect(confirmations).toBe(0);
+  await screenshot(page, 'news-staff-preview');
+  await page.getByLabel('Подтверждаю отправку уведомления').check();
+  await page.getByRole('button', { name: 'Подтвердить постановку в очередь' }).click();
+  await expect(page.getByText(/Ожидают: 3/)).toBeVisible();
+  await page.getByRole('button', { name: 'Обновить статус доставки' }).click();
+  await expect(page.getByText(/Принято Telegram: 2/)).toBeVisible();
+  await page.getByText(/Принято Telegram: 2/).scrollIntoViewIfNeeded();
+  await screenshot(page, 'news-manager-status');
+  expect(confirmations).toBe(1);
+});

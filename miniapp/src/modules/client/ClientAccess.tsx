@@ -7,6 +7,7 @@ import NewClub, { blankNewVenue } from './NewClub';
 import { authorityLost, bindClientSession, endWorkingSession, trackWorkingActivity } from './onboarding.api';
 import ClubProfile from './ClubProfile';
 import ClubCabinet from './ClubCabinet';
+import StaffNoticeLink from './StaffNoticeLink';
 import type { WorkspaceLocation } from './ClubNightWorkspaceViews';
 import ClubDepositSettings from './ClubDepositSettings';
 import ClubFinancialReportAccess from './ClubFinancialReportAccess';
@@ -159,12 +160,16 @@ const settingsSections = new Set<Screen['type']>([
 
 export default function ClientAccess({
   initialToken,
+  initialStaffNotice,
+  onStaffNoticeClosed,
   initialClients,
   workspaceMemory,
   invitationKind,
   onTokenConsumed,
 }: {
   initialToken: string | null;
+  initialStaffNotice?: string;
+  onStaffNoticeClosed?: () => void;
   initialClients?: ClientSummary[];
   workspaceMemory?: Map<string, WorkspaceLocation>;
   invitationKind?: InvitationKind | null;
@@ -184,6 +189,7 @@ export default function ClientAccess({
   }, []);
   const credential = initData || lastCredential.current;
   const previousInitData = useRef(initData);
+  const [activeNotice, setActiveNotice] = useState(initialStaffNotice);
   useLayoutEffect(() => {
     if (credential && typeof isCredentialCurrent === 'function') {
       return bindClientSession(credential, () => isCredentialCurrent(credential));
@@ -228,7 +234,15 @@ export default function ClientAccess({
       </div>}
       <div hidden={!initData}>
         <FilePickerSession.Provider value={{ ready: Boolean(initData), isCurrent: () => isCredentialCurrent(credential) }}>
-          <ClientWorkspace
+          {activeNotice ? <StaffNoticeLink
+            key={credential + ':' + activeNotice}
+            credential={credential}
+            notice={activeNotice}
+            back={() => {
+              setActiveNotice(undefined);
+              onStaffNoticeClosed?.();
+            }}
+          /> : <ClientWorkspace
             key={credential}
             credential={credential}
             initialToken={initialToken}
@@ -236,7 +250,7 @@ export default function ClientAccess({
             workspaceMemory={workspaceMemory}
             invitationKind={invitationKind}
             onTokenConsumed={onTokenConsumed}
-          />
+          />}
         </FilePickerSession.Provider>
       </div>
     </>
