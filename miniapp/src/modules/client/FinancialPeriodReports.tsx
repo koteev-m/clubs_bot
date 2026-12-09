@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { isFinancialReportDenial, OnboardingError } from './onboarding.api';
 import { useRemote } from './onboarding.hooks';
 import { RemoteState } from './OnboardingShared';
+import ReportExportButton from './ReportExportButton';
 import InterimFinanceHistory, {
   type InterimFinanceEntry,
 } from './InterimFinanceHistory';
@@ -19,6 +20,7 @@ type Amounts = {
 };
 type Shift = Amounts & { id: string; businessDate: string; closedAt: string };
 type PeriodReport = {
+  exportVersion?: string;
   clubId: string;
   from: string;
   to: string;
@@ -36,6 +38,7 @@ type PeriodReport = {
   }[];
 };
 type ShiftDetail = {
+  exportVersion?: string;
   clubId: string;
   report: Shift;
   interimReports?: InterimFinanceEntry[];
@@ -243,6 +246,9 @@ export default function FinancialPeriodReports({
               <p className="po-muted">
                 {displayDate(view.from)} – {displayDate(view.to)}
               </p>
+              <ReportExportButton credential={credential} path={path + '/export'} filters={query}
+                version={view.exportVersion} filename={'finance-period-' + clubId + '.csv'} refresh={remote.refresh}
+                description="В CSV войдут итоги закрытых смен и отдельные промежуточные срезы открытых смен." />
               {!!view.openReports?.length && (
                 <div className="period-finance-block">
                   <h3>Открытые смены</h3>
@@ -392,6 +398,9 @@ function ClosedShiftDetail({
       {view && (
         <>
           <h2>Смена {displayDate(view.report.businessDate)}</h2>
+          <ReportExportButton credential={credential} path={path + '/export'} version={view.exportVersion}
+            filename={'finance-shift-' + clubId + '.csv'} refresh={remote.refresh}
+            description="В CSV войдут исходные итоги, актуальные суммы, статьи и накопительные срезы смены." />
           <p className="po-muted">
             Закрыта{' '}
             {new Intl.DateTimeFormat('ru-RU', {

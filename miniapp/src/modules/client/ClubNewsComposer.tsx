@@ -4,15 +4,17 @@ import { onboardingRequest } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { clubNewsTopics, type NewsTopic } from '../../shared/clubNews';
 
+export type MusicNewsTarget = { id: string; title: string; revision: string };
+
 type Material = { id: string; title: string };
 type Receipt = { id: string; total: number; statuses: Record<'QUEUED' | 'SENDING' | 'SENT' | 'FAILED' | 'UNKNOWN' | 'SKIPPED', number> };
 type Preview = { id: string; club: string; topic: NewsTopic; text: string; audience: number; expiresAt: string };
 
-export function ClubNewsComposer({ credential, club, back, reportPending }: {
-  credential: string; club: string; back: () => void; reportPending: (value: boolean) => void;
+export function ClubNewsComposer({ credential, club, back, reportPending, music, embedded = false }: {
+  credential: string; club: string; back: () => void; reportPending: (value: boolean) => void; music?: MusicNewsTarget; embedded?: boolean;
 }) {
-  const [topic, setTopic] = useState<NewsTopic>('EVENTS');
-  const [material, pick] = useState('');
+  const [topic, setTopic] = useState<NewsTopic>(music ? 'MUSIC' : 'EVENTS');
+  const [material, pick] = useState(music?.id ?? '');
   const [preview, setPreview] = useState<Preview>();
   const [approval, approve] = useState(false);
   const [receipt, setReceipt] = useState<Receipt>();
@@ -22,6 +24,8 @@ export function ClubNewsComposer({ credential, club, back, reportPending }: {
   const prepare = useCommand<Preview>(credential);
   const confirm = useCommand<Receipt>(credential);
   const pending = prepare.blocked || confirm.blocked;
+  const targeted = music && topic === 'MUSIC' && material === music.id ? music : undefined;
+  const options = catalog.data?.items ?? [];
 
   useEffect(() => {
     reportPending(pending);
@@ -40,7 +44,7 @@ export function ClubNewsComposer({ credential, club, back, reportPending }: {
     } catch { setStatusError(true); }
   }
 
-  return <Shell title="Новости клуба" back={back} backDisabled={pending}>
+  const content = <>
     <section className="po-card ob-card">
       <h2>Уведомление о публикации</h2>
       <label className="ob-field">Тема
@@ -49,17 +53,20 @@ export function ClubNewsComposer({ credential, club, back, reportPending }: {
         }}>{clubNewsTopics.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
       </label>
       <RemoteState {...catalog} />
-      {catalog.data && <label className="ob-field">Опубликованный материал
+      {(catalog.data || targeted) && <label className="ob-field">Опубликованный материал
         <select value={material} disabled={pending} onChange={event => { pick(event.target.value); reset(); }}>
           <option value="">Выберите материал</option>
-          {catalog.data.items.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
+          {targeted && !options.some(item => item.id === targeted.id) && <option value={targeted.id}>{targeted.title}</option>}
+          {options.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
         </select>
       </label>}
-      {catalog.data?.items.length === 0 && <p>В этой теме пока нет опубликованных материалов.</p>}
-      <button type="button" className="ob-button" disabled={!material || pending || !catalog.data?.items.some(i => i.id === material)}
+      {!targeted && catalog.data?.items.length === 0 && <p>В этой теме пока нет опубликованных материалов.</p>}
+      <button type="button" className="ob-button" disabled={!material || pending || (!targeted && !options.some(i => i.id === material))}
         onClick={() => {
           reset();
-          prepare.run(path + '/preview', { topic, material }, setPreview);
+          prepare.run(path + '/preview', {
+            topic, material, ...(targeted ? { expectedMusicRevision: targeted.revision } : {}),
+          }, setPreview);
         }}>Предпросмотр</button>
       <CommandState command={{ ...prepare, success: false }} />
     </section>
@@ -86,5 +93,6 @@ export function ClubNewsComposer({ credential, club, back, reportPending }: {
         {statusError && <p role="alert">Не удалось обновить статус доставки.</p>}
       </div>}
     </section>}
-  </Shell>;
+  </>;
+  return embedded ? content : <Shell title="Новости клуба" back={back} backDisabled={pending}>{content}</Shell>;
 }

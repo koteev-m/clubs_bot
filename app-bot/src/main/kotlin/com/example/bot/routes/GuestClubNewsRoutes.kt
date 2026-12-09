@@ -52,7 +52,8 @@ internal fun Application.guestClubNewsRoutes(
             post("/preview") {
                 call.guestReply {
                     val body = guestBody<PreviewBody>()
-                    respond(news.preview(guestActor(), guestClub(), newsTopic(body.topic), body.material))
+                    val revision = body.expectedMusicRevision?.let(::guestId)
+                    respond(news.preview(guestActor(), guestClub(), newsTopic(body.topic), body.material, revision))
                 }
             }
             get("/receipt/{id}") {
@@ -96,6 +97,7 @@ private data class PreferenceBody(
 private data class PreviewBody(
     val topic: String,
     val material: String,
+    val expectedMusicRevision: String? = null,
 )
 
 @Serializable

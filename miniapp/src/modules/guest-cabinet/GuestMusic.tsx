@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Disc3, Play } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Disc3, Heart, Play } from 'lucide-react';
 import { guestApi, guestError } from './guest-api';
 import { GuestMusicPlayer } from './GuestMusicPlayer';
 import './GuestMusic.css';
@@ -8,7 +8,7 @@ export type MusicContext = { credential: string; clubId: string };
 export interface Release {
   id: string; revision: string; title: string; artist: string; type: 'SET' | 'TRACK';
   nightDate: string | null; nightTitle: string | null; published: boolean;
-  hasCover: boolean; hasAudio: boolean;
+  hasCover: boolean; hasAudio: boolean; favourite?: boolean;
 }
 export interface ReleasePage { items: Release[]; next: string | null }
 export interface MusicWorkspace {
@@ -87,28 +87,99 @@ function GuestMusicCatalogue({ clubId, itemId, credential, request, enabled = tr
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const [attempt, retry] = useState(0);
+  const [favourites, setFavourites] = useState(false);
+  const [saving, setSaving] = useState('');
+  const [writeError, setWriteError] = useState('');
+  const write = useRef<AbortController>();
+  const currentRead = useRef<AbortController>();
   const base = musicPath(clubId);
+  useEffect(() => () => {
+    write.current?.abort();
+    write.current = undefined;
+  }, [enabled]);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
+    currentRead.current = controller;
     setError(''); setBusy(true);
     const read = itemId
       ? load<Release>(base + '/' + itemId, { signal: controller.signal }).then(item => ({ items: [item], next: null }))
-      : load<ReleasePage>(base + (before ? '?before=' + before : ''), { signal: controller.signal });
+      : load<ReleasePage>(base + (favourites ? '/favourites' : '') + (before ? '?before=' + before : ''),
+        { signal: controller.signal });
     void read.then(page => {
       if (controller.signal.aborted) return;
       setItems(old => before ? [...old, ...page.items.filter(item => !old.some(it => it.id === item.id))] : page.items);
       setNext(page.next);
-    }).catch(reason => { if (!controller.signal.aborted) setError(guestError(reason)); })
+    }).catch(reason => {
+      if (!controller.signal.aborted) { setItems([]); select(''); setError(guestError(reason)); }
+    })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [base, before, enabled, itemId, load, attempt]);
+  }, [base, before, enabled, favourites, itemId, load, attempt]);
+
+  function reload() {
+    currentRead.current?.abort();
+    setBefore(null); setNext(null); setBusy(true); retry(n => n + 1);
+  }
+
+  function changeView(only: boolean) {
+    if (favourites === only || write.current) return;
+    setFavourites(only); setItems([]); select(''); setWriteError(''); reload();
+  }
+
+  async function changeFavourite(item: Release) {
+    if (busy || write.current || !enabled) return;
+    const controller = new AbortController();
+    write.current = controller;
+    setSaving(item.id);
+    setWriteError('');
+    try {
+      const result = await load<{ favourite: boolean }>(base + '/' + item.id + '/favourite', {
+        method: 'PUT', data: { saved: !item.favourite }, signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (typeof result.favourite !== 'boolean') throw new Error('Missing confirmed state');
+      setItems(old => old.flatMap(value => value.id !== item.id ? [value] :
+        (favourites && !result.favourite ? [] : [{ ...value, favourite: result.favourite }])));
+      if (favourites && !result.favourite && selected === item.id) select('');
+    } catch {
+      if (!controller.signal.aborted) {
+        setWriteError('Изменение не подтверждено. Обновите список, чтобы проверить избранное.');
+        setItems([]); select('');
+      }
+    } finally {
+      if (write.current === controller) write.current = undefined;
+      if (!controller.signal.aborted) setSaving('');
+    }
+  }
+  const blocked = Boolean(saving) && Boolean(write.current);
+
   return <section className="gc-music" aria-label="Музыка клуба">
+    {!itemId && <nav className="gc-music-tabs" aria-label="Раздел музыки">
+      <button type="button" className="gc-secondary" aria-pressed={!favourites} disabled={blocked}
+        onClick={() => changeView(false)}>Релизы клуба</button>
+      <button type="button" className="gc-secondary" aria-pressed={favourites} disabled={blocked}
+        onClick={() => changeView(true)}>Избранное</button>
+    </nav>}
     {enabled && items.map(item => <ReleaseCard key={item.id} item={item} base={base} credential={credential}
-      selected={selected === item.id} listen={() => select(item.id)} />)}
+      selected={selected === item.id} listen={() => select(item.id)}>
+      {item.hasAudio && typeof item.favourite === 'boolean' && <button type="button" className="gc-secondary gc-music-favourite"
+        aria-pressed={item.favourite} disabled={busy || blocked}
+        onClick={() => void changeFavourite(item)}>
+        <Heart size={18} fill={item.favourite ? 'currentColor' : 'none'} aria-hidden="true" />
+        {blocked && saving === item.id ? 'Сохраняем…' : item.favourite ? 'Убрать из избранного' : 'В избранное'}
+      </button>}
+    </ReleaseCard>)}
     {busy && <p role="status">Загружаем музыку…</p>}
-    {!busy && !error && !items.length && <p className="gc-card">У клуба пока нет опубликованных треков и DJ-сетов.</p>}
-    {error && <div className="gc-card" role="alert">{error} <button className="gc-link" onClick={() => retry(n => n + 1)}>Повторить</button></div>}
-    {!busy && !error && next && <button className="gc-secondary" onClick={() => setBefore(next)}>Показать ещё</button>}
+    {!busy && !error && !writeError && !items.length && <p className="gc-card">
+      {favourites ? 'В избранном пока нет треков и DJ-сетов.' : 'У клуба пока нет опубликованных треков и DJ-сетов.'}
+    </p>}
+    {error && <div className="gc-card" role="alert">{error} <button className="gc-link" onClick={reload}>Повторить</button></div>}
+    {writeError && <div className="gc-card" role="alert">{writeError} <button className="gc-link" onClick={() => {
+      setWriteError(''); reload();
+    }}>Обновить</button></div>}
+    {!busy && !blocked && !error && !writeError && next && <button className="gc-secondary" onClick={() => {
+      setBusy(true); setBefore(next);
+    }}>Показать ещё</button>}
   </section>;
 }

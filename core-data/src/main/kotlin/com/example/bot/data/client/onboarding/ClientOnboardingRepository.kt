@@ -128,6 +128,13 @@ class OnboardingFailure(
 ) : RuntimeException(code)
 
 interface ClientOnboardingRepository {
+    suspend fun exportReport(
+        actor: OnboardingActor,
+        clubId: Long,
+        kind: ClubExportKind,
+        body: JsonObject,
+    ): ClubExportFile
+
     suspend fun read(
         actor: OnboardingActor,
         operation: OnboardingRead,

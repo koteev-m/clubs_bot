@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GuestMusic, type Release } from './GuestMusic';
 import { GuestMusicStaff } from './GuestMusicStaff';
@@ -65,4 +65,48 @@ it('a publication-only employee approves the displayed revision and cannot uploa
   expect(request).toHaveBeenCalledWith(base + '/staff/12/publication', {
     method: 'POST', data: { publish: true, rightsConfirmed: true, revision: '3' },
   });
+});
+
+it('reads persisted favourites after a lost write response without replaying the write', async () => {
+  request.mockResolvedValueOnce({ items: [{ ...item, favourite: false }], next: null })
+    .mockRejectedValueOnce(new Error('response lost'))
+    .mockResolvedValueOnce({ items: [{ ...item, favourite: true }], next: null })
+    .mockResolvedValueOnce({ items: [{ ...item, favourite: true }], next: null })
+    .mockResolvedValueOnce({ favourite: false });
+  render(<GuestMusic credential={credential} clubId="7" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'В избранное' }));
+  await screen.findByText(/Изменение не подтверждено/);
+  expect(screen.queryByRole('button', { name: 'Убрать из избранного' })).toBeNull();
+  expect(request.mock.calls.filter(([, options]) => options.method === 'PUT')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
+  await screen.findByRole('button', { name: 'Убрать из избранного' });
+  fireEvent.click(screen.getByRole('button', { name: /^Избранное$/ }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(base + '/favourites', expect.anything()));
+  fireEvent.click(await screen.findByRole('button', { name: 'Убрать из избранного' }));
+  await screen.findByText(/В избранном пока нет/);
+});
+
+it('discards delayed favourites and mutations after the account or club changes', async () => {
+  let late: (result: unknown) => void = () => {};
+  request.mockResolvedValueOnce({ items: [{ ...item, favourite: false }], next: null })
+    .mockImplementationOnce(() => new Promise(resolve => { late = resolve; }))
+    .mockResolvedValueOnce({ items: [], next: null });
+  const view = render(<GuestMusic credential={credential} clubId="7" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'В избранное' }));
+  view.rerender(<GuestMusic credential="another-account" clubId="8" />);
+  await screen.findByText(/пока нет опубликованных/);
+  await act(async () => late({ favourite: true }));
+  expect(screen.queryByText(item.title)).toBeNull();
+});
+
+it('discards a catalogue response from a tab the guest already left', async () => {
+  let late: (result: unknown) => void = () => {};
+  request.mockImplementationOnce(() => new Promise(resolve => { late = resolve; }))
+    .mockResolvedValueOnce({ items: [], next: null });
+  render(<GuestMusic credential={credential} clubId="7" />);
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole('button', { name: /^Избранное$/ }));
+  await screen.findByText(/В избранном пока нет/);
+  await act(async () => late({ items: [{ ...item, favourite: false }], next: null }));
+  expect(screen.queryByText(item.title)).toBeNull();
 });

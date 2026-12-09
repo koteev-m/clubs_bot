@@ -96,10 +96,12 @@ class GuestClubNews(
         club: Long,
         topic: GuestNewsTopic,
         materialId: String,
+        expectedMusicRevision: Long? = null,
     ): JsonObject =
         transaction {
             val scope = requireManager(actor, club, topic)
             val item = content(scope.club).find(topic, materialId) ?: fail("not_found")
+            if (expectedMusicRevision != null && expectedMusicRevision != item.musicRevision) fail("version_conflict")
             val preview = UUID.randomUUID()
             val name = checkNotNull(scope.club["name"])
             sql.update(

@@ -155,19 +155,16 @@ class JdbcClientOnboardingRepository(
                     OnboardingRead.CLUB_DEPOSIT_CONFIG_GET ->
                         ClubDepositConfiguration(session, required(resourceId)).get(includeInactive = true)
                     OnboardingRead.CLUB_OPERATING_REPORTS ->
-                        ClubOperationalReports(
-                            session,
-                            required(resourceId),
-                        ).operations(body)
+                        ClubExportKind.OPERATIONS.preview(session, required(resourceId), body)
                     OnboardingRead.CLUB_FINANCIAL_REPORTS ->
                         ClubOperationalReports(
                             session,
                             required(resourceId),
                         ).financial()
                     OnboardingRead.CLUB_FINANCIAL_REPORT_PERIOD ->
-                        ClubFinancialPeriodReports(session, required(resourceId)).period(body)
+                        ClubExportKind.FINANCE_PERIOD.preview(session, required(resourceId), body)
                     OnboardingRead.CLUB_CLOSED_SHIFT_REPORT ->
-                        ClubFinancialPeriodReports(session, required(resourceId)).detail(body.id("reportId"))
+                        ClubExportKind.FINANCE_SHIFT.preview(session, required(resourceId), body)
                     OnboardingRead.CLOSED_CORRECTION_ACCESS_GET ->
                         ClubReportAccess(session, required(resourceId), corrections = true).list()
                     OnboardingRead.CLUB_FINANCIAL_SHIFT ->
@@ -177,6 +174,28 @@ class JdbcClientOnboardingRepository(
                     OnboardingRead.PLATFORM_APPLICATION_SEARCH -> applications.search(null, platform = true, body)
                     OnboardingRead.PLATFORM_APPLICATION_GET -> applications.get(required(resourceId), platform = true)
                 }
+            }
+        }
+
+    override suspend fun exportReport(
+        actor: OnboardingActor,
+        clubId: Long,
+        kind: ClubExportKind,
+        body: JsonObject,
+    ): ClubExportFile =
+        withContext(dispatcher) {
+            validateActor(actor)
+            transaction(
+                readOnly = false,
+                beforeCommit = {
+                    if (it.usedTargetIdentity || actor.workSession != null) {
+                        it.requireWorkingIdentity(actor, clock.instant())
+                    }
+                },
+            ) { sql ->
+                val session =
+                    OnboardingSession(sql, actor, sql.user(actor.telegramUserId)?.long("id"), configuredOwnerId, clock)
+                kind.export(session, clubId, body)
             }
         }
 

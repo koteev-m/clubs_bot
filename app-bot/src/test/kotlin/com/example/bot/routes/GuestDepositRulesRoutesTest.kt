@@ -251,6 +251,7 @@ open class GuestDepositRulesRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "106"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "107"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "108"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "109"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             assertEquals(amount, source.scalar(historical))
             source.connection.use { connection ->

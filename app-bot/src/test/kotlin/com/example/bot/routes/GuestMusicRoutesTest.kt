@@ -1,8 +1,11 @@
 package com.example.bot.routes
 
 import com.example.bot.data.client.JdbcClientContextRepository
+import com.example.bot.data.client.onboarding.GuestClubNews
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
+import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
+import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.music.GuestMusicRepository
 import com.example.bot.data.music.MusicAssetRepositoryImpl
 import com.example.bot.data.music.MusicItemRepositoryImpl
@@ -18,6 +21,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
@@ -28,6 +32,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -35,6 +40,8 @@ import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.sql.Database
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.sql.Connection
+import java.time.Clock
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertContentEquals
@@ -43,6 +50,36 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 open class GuestMusicRoutesTest : ClientManagerRoutesFixture() {
+    @Test
+    fun `V109 upgrades V108 without promoting legacy likes`() =
+        databaseAt("108") { source ->
+            lateinit var club: String
+            withApp(source) { club = business(source).first }
+            val account = source.scalar("SELECT id FROM users WHERE telegram_user_id=$RECIPIENT")
+            source.connection.use { connection ->
+                connection.createStatement().use { sql ->
+                    sql.executeUpdate(
+                        "INSERT INTO music_items(id,club_id,title,dj,source_type) " +
+                            "VALUES (12345,$club,'Legacy','DJ','FILE')",
+                    )
+                    sql.executeUpdate("INSERT INTO music_likes(item_id,user_id) VALUES (12345,$account)")
+                }
+            }
+            val dialect =
+                if (source.connection.use {
+                        it.metaData.databaseProductName == "PostgreSQL"
+                    }
+                ) {
+                    "postgresql"
+                } else {
+                    "h2"
+                }
+            assertEquals(1, migrateBookingRulesFixture(source, dialect))
+            assertEquals("0", source.scalar("SELECT count(*) FROM guest_music_favourites"))
+            assertEquals("1", source.scalar("SELECT count(*) FROM music_likes"))
+            assertEquals(0, migrateBookingRulesFixture(source, dialect))
+        }
+
     @Test
     fun `draft and uploaded files publish together with rights and stay isolated`() =
         database { source ->
@@ -69,12 +106,14 @@ open class GuestMusicRoutesTest : ClientManagerRoutesFixture() {
                         "synthetic_bot",
                         OWNER,
                     ) { TEST_BOT_TOKEN }
+                    val publication = GuestPublication(setOf(club.toLong()))
                     guestMusicRoutes(
                         GuestMusicRepository(source, club.toLong(), GuestProgramAuthority(source)),
                         MusicAssetRepositoryImpl(db),
                     ) {
                         TEST_BOT_TOKEN
                     }
+                    guestClubNewsRoutes(GuestClubNews(source, publication, Clock.systemUTC())) { TEST_BOT_TOKEN }
                 }
                 val path = "/api/guest-club-music/$club"
                 val staff = "$path/staff"
@@ -102,6 +141,7 @@ open class GuestMusicRoutesTest : ClientManagerRoutesFixture() {
                 val id = drafts.first().string("id")
                 val edit = "$staff/$id"
                 assertTrue(ok(path, FOREIGN)["items"]!!.jsonArray.isEmpty())
+                assertEquals(HttpStatusCode.NotFound, saveFavourite(path, id, FOREIGN, true).status)
                 assertEquals(HttpStatusCode.NotFound, requestAs("$path/$id/audio", FOREIGN).status)
                 assertEquals(
                     HttpStatusCode.Conflict,
@@ -133,10 +173,12 @@ open class GuestMusicRoutesTest : ClientManagerRoutesFixture() {
                 grant(club, "music.publish", true)
                 grant(club, "music.upload", false)
                 assertEquals(HttpStatusCode.NotFound, upload("$edit/audio?revision=3", "audio/mpeg", AUDIO).status)
+                subscribeToMusicNews(club)
                 val published = ok("$edit/publication", THIRD_MANAGER, publish("3", true))
                 assertEquals("true", published.string("published"))
                 assertEquals(published, ok("$edit/publication", THIRD_MANAGER, publish("3", true)))
                 assertEquals("1", source.scalar("SELECT count(*) FROM audit_log WHERE action='club.music.publish'"))
+                assertEquals("0", source.scalar("SELECT count(*) FROM guest_news_deliveries"))
                 assertNull(MusicItemRepositoryImpl(db).getById(id.toLong()))
                 assertEquals(
                     id,
@@ -152,6 +194,8 @@ open class GuestMusicRoutesTest : ClientManagerRoutesFixture() {
                     HttpStatusCode.NotFound,
                     requestAs("/api/guest-club-music/$other/$id/audio", THIRD_MANAGER).status,
                 )
+                verifyFavouriteOwnership(source, path, other, id)
+                verifyNewsPreview(source, club, id)
                 grant(club, "music.publish", false)
                 assertEquals(HttpStatusCode.NotFound, requestAs(staff, THIRD_MANAGER).status)
                 ok(
@@ -159,10 +203,142 @@ open class GuestMusicRoutesTest : ClientManagerRoutesFixture() {
                     SECOND_MANAGER,
                     JsonObject(publish("4", false) + ("publish" to JsonPrimitive(false))),
                 )
+                verifyHiddenFavourite(source, path, id)
                 assertTrue(ok(path, FOREIGN)["items"]!!.jsonArray.isEmpty())
                 assertEquals(HttpStatusCode.NotFound, requestAs("$path/$id/audio", FOREIGN).status)
             }
         }
+
+    private suspend fun ApplicationTestBuilder.saveFavourite(
+        path: String,
+        id: String,
+        account: Long,
+        saved: Boolean,
+    ) = requestAs(
+        "$path/$id/favourite",
+        account,
+        JsonObject(mapOf("saved" to JsonPrimitive(saved))),
+        method = HttpMethod.Put,
+    )
+
+    private suspend fun ApplicationTestBuilder.verifyFavouriteOwnership(
+        source: DataSource,
+        path: String,
+        other: String,
+        id: String,
+    ) {
+        assertEquals(HttpStatusCode.Unauthorized, client.get("$path/favourites").status)
+        assertTrue(ok("$path/favourites", FOREIGN)["items"]!!.jsonArray.isEmpty())
+        val club = path.substringAfterLast('/').toLong()
+        val repeatableRead =
+            object : DataSource by source {
+                override fun getConnection() =
+                    source.connection.apply {
+                        transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
+                    }
+            }
+        val repository = GuestMusicRepository(repeatableRead, club, GuestProgramAuthority(repeatableRead))
+        val actor = OnboardingActor(FOREIGN, "music-test")
+        val saved =
+            coroutineScope {
+                List(4) { async { repository.setFavourite(actor, club, id.toLong(), true) } }.awaitAll()
+            }
+        assertTrue(saved.all { it["favourite"] == JsonPrimitive(true) })
+        val responses = coroutineScope { List(4) { async { saveFavourite(path, id, FOREIGN, true) } }.awaitAll() }
+        responses.forEach { assertEquals(HttpStatusCode.OK, it.status) }
+        assertEquals("1", source.scalar("SELECT count(*) FROM guest_music_favourites"))
+        assertEquals("true", ok("$path/$id", FOREIGN).string("favourite"))
+        assertEquals("false", ok("$path/$id", RECIPIENT).string("favourite"))
+        assertEquals(HttpStatusCode.OK, saveFavourite(path, id, RECIPIENT, false).status)
+        assertEquals(HttpStatusCode.NotFound, saveFavourite("/api/guest-club-music/$other", id, FOREIGN, true).status)
+        assertTrue(ok("$path/favourites", RECIPIENT)["items"]!!.jsonArray.isEmpty())
+        assertEquals(
+            id,
+            ok("$path/favourites", FOREIGN)["items"]!!
+                .jsonArray
+                .single()
+                .jsonObject
+                .string("id"),
+        )
+        val staff = ok("$path/staff", SECOND_MANAGER)["catalogue"]!!.jsonObject.getValue("items").jsonArray
+        assertTrue(staff.single().jsonObject["favourite"] == null)
+    }
+
+    private suspend fun ApplicationTestBuilder.verifyNewsPreview(
+        source: DataSource,
+        club: String,
+        id: String,
+    ) {
+        val path = "/api/client/clubs/$club/news/preview"
+        val current = obj("topic" to "MUSIC", "material" to id, "expectedMusicRevision" to "4")
+        assertEquals(HttpStatusCode.NotFound, requestAs(path, THIRD_MANAGER, current).status)
+        assertEquals(
+            HttpStatusCode.Conflict,
+            requestAs(
+                path,
+                SECOND_MANAGER,
+                obj(
+                    "topic" to "MUSIC",
+                    "material" to id,
+                    "expectedMusicRevision" to "3",
+                ),
+            ).status,
+        )
+        val preview = ok(path, SECOND_MANAGER, current)
+        assertTrue(preview.string("text").contains("После полуночи"))
+        assertEquals("1", preview.string("audience"))
+        assertEquals("0", source.scalar("SELECT count(*) FROM guest_news_campaigns WHERE confirmed_at IS NOT NULL"))
+        assertEquals("1", source.scalar("SELECT count(*) FROM guest_news_deliveries WHERE status='DRAFT'"))
+        assertEquals("0", source.scalar("SELECT count(*) FROM guest_news_deliveries WHERE status<>'DRAFT'"))
+    }
+
+    private suspend fun ApplicationTestBuilder.subscribeToMusicNews(club: String) {
+        val path = "/api/guest-club-news/clubs/$club"
+        val preference = ok(path, RECIPIENT)
+        val consent =
+            JsonObject(
+                obj("version" to preference.string("version"), "quietMode" to "NONE") +
+                    ("topics" to JsonArray(listOf(JsonPrimitive("MUSIC")))),
+            )
+        ok(path, RECIPIENT, consent, HttpMethod.Put)
+    }
+
+    private suspend fun ApplicationTestBuilder.verifyHiddenFavourite(
+        source: DataSource,
+        path: String,
+        id: String,
+    ) {
+        assertTrue(ok("$path/favourites", FOREIGN)["items"]!!.jsonArray.isEmpty())
+        assertEquals(HttpStatusCode.NotFound, saveFavourite(path, id, FOREIGN, true).status)
+        assertEquals("1", source.scalar("SELECT count(*) FROM guest_music_favourites"))
+        ok("$path/staff/$id/publication", SECOND_MANAGER, publish("5", true))
+        assertEquals(
+            id,
+            ok("$path/favourites", FOREIGN)["items"]!!
+                .jsonArray
+                .single()
+                .jsonObject
+                .string("id"),
+        )
+        source.connection.use { connection ->
+            connection.createStatement().use {
+                it.executeUpdate(
+                    "UPDATE music_items SET audio_asset_id=NULL WHERE id=$id",
+                )
+            }
+        }
+        assertEquals(HttpStatusCode.NotFound, requestAs("$path/$id/audio", FOREIGN).status)
+        assertTrue(ok("$path/favourites", FOREIGN)["items"]!!.jsonArray.isEmpty())
+        repeat(2) { assertEquals(HttpStatusCode.OK, saveFavourite(path, id, FOREIGN, false).status) }
+        assertEquals("0", source.scalar("SELECT count(*) FROM guest_music_favourites"))
+        ok(
+            "$path/staff/$id/publication",
+            SECOND_MANAGER,
+            JsonObject(
+                publish("6", false) + ("publish" to JsonPrimitive(false)),
+            ),
+        )
+    }
 
     private fun addNight(
         source: DataSource,

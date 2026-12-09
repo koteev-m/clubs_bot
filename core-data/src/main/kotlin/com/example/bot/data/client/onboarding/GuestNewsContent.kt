@@ -22,6 +22,7 @@ internal data class GuestNewsMaterial(
     val id: String,
     val title: String,
     val revision: String,
+    val musicRevision: Long? = null,
 ) {
     fun view() =
         buildJsonObject {
@@ -104,6 +105,7 @@ internal class GuestNewsContent(
                     checkNotNull(row["id"]),
                     "${row["title"]} · ${row["dj"]}",
                     "${row["revision"]}|${row["published_at"]}",
+                    row.long("revision"),
                 )
         }
 

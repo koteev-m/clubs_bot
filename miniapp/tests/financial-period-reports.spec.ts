@@ -65,8 +65,19 @@ for (const [scheme, width, role] of [
     await page.setViewportSize({ width, height: 890 });
     const periods: object[] = [];
     let denyDetail = false;
+    let changedExport = false;
+    const version = 'e'.repeat(64);
+    await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', { value: () => false }));
     await page.route('**/api/**', (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === listPath + '/export' || path === listPath + '/19/export') {
+        const query = route.request().postDataJSON();
+        expect(query.exportVersion).toBe(version);
+        expect(route.request().headers()['x-telegram-init-data']).toBeTruthy();
+        if (changedExport) return route.fulfill({ status: 409, json: { code: 'version_conflict' } });
+        expect(query.period).toBe(path === listPath + '/export' ? 'week' : undefined);
+        return route.fulfill({ contentType: 'text/csv; charset=utf-8', body: '\uFEFF"Раздел";"Показатель"\r\n' });
+      }
       if (path.endsWith('/profile')) {
         return route.fulfill({
           json: {
@@ -107,6 +118,7 @@ for (const [scheme, width, role] of [
             clubId: '42',
             timezone: 'Europe/Moscow',
             from: custom ? query.from : month ? '2026-12-01' : '2026-11-28',
+            exportVersion: version,
             to: custom ? query.to : '2026-12-04',
             reports: custom ? [] : month ? shifts.slice(0, 1) : shifts,
             totals: custom
@@ -128,6 +140,7 @@ for (const [scheme, width, role] of [
         return route.fulfill({
           json: {
             clubId: '42',
+            exportVersion: version,
             report: shifts[0],
             people: { women: 124, men: 87, rejected: 3 },
             articles: [
@@ -160,6 +173,16 @@ for (const [scheme, width, role] of [
     await expect(week).toHaveAttribute('aria-pressed', 'true');
     expect(await contrast(week)).toBeGreaterThanOrEqual(4.5);
     await expect(panel.getByText('28.11.2026 – 04.12.2026')).toBeVisible();
+    changedExport = true;
+    await panel.getByRole('button', { name: 'Подготовить CSV' }).click();
+    await expect(panel.getByText(/Данные изменились/)).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Сохранить CSV' })).toHaveCount(0);
+    changedExport = false;
+    await panel.getByRole('button', { name: 'Обновить отчёт' }).click();
+    await panel.getByRole('button', { name: 'Подготовить CSV' }).click();
+    const periodDownload = page.waitForEvent('download');
+    await panel.getByRole('button', { name: 'Сохранить CSV' }).click();
+    expect((await periodDownload).suggestedFilename()).toBe('finance-period-42.csv');
     expect(
       await page
         .locator('main')
@@ -193,6 +216,10 @@ for (const [scheme, width, role] of [
       detail.getByText('Обслуживание гостей в основном зале'),
     ).toBeVisible();
     await expect(detail.getByText('55 000,00 ₽')).toBeVisible();
+    await detail.getByRole('button', { name: 'Подготовить CSV' }).click();
+    const shiftDownload = page.waitForEvent('download');
+    await detail.getByRole('button', { name: 'Сохранить CSV' }).click();
+    expect((await shiftDownload).suggestedFilename()).toBe('finance-shift-42.csv');
     if (screenshots) {
       await detail.screenshot({
         path: join(screenshots, `shift-detail-${scheme}-${width}.png`),

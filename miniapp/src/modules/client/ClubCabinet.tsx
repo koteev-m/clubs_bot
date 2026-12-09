@@ -25,6 +25,7 @@ import ClubShowcaseEditor from './ClubShowcaseEditor';
 import ClubPhotoReports from './ClubPhotoReports';
 import TableDepositSettings from './TableDepositSettings';
 import './club-management.css';
+import { ClubMusicWorkspace } from './ClubMusicWorkspace';
 import { ClubNewsComposer } from './ClubNewsComposer';
 import './cabinet.css';
 
@@ -418,6 +419,7 @@ function Cabinet({
   const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [photoReportsOpen, setPhotoReportsOpen] = useState(false);
   const [newsOpen, setNewsOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
   const client = useRef<string>();
   const remote = useRemote<ClubProfile>(
     credential,
@@ -484,6 +486,8 @@ function Cabinet({
   const trackTableBack = useCallback((handler?: () => void) => { tableBack.current = handler; }, []);
   const managementEntry = clubManager || businessRole === 'BUSINESS_OWNER' || floorSettings;
   const programPermissions = profile?.guestProgramPermissions ?? [];
+  const canManageMusic = programPermissions.some(code => code === 'music.upload' || code === 'music.publish');
+  const canSendNews = profile?.businessRole === 'CLUB_MANAGER' && Boolean(profile.guestLink);
   const promoterEntry = profile?.promoterAssigned && (mode === 'overview' || mode === 'choice');
   const entranceEntry = (businessRole === 'ENTRANCE_MANAGER' || profile?.entranceAssigned) &&
     (mode === 'overview' || mode === 'choice');
@@ -576,7 +580,10 @@ function Cabinet({
     );
   }
   if (mode === 'settings' || mode === 'management' || mode === 'table-conditions') {
-    const canSendNews = profile?.businessRole === 'CLUB_MANAGER' && Boolean(profile.guestLink);
+    if (profile && musicOpen && canManageMusic) return <ClubMusicWorkspace key={id} credential={credential}
+      clubId={id} name={profile.name} backDisabled={pending} reportPending={trackPending}
+      canAnnounce={canSendNews && programPermissions.includes('music.publish')}
+      back={() => { if (canLeave()) setMusicOpen(false); }} />;
     if (newsOpen && canSendNews) return <ClubNewsComposer key={id} credential={credential} club={id}
       back={() => setNewsOpen(false)} reportPending={trackPending} />;
     if (photoReportsOpen && canEditShowcase) return <ClubPhotoReports key={id}
@@ -598,6 +605,7 @@ function Cabinet({
         : <ClubManagement profile={profile} open={safeOpen} back={close} busy={pending}
             showcase={canEditShowcase ? () => { if (canLeave()) setShowcaseOpen(true); } : undefined}
             photoReports={canEditShowcase ? () => { if (canLeave()) setPhotoReportsOpen(true); } : undefined}
+            music={canManageMusic ? () => { if (canLeave()) setMusicOpen(true); } : undefined}
             news={canSendNews ? () => { if (canLeave()) setNewsOpen(true); } : undefined}
             guestProgram={programPermissions.length ? () => setGuestProgramOpen(true) : undefined} />)}
       {backgroundRefresh && <RemoteState {...remote} />}

@@ -50,9 +50,24 @@ for (const [scheme, width, role] of [
     let comparisonRevoked = false;
     let promoterRevoked = false;
     const subject = { id: '44', name: 'Александр Соколов' };
+    const exportVersion = 'd'.repeat(64);
+    await page.addInitScript((mockShare) => {
+      Object.defineProperty(navigator, 'canShare', { value: () => mockShare });
+      if (mockShare) Object.defineProperty(navigator, 'share', { value: (data: ShareData) => {
+        document.documentElement.dataset.sharedReport = data.files?.[0]?.name;
+        return Promise.resolve();
+      } });
+    }, network);
     await page.setViewportSize({ width, height: 844 });
     await page.route('**/api/**', (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === operationsPath + '/export') {
+        expect(route.request().postDataJSON()).toEqual({
+          period: 'week', promoterId: subject.id, ...(network ? { comparisonClubId: '43' } : {}), exportVersion,
+        });
+        expect(route.request().headers()['x-telegram-init-data']).toBeTruthy();
+        return route.fulfill({ contentType: 'text/csv; charset=utf-8', body: '\uFEFF"Раздел";"Показатель"\r\n' });
+      }
       if (path.endsWith('/profile')) {
         return route.fulfill({ json: {
           id: '42', clientId: '10', clientName: 'Группа МИКС', name: 'Клуб МИКС',
@@ -66,6 +81,7 @@ for (const [scheme, width, role] of [
         requests.push(query);
         return route.fulfill({ json: {
           ...report,
+          exportVersion,
           promoterOptions: promoterRevoked ? [] : [subject],
           ...(query.promoterId && (promoterRevoked ? { promoterUnavailable: true } : {
             promoter: {
@@ -121,6 +137,15 @@ for (const [scheme, width, role] of [
     await expect(promoter.getByText('Приходы гостей').first()).toBeVisible();
     await expect(promoter.getByText('Включает предварительные данные.')).toBeVisible();
     await expect(promoter.getByRole('heading', { name: 'Бронирования промоутера' })).toBeVisible();
+    await panel.getByRole('button', { name: 'Подготовить CSV' }).click();
+    if (network) {
+      await panel.getByRole('button', { name: 'Сохранить CSV' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-shared-report', 'operations-42.csv');
+    } else {
+      const download = page.waitForEvent('download');
+      await panel.getByRole('button', { name: 'Сохранить CSV' }).click();
+      expect((await download).suggestedFilename()).toBe('operations-42.csv');
+    }
     await panel.getByText('Брони по источникам', { exact: true }).first().click();
     await expect(panel.getByText('Самостоятельно в Mini App').first()).toBeVisible();
     expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBe(0);

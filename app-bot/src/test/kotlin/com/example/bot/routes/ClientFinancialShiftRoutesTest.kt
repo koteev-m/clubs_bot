@@ -53,6 +53,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "106"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "107"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "108"))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "109"))
                 assertEquals(0, migrateBookingRulesFixture(source, dialect))
                 assertEquals(
                     "1",
@@ -242,6 +243,15 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals("0", open.getValue("totals").jsonObject.string("closedCount"))
                 assertEquals(1, open.getValue("openReports").jsonArray.size)
                 assertEquals(HttpStatusCode.NotFound, requestAs(period, SECOND_MANAGER, range).status)
+                val openCsv =
+                    requestAs(
+                        "$period/export",
+                        RECIPIENT,
+                        range.withExportVersion(open),
+                    ).csv("finance-period-$club.csv")
+                assertTrue(openCsv.contains("\"Выручка накопительно, коп.\";23000"))
+                assertTrue(openCsv.contains("\"Закрытые смены\";0"))
+                assertTrue(openCsv.contains("Предварительно"))
 
                 source.receipt(night, 10_000, "MIXED", ",4000,6000")
                 clock.time = clock.time.plusSeconds(45)
@@ -303,13 +313,25 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals(first, ok(root, THIRD_MANAGER, manualOnly, key = firstKey))
 
                 val result = ok(period, RECIPIENT, range)
+                assertEquals(
+                    HttpStatusCode.Conflict,
+                    requestAs("$period/export", RECIPIENT, range.withExportVersion(open)).status,
+                )
                 assertTrue(result.getValue("openReports").jsonArray.isEmpty())
                 val totals = result.getValue("totals").jsonObject
                 assertEquals("1", totals.string("closedCount"))
                 assertEquals("32000", totals.string("revenueMinor"))
                 assertEquals("32000", totals.string("currentRevenueMinor"))
                 val closedDetail = "$period/${closed.string("shiftId")}"
-                assertEquals(history, ok(closedDetail, RECIPIENT).getValue("interimReports"))
+                val detailReport = ok(closedDetail, RECIPIENT)
+                assertEquals(history, detailReport.getValue("interimReports"))
+                val closedCsv =
+                    requestAs("$closedDetail/export", RECIPIENT, obj().withExportVersion(detailReport))
+                        .csv("finance-shift-$club.csv")
+                assertTrue(closedCsv.contains("\"Выручка на закрытии, коп.\";32000"))
+                assertTrue(closedCsv.contains("\"Выручка накопительно, коп.\";23000"))
+                assertTrue(closedCsv.contains("\"Изменение ручной выручки, коп.\";-1000"))
+                assertTrue("Counted cash again" !in closedCsv)
                 assertEquals(HttpStatusCode.NotFound, requestAs(closedDetail, SECOND_MANAGER).status)
             }
         }

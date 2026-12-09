@@ -3,6 +3,10 @@ package com.example.bot.routes
 import com.example.bot.data.finance.ShiftReportRepository
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -15,11 +19,28 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.sql.DataSource
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 open class ClientFinancialPeriodReportsTest : ClubNightDeskFixture() {
+    @Test
+    fun `file is withheld and creation audit rolls back when recording access fails`() =
+        database { source ->
+            withApp(source) {
+                val (club, _) = business(source)
+                val path = "$C/clubs/$club/operations/financial-reports"
+                val filters = obj("period" to "week")
+                val request = filters.withExportVersion(ok(path, RECIPIENT, filters))
+                source.execute(
+                    "ALTER TABLE audit_log ADD CONSTRAINT reject_access_fixture CHECK (action<>'REPORT_EXPORT_ACCESSED')",
+                )
+                assertEquals(HttpStatusCode.InternalServerError, requestAs("$path/export", RECIPIENT, request).status)
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'REPORT_EXPORT_%'"))
+            }
+        }
+
     @Test
     fun `period and closed detail preserve the exact report grant and separate final totals`() =
         database { source ->
@@ -28,6 +49,7 @@ open class ClientFinancialPeriodReportsTest : ClubNightDeskFixture() {
                 val reportPath = desk.path + "/financial-reports"
                 val open = source.scalar("SELECT id FROM shift_reports")
                 source.seedClosedPeriods(desk)
+                source.execute("UPDATE clubs SET name='＝1+1' WHERE id=${desk.club}")
                 val range = obj("period" to "range", "from" to "2026-08-02", "to" to "2026-08-03")
                 val selected = ok(reportPath, RECIPIENT, range)
                 val totals = selected.getValue("totals").jsonObject
@@ -76,10 +98,73 @@ open class ClientFinancialPeriodReportsTest : ClubNightDeskFixture() {
                 )
                 assertFalse(detail.containsKey("operations"))
                 assertFalse(detail.getValue("report").jsonObject.containsKey("operations"))
+                val selectedRequest = range.withExportVersion(selected)
+                val periodFile =
+                    requestAs("$reportPath/export", SECOND_MANAGER, selectedRequest)
+                        .csv("finance-period-${desk.club}.csv")
+                assertContains(periodFile, "\"Выручка на закрытии, коп.\";1600000")
+                assertContains(periodFile, "\"Поступления на закрытии, коп.\";\"Недоступно\"")
+                assertContains(periodFile, "\"Поступления с учётом поправок, коп.\";0")
+                assertContains(periodFile, "\"2026-08-02\";\"Закрыта")
+                val detailRequest = JsonObject(emptyMap()).withExportVersion(detail)
+                val detailFile =
+                    requestAs("$detailPath/export", SECOND_MANAGER, detailRequest)
+                        .csv("finance-shift-${desk.club}.csv")
+                assertContains(detailFile, "\"Женщины\";7")
+                assertContains(detailFile, "'＝1+1")
+                assertFalse("Internal entry" in detailFile)
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("$reportPath/$foreign/export", RECIPIENT, detailRequest).status,
+                )
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("$reportPath/$open/export", RECIPIENT, detailRequest).status,
+                )
+                val tampered = JsonObject(selectedRequest + obj("to" to "2026-08-02"))
+                assertEquals(HttpStatusCode.Conflict, requestAs("$reportPath/export", SECOND_MANAGER, tampered).status)
+                requestAs("$reportPath/export", SECOND_MANAGER, selectedRequest).csv("finance-period-${desk.club}.csv")
+                assertEquals("3", source.scalar("SELECT COUNT(*) FROM audit_log WHERE action='REPORT_EXPORT_CREATED'"))
+                assertEquals("3", source.scalar("SELECT COUNT(*) FROM audit_log WHERE action='REPORT_EXPORT_ACCESSED'"))
                 val revoke = JsonObject(grant + obj("expectedVersion" to "2") + ("active" to JsonPrimitive(false)))
+                if (source.connection.use { it.metaData.databaseProductName == "PostgreSQL" }) {
+                    val clientId = source.scalar("SELECT client_id FROM client_clubs WHERE club_id=${desk.club}")
+                    coroutineScope {
+                        source.connection.use { locker ->
+                            locker.autoCommit = false
+                            locker.createStatement().use {
+                                it.executeQuery("SELECT id FROM clients WHERE id=$clientId FOR UPDATE").close()
+                                it.executeUpdate(
+                                    "UPDATE client_club_financial_report_access SET active=FALSE WHERE club_id=${desk.club}",
+                                )
+                            }
+                            val response = async { requestAs("$detailPath/export", SECOND_MANAGER, detailRequest) }
+                            try {
+                                withTimeout(4_000) {
+                                    while (source.scalar(
+                                            "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FROM clients%'",
+                                        ) ==
+                                        "0"
+                                    ) {
+                                        delay(10)
+                                    }
+                                }
+                                locker.commit()
+                                assertEquals(HttpStatusCode.NotFound, response.await().status)
+                            } finally {
+                                locker.rollback()
+                            }
+                        }
+                    }
+                }
                 ok(access, RECIPIENT, revoke, HttpMethod.Patch)
                 assertEquals(HttpStatusCode.NotFound, requestAs(detailPath, SECOND_MANAGER).status)
                 assertEquals(HttpStatusCode.NotFound, requestAs(reportPath, SECOND_MANAGER, range).status)
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs("$detailPath/export", SECOND_MANAGER, detailRequest).status,
+                )
+                assertEquals("3", source.scalar("SELECT COUNT(*) FROM audit_log WHERE action='REPORT_EXPORT_ACCESSED'"))
             }
         }
 
