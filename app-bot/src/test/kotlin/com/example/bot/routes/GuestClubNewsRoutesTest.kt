@@ -172,7 +172,7 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals(1, receipts.distinct().size)
             assertEquals("1", receipts.first().string("total"))
             assertEquals("1", source.scalar("SELECT COUNT(*) FROM guest_news_deliveries WHERE status='QUEUED'"))
-            val abandoned = checkNotNull(news.queue.claim(Instant.EPOCH))
+            val abandoned = checkNotNull(news.queue.claim(Instant.EPOCH)) { "Campaign was not claimable" }
             time.time = time.time.plusSeconds(61)
             assertEquals(null, news.queue.begin(abandoned))
 
@@ -381,7 +381,8 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             val release = addRelease(source, fixture, time)
             assertEquals(HttpStatusCode.OK, settings(path, 0, listOf("MUSIC")).first)
             confirm(staff, preview(staff, release, "MUSIC").string("id"))
-            val first = checkNotNull(news.queue.begin(checkNotNull(news.queue.claim(Instant.EPOCH))))
+            val firstClaim = checkNotNull(news.queue.claim(Instant.EPOCH)) { "Release was not claimable" }
+            val first = checkNotNull(news.queue.begin(firstClaim)) { "Release was ineligible before quiet hours" }
             val zone = ZoneId.of(source.scalar("SELECT timezone FROM clubs WHERE id=${fixture.club}"))
             val local = time.time.atZone(zone)
             val minute = local.hour * 60 + local.minute
@@ -391,7 +392,8 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals("0", source.scalar("SELECT attempts FROM guest_news_deliveries"))
 
             time.time = time.time.plusSeconds(300)
-            val second = checkNotNull(news.queue.begin(checkNotNull(news.queue.claim(Instant.EPOCH))))
+            val secondClaim = checkNotNull(news.queue.claim(Instant.EPOCH)) { "Deferred release was not claimable" }
+            val second = checkNotNull(news.queue.begin(secondClaim)) { "Release was ineligible before revocation" }
             assertFalse(news.queue.canStart(first))
             assertEquals(HttpStatusCode.OK, settings(path, 2, emptyList()).first)
             assertFalse(news.queue.canStart(second))
@@ -403,7 +405,8 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
         execute: suspend ApplicationTestBuilder.(DataSource, Fixture, GuestClubNews, DeskClock) -> Unit,
     ) = database { source ->
         val fixture = prepare(source)
-        val time = DeskClock()
+        // Queue timestamps round-trip at microsecond precision, while this clock stays frozen between commands.
+        val time = DeskClock().apply { time = time.truncatedTo(ChronoUnit.MICROS) }
         if (twoClubs) {
             withApp(source) {
                 claim(invite("$C/clubs/${fixture.other}/managers", RECIPIENT, "CLUB_MANAGER"), SECOND_MANAGER)
