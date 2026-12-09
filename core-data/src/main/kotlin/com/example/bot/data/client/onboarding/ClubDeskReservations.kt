@@ -112,6 +112,7 @@ internal class ClubDeskReservations(
                 body.only(fields + "reason")
                 status(id, "CANCELLED", body.text("reason", DESK_NOTE_LENGTH, required = true))
                 sql.enqueueGuestBookingNotice(id, club, GuestBookingNoticeKind.CANCELLED, now)
+                sql.enqueueStaffBookingNotice(id, club, StaffNoticeKind.CANCELLED, now)
             }
             "no_show" -> {
                 body.only(fields)
@@ -222,7 +223,7 @@ internal class ClubDeskReservations(
             club,
         )
         val oldArrival = booking["arrival_by"]?.let { booking.instant("arrival_by") }
-        if (arrival != oldArrival) sql.enqueueGuestBookingNotice(id, club, GuestBookingNoticeKind.MOVED, now)
+        if (arrival != oldArrival) recordMove(id)
         return DeskResult(
             bookingId = id,
             auditDetails =
@@ -267,7 +268,7 @@ internal class ClubDeskReservations(
             id,
             club,
         )
-        sql.enqueueGuestBookingNotice(id, club, GuestBookingNoticeKind.MOVED, now)
+        recordMove(id)
         return DeskResult(
             bookingId = id,
             auditDetails =
@@ -279,6 +280,11 @@ internal class ClubDeskReservations(
                     put("toArrivalBy", newArrival?.toString())
                 },
         )
+    }
+
+    private fun recordMove(id: UUID) {
+        sql.enqueueGuestBookingNotice(id, club, GuestBookingNoticeKind.MOVED, now)
+        sql.enqueueStaffBookingNotice(id, club, StaffNoticeKind.MOVED, now, "${session.userId}/${session.correlation}")
     }
 
     fun deadline(booking: DbRow): Instant? {
@@ -372,6 +378,7 @@ internal class ClubDeskReservations(
             source.promoter,
             deposit.snapshot().toString(),
         )
+        sql.enqueueStaffBookingNotice(id, club, StaffNoticeKind.CONFIRMED, now)
         return DeskResult(
             bookingId = id,
             auditDetails =

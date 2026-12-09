@@ -20,7 +20,7 @@ internal val guestProgramDelegable =
         "visits.correct",
     )
 
-private val clubManagerCapabilities =
+internal val clubManagerCapabilities =
     guestProgramDelegable + setOf("invitations.manage", "loyalty.manage") - "invitations.deliver"
 
 /** Capability resolution uses the signed identity and the same scoped assignments as the club roster. */

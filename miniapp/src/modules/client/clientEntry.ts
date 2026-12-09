@@ -1,6 +1,11 @@
 export type InvitationKind = 'client' | 'manager';
 
 const invitationParameter = /^(ci|cm)_([A-Za-z0-9_-]{43})$/;
+const staffNoticeParameter = /^wn_([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+
+export function readStaffNoticeStart(value?: string | null) {
+  return value?.match(staffNoticeParameter)?.[1];
+}
 
 /** Untrusted launch data chooses a screen only; the server checks the token and signed identity. */
 export function readClientEntry(
@@ -26,11 +31,15 @@ export function readClientEntry(
       ? 'manager'
       : 'client'
     : null;
+  const staffNotice = [query.get('startapp'), query.get('tgWebAppStartParam'), ...candidates]
+    .map(readStaffNoticeStart)
+    .find(Boolean);
   return {
+    ...(staffNotice ? { staffNotice } : {}),
     client:
       query.get('mode') === 'client' ||
       candidates.includes('client') ||
-      Boolean(invitation),
+      Boolean(invitation || staffNotice),
     invitationKind,
     token: invitation?.[2] ?? null,
   };

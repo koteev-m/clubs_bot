@@ -20,6 +20,13 @@ import java.util.UUID
 internal class OnboardingSql(
     val connection: Connection,
 ) {
+    val staffNoticesPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='staff_notice_preferences'",
+        ) != null
+    }
+
     val guestProgramPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
@@ -475,15 +482,7 @@ internal class OnboardingSession(
     fun isPublishedWorkingClub(
         clientId: Long,
         clubId: Long,
-    ): Boolean =
-        clubId in publishedGuestClubIds &&
-            sql.row(
-                "SELECT c.id FROM clubs c JOIN client_working_clubs w ON w.club_id=c.id " +
-                    "JOIN clients a ON a.id=w.client_id WHERE c.id=? AND w.client_id=? " +
-                    "AND c.is_active=FALSE AND a.is_active=TRUE AND a.archived_at IS NULL",
-                clubId,
-                clientId,
-            ) != null
+    ): Boolean = clubId in publishedGuestClubIds && sql.isWorkingGuestClub(clientId, clubId)
 
     fun requireBusinessIdentity() {
         actor.requireFreshManagerIdentity(now)
@@ -535,3 +534,15 @@ private val MANAGER_FOUNDATION_TABLES =
         "client_permission_delegations",
         "client_manager_invitation_fences",
     )
+
+internal fun OnboardingSql.isWorkingGuestClub(
+    client: Long,
+    club: Long,
+): Boolean =
+    row(
+        "SELECT c.id FROM clubs c JOIN client_working_clubs w ON w.club_id=c.id " +
+            "JOIN clients a ON a.id=w.client_id WHERE c.id=? AND w.client_id=? " +
+            "AND c.is_active=FALSE AND a.is_active=TRUE AND a.archived_at IS NULL",
+        club,
+        client,
+    ) != null

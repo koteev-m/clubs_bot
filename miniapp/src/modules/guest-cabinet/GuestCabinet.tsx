@@ -1,5 +1,6 @@
+import { GuestClubNewsSettings } from './GuestClubNewsSettings';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, FlaskConical, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound, Building2, MoreHorizontal, Compass } from 'lucide-react';
+import { Bell, CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, FlaskConical, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound, Building2, MoreHorizontal, Compass } from 'lucide-react';
 import { depositTotal } from '../../shared/bookingDeposit';
 import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import { useTelegram } from '../../app/providers/TelegramProvider';
@@ -26,12 +27,12 @@ type Theme = 'auto' | 'light' | 'dark';
 const emptyCheckout: CheckoutDetails = { phone: '' };
 const id = '[1-9][0-9]{0,18}';
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
-const launchPattern = new RegExp(`^gc_(${id})(?:_(n|b|q)_([0-9a-f-]+))?$`);
+const launchPattern = new RegExp(`^gc_(${id})(?:_(n|b|q|e|r|m)_([0-9a-f-]+))?$`);
 const networkLaunchPattern = new RegExp(`^gn_(${id})$`);
 const clubIdPattern = new RegExp(`^${id}$`);
 const invitationLaunchPattern = new RegExp(`^gc_(${id})_i_([0-9a-f]{32})$`);
 const signupLaunchPattern = new RegExp(`^gc_(${id})_s_([0-9a-f]{32})$`);
-const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|music|visits|loyalty|invitations|q|r|[enq]/${id}|(?:b|confirmed|r)/${uuid})$`);
+const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|news|music|visits|loyalty|invitations|q|r|[enqm]/${id}|(?:b|confirmed|r)/${uuid})$`);
 
 function guestLaunch(start?: string): { club?: string; route?: string; token?: string; registrationToken?: string; network?: string } {
   const network = start?.match(networkLaunchPattern);
@@ -316,8 +317,9 @@ export function GuestSession({
       if (previous) requestAnimationFrame(() => window.scrollTo(0, previous.scroll));
     }
     else if (page === 'b' || page === 'confirmed') go('bookings');
+    else if (page === 'm') go('music');
     else if (page === 'n' || page === 'e') go('calendar');
-    else if (page === 'loyalty' || page === 'visits') go('profile');
+    else if (page === 'loyalty' || page === 'visits' || page === 'news') go('profile');
     else if (page === 'q' && selected) go('q');
     else if (page === 'q' && contact) go(contact.from);
     else if (page === 'home' && changeClub) changeClub();
@@ -349,7 +351,7 @@ export function GuestSession({
 
   useEffect(() => {
     if (!enabled) return;
-    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'signup', 'r'].includes(page)) return;
+    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'signup', 'r', 'm', 'news'].includes(page)) return;
     webApp.BackButton?.show();
     webApp.BackButton?.onClick(back);
     return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
@@ -552,7 +554,7 @@ export function GuestSession({
   };
   const eventDetails = page === 'e' || Boolean(showcase && page === 'n');
   const pageTitles: Record<string, string> = {
-    profile: 'Профиль', bookings: 'Мои брони', calendar: 'Календарь', music: 'Музыка',
+    profile: 'Профиль', news: 'Новости клуба', m: 'Музыкальный релиз', bookings: 'Мои брони', calendar: 'Календарь', music: 'Музыка',
     invitations: 'Приглашения', signup: 'Запись на вечеринку', visits: 'Мои ночи', loyalty: 'Лояльность и достижения', r: 'Фотоотчёты',
   };
   const title = pageTitles[page] ?? (
@@ -668,7 +670,9 @@ export function GuestSession({
           setCancel(false);
         })} /> : <section className="gc-card"><h1>Бронь недоступна</h1></section>}
     </>}
-    {page === 'music' && <GuestMusic clubId={home.clubId} credential={credential} request={request} enabled={enabled} />}
+    {(page === 'music' || page === 'm') && <GuestMusic clubId={home.clubId} itemId={page === 'm' ? selected : undefined}
+      credential={credential} request={request} enabled={enabled} />}
+    {page === 'news' && <GuestClubNewsSettings club={home.clubId} name={home.name} request={request} enabled={enabled} back={back} />}
     {page === 'signup' && registrationToken && <GuestRegistration key={registrationToken} request={request}
       club={home.clubId} credential={credential} token={registrationToken} name={home.guestName ?? ''} enabled={enabled}
       invitations={() => go('invitations')} />}
@@ -699,6 +703,7 @@ export function GuestSession({
         }}><option value="auto">Как в Telegram</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
       </label>
       <div className="gc-profile-actions">
+        {!showcase && <button className="gc-contact-home" onClick={() => go('news')}><Bell aria-hidden="true" />Новости клуба<ChevronRight aria-hidden="true" /></button>}
         <button className="gc-contact-home" onClick={() => go('visits')}><CalendarDays aria-hidden="true" />Мои ночи<ChevronRight aria-hidden="true" /></button>
         {home.loyaltyAvailable && <button className="gc-contact-home" onClick={() => go('loyalty')}><Award aria-hidden="true" />Лояльность и достижения<ChevronRight aria-hidden="true" /></button>}
         <button className="gc-contact-home" onClick={() => go('q')}><MessageCircle aria-hidden="true" />Мои обращения<ChevronRight aria-hidden="true" /></button>
@@ -708,7 +713,7 @@ export function GuestSession({
       <button aria-current={homeTab ? 'page' : undefined} onClick={() => go('home')}><HomeIcon />Главная</button>
       <button aria-current={['bookings', 'b', 'confirmed'].includes(page) ? 'page' : undefined} onClick={() => go('bookings')}><CalendarDays />Мои брони</button>
       <button aria-current={page === 'music' ? 'page' : undefined} onClick={() => go('music')}><Music2 />Музыка</button>
-      <button aria-current={['profile', 'visits', 'loyalty'].includes(page) ? 'page' : undefined} onClick={() => go('profile')}><UserRound />Профиль</button>
+      <button aria-current={['profile', 'visits', 'loyalty', 'news'].includes(page) ? 'page' : undefined} onClick={() => go('profile')}><UserRound />Профиль</button>
     </nav>
   </main>;
 }

@@ -58,6 +58,17 @@ class GuestMusicRepository(
             page(club, before, publicOnly = true)
         }
 
+    suspend fun publishedRelease(
+        club: Long,
+        item: Long,
+    ): JsonObject =
+        transaction {
+            guestScope(club)
+            val release = release(club, item)
+            if (release["published_at"] == null || release["rights_confirmed_at"] == null) fail("not_found")
+            release.view()
+        }
+
     suspend fun workspace(
         actor: OnboardingActor,
         club: Long,

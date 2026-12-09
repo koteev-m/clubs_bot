@@ -128,7 +128,7 @@ export function guestApi(credential: string) {
   return async function request<T>(
     url: string,
     options: {
-      method?: 'POST';
+      method?: 'POST' | 'PUT';
       data?: unknown;
       signal?: AbortSignal;
       key?: string;

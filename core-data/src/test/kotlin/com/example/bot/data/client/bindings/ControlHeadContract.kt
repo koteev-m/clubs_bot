@@ -61,7 +61,11 @@ internal abstract class ControlHeadContract {
             assertEquals(before, tables.associateWith { db.rows("SELECT * FROM $it ORDER BY 1") })
             assertEquals(1, db.migrate("105"))
             assertEquals(1, db.migrate("106"))
+            val beforeNotices = tables.associateWith { db.rows("SELECT * FROM $it ORDER BY 1") }
+            assertEquals(1, db.migrate("107"))
+            assertEquals(1, db.migrate("108"))
             assertEquals(0, db.migrate())
+            assertEquals(beforeNotices, tables.associateWith { db.rows("SELECT * FROM $it ORDER BY 1") })
         }
     }
 

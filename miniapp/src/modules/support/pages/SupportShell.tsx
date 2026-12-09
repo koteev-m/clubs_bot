@@ -121,7 +121,7 @@ function removeSupportMode() {
 }
 
 /** Operational support surface. Server responses are the only source of authorization scope. */
-export default function SupportShell({ credential: initData, clubId, onExit = removeSupportMode }: { credential?: string; clubId?: string; onExit?: () => void } = {}) {
+export default function SupportShell({ credential: initData, clubId, initialTicketId, onExit = removeSupportMode }: { credential?: string; clubId?: string; initialTicketId?: number; onExit?: () => void } = {}) {
   const credential = useMemo(() => initData && clubId ? { initData, clubId } : initData, [initData, clubId]);
   const [clubs, setClubs] = useState<SupportClub[]>([]);
   const [clubsStatus, setClubsStatus] = useState<RequestStatus>('loading');
@@ -135,7 +135,7 @@ export default function SupportShell({ credential: initData, clubId, onExit = re
   const [ticketsError, setTicketsError] = useState<string | null>(null);
   const [ticketsRefresh, setTicketsRefresh] = useState(0);
 
-  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(initialTicketId ?? null);
   const [thread, setThread] = useState<SupportTicketThread | null>(null);
   const [threadStatus, setThreadStatus] = useState<RequestStatus>('idle');
   const [threadError, setThreadError] = useState<string | null>(null);

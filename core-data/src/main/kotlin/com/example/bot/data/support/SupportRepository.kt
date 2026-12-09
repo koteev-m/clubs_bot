@@ -1,5 +1,8 @@
 package com.example.bot.data.support
 
+import com.example.bot.data.client.onboarding.OnboardingSql
+import com.example.bot.data.client.onboarding.StaffNoticeKind
+import com.example.bot.data.client.onboarding.enqueueStaffNotice
 import com.example.bot.data.privacy.isMappedClub
 import com.example.bot.data.privacy.unmappedClub
 import com.example.bot.support.GuestTicketDetails
@@ -29,8 +32,10 @@ import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.andWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.update
+import java.sql.Connection
 import java.time.Clock
 import java.time.ZoneOffset
 import java.util.UUID
@@ -69,11 +74,43 @@ class SupportRepository(
         topic: TicketTopic,
         text: String,
         attachments: String?,
-    ): TicketWithMessage =
-        newSuspendedTransaction(context = Dispatchers.IO, db = db) {
+    ): TicketWithMessage {
+        val key = currentSupportGuestKey()
+        return newSuspendedTransaction(
+            context = Dispatchers.IO,
+            db = db,
+            transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
+        ) {
             val allowed = publishedClubId?.let { it == clubId } ?: !isMappedClub(clubId)
             if (!allowed) throw PrivateSupportClubException()
-            val now = clock.instant().atOffset(ZoneOffset.UTC)
+            val sql = OnboardingSql(TransactionManager.current().connection.connection as Connection)
+            val receipt =
+                sql.supportGuestReceipt(
+                    key,
+                    userId,
+                    publishedClubId,
+                    "create",
+                    bookingId?.toString(),
+                    listEntryId?.toString(),
+                    topic.wire,
+                    text,
+                    attachments,
+                )
+            receipt?.previous()?.let { id ->
+                val message = TicketMessagesTable.selectAll().where { TicketMessagesTable.id eq id }.single()
+                val ticket =
+                    TicketsTable
+                        .selectAll()
+                        .where { TicketsTable.id eq message[TicketMessagesTable.ticketId] }
+                        .single()
+                check(ticket[TicketsTable.userId] == userId && ticket[TicketsTable.clubId] == clubId)
+                return@newSuspendedTransaction TicketWithMessage(
+                    toTicket(ticket),
+                    message.asPersistedGuestMessage(),
+                    replayed = true,
+                )
+            }
+            val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS).atOffset(ZoneOffset.UTC)
             val ticketId =
                 TicketsTable.insert {
                     it[TicketsTable.clubId] = clubId
@@ -118,8 +155,19 @@ class SupportRepository(
                     attachments = attachments,
                     createdAt = now.toInstant(),
                 )
+            if (publishedClubId == clubId) {
+                sql.enqueueStaffNotice(
+                    clubId,
+                    StaffNoticeKind.TICKET_CREATED,
+                    ticketId.toString(),
+                    messageId.toString(),
+                    now.toInstant(),
+                )
+            }
+            receipt?.record(messageId)
             TicketWithMessage(ticket = ticket, initialMessage = message)
         }
+    }
 
     suspend fun findTicket(id: Long): Ticket? =
         newSuspendedTransaction(context = Dispatchers.IO, db = db) {

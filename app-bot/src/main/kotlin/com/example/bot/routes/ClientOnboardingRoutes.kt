@@ -82,6 +82,11 @@ private fun Route.clientApplicationEndpoints(api: OnboardingHttp) {
     get("/clubs/{id}/modules-settings") { api.read(call, OnboardingRead.CLUB_MODULE_SETTINGS_GET, "id") }
     patch("/clubs/{id}/modules-settings") { api.mutate(call, OnboardingMutation.CLUB_MODULE_SETTINGS_UPDATE, "id") }
     clubOperationsEndpoints(api)
+    get("/clubs/{id}/staff-notices/settings") { api.read(call, OnboardingRead.STAFF_NOTICE_SETTINGS_GET, "id") }
+    post(
+        "/clubs/{id}/staff-notices/settings",
+    ) { api.mutate(call, OnboardingMutation.STAFF_NOTICE_SETTINGS_UPDATE, "id") }
+    get("/staff-notices/{notice}") { api.read(call, OnboardingRead.STAFF_NOTICE_OPEN, pathStrings = listOf("notice")) }
     get("/clubs/{id}/business-overview") { api.read(call, OnboardingRead.CLUB_BUSINESS_OVERVIEW, "id") }
     get("/clubs/{id}/finance/template") { api.read(call, OnboardingRead.CLUB_FINANCE_GET, "id") }
     post("/clubs/{id}/finance/template") { api.mutate(call, OnboardingMutation.CLUB_FINANCE_UPDATE, "id") }
@@ -196,6 +201,7 @@ private class OnboardingHttp(
         idParameter: String? = null,
         body: Boolean = false,
         pathIds: List<String> = emptyList(),
+        pathStrings: List<String> = emptyList(),
     ) = call.safeOnboarding {
         val actor = call.onboardingActor(operation in MANAGER_READS)
         val id = idParameter?.let { call.positiveId(it) }
@@ -207,7 +213,10 @@ private class OnboardingHttp(
                 if (body) {
                     call.onboardingBody()
                 } else {
-                    JsonObject(pathIds.associateWith { JsonPrimitive(call.positiveId(it).toString()) })
+                    buildJsonObject {
+                        pathIds.forEach { put(it, call.positiveId(it).toString()) }
+                        pathStrings.forEach { put(it, call.parameters[it]) }
+                    }
                 },
             )
         if (operation == OnboardingRead.CLUB_PROFILE_GET) {

@@ -111,6 +111,7 @@ import com.example.bot.routes.clientOnboardingRoutes
 import com.example.bot.routes.clubsRoutes
 import com.example.bot.routes.errorCodesRoutes
 import com.example.bot.routes.guestCabinetRoutes
+import com.example.bot.routes.guestClubNewsRoutes
 import com.example.bot.routes.guestGamificationRoutes
 import com.example.bot.routes.guestInvitationRoutes
 import com.example.bot.routes.guestListInviteRoutes
@@ -161,7 +162,10 @@ import com.example.bot.telegram.TelegramGuestFallbackHandler
 import com.example.bot.telegram.installDefaultCabinetMenu
 import com.example.bot.telegram.webhook.TelegramWebhookIngressMetrics
 import com.example.bot.telegram.webhook.TelegramWebhookIngressWorker
+import com.example.bot.workers.PersonalNoticeSendBudget
 import com.example.bot.workers.installGuestBookingNoticeDelivery
+import com.example.bot.workers.installGuestClubNewsDelivery
+import com.example.bot.workers.installStaffNoticeDelivery
 import com.example.bot.workers.launchWorkingNightMaintenance
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -421,6 +425,39 @@ fun Application.module() {
         config.bot.username,
         config.bot.token,
         appClock,
+    )
+    val personalNoticeSendBudget =
+        PersonalNoticeSendBudget(
+            com.example.bot.data.client.onboarding.PersonalNoticePacing(
+                checkNotNull(DataSourceHolder.dataSource),
+                appClock,
+            ),
+        )
+    installStaffNoticeDelivery(
+        com.example.bot.data.client.onboarding.StaffNoticeQueue(
+            checkNotNull(DataSourceHolder.dataSource),
+            guestPublication.clubIds,
+            appClock,
+        ),
+        System.getenv("STAFF_NOTIFICATIONS_FROM"),
+        config.bot.username,
+        config.bot.token,
+        appClock,
+        personalNoticeSendBudget,
+    )
+    val guestClubNews =
+        com.example.bot.data.client.onboarding.GuestClubNews(
+            checkNotNull(DataSourceHolder.dataSource),
+            guestPublication,
+            appClock,
+        )
+    guestClubNewsRoutes(guestClubNews) { config.bot.token }
+    installGuestClubNewsDelivery(
+        guestClubNews.queue,
+        System.getenv("GUEST_CLUB_NEWS_FROM"),
+        config.bot.username,
+        config.bot.token,
+        personalNoticeSendBudget,
     )
     val guestAuthority = GuestProgramAuthority(checkNotNull(DataSourceHolder.dataSource), appClock)
     guestCabinetRoutes(guestCabinet) { config.bot.token }
