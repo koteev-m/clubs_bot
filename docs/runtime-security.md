@@ -25,6 +25,17 @@ docker run \
 * `--tmpfs /tmp` и `/var/cache/app` дают временные writable-области в RAM для кэша/временных файлов, не нарушая read-only корень.
 * `--security-opt no-new-privileges` и `--cap-drop=ALL` убирают повышение привилегий и полностью выключают capabilities.
 
+## Версии системных пакетов в образе
+
+Runtime на Ubuntu Noble закрепляет `libc6`, `libc-bin` и `locales` на
+`2.39-0ubuntu8.13`, версии с исправлением
+[CVE-2026-136270](https://ubuntu.com/security/CVE-2026-136270).
+`libssl3t64` и `openssl` закреплены на `3.0.13-0ubuntu3.18` из
+[USN-9466-1](https://ubuntu.com/security/notices/USN-9466-1).
+Сборка сверяет установленные версии через `dpkg-query`. Проверка PR
+повторяет сверку в конечном образе обеих архитектур и сканирует тот же
+ImageID в Trivy с блокирующим порогом HIGH и CRITICAL.
+
 # Kubernetes: securityContext пример
 
 ```yaml

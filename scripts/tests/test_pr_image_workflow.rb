@@ -100,6 +100,15 @@ class PrImageWorkflowTest < Minitest::Test
     rejects
   end
 
+  %w[libc6 libc-bin locales].each do |package|
+    define_method("test_#{package.tr('-', '_')}_fixed_version_required") do
+      step("Verify runtime image")["run"].sub!(
+        " #{package})\" = '2.39-0ubuntu8.13'", " #{package})\" = '2.39-0ubuntu8.8'",
+      )
+      rejects
+    end
+  end
+
   def test_aggregate_cannot_accept_failure
     @workflow["jobs"]["build-and-push"]["steps"][0]["run"] = "true"
     rejects

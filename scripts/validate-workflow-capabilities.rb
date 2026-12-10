@@ -2472,8 +2472,11 @@ module WorkflowCapabilityPolicy
     required_runtime = [
       'test "$(id -u)" = 10001', 'test "$(id -g)" = 10001',
       'test "$(dpkg-query -W -f=\'${Version}\' libbrotli1)" = \'1.1.0-2ubuntu0.1\'',
-      'test "$(dpkg-query -W -f=\'${Version}\' libssl3t64)" = \'3.0.13-0ubuntu3.16\'',
-      'test "$(dpkg-query -W -f=\'${Version}\' openssl)" = \'3.0.13-0ubuntu3.16\'',
+      'test "$(dpkg-query -W -f=\'${Version}\' libssl3t64)" = \'3.0.13-0ubuntu3.18\'',
+      'test "$(dpkg-query -W -f=\'${Version}\' openssl)" = \'3.0.13-0ubuntu3.18\'',
+      'test "$(dpkg-query -W -f=\'${Version}\' libc6)" = \'2.39-0ubuntu8.13\'',
+      'test "$(dpkg-query -W -f=\'${Version}\' libc-bin)" = \'2.39-0ubuntu8.13\'',
+      'test "$(dpkg-query -W -f=\'${Version}\' locales)" = \'2.39-0ubuntu8.13\'',
     ]
     reject("#{context}: runtime package/user assertion missing") unless
       required_runtime.all? { |line| runtime.fetch("run").lines.map(&:strip).include?(line) }

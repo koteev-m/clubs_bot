@@ -118,6 +118,20 @@ class LogsPolicyTest(unittest.TestCase):
             with self.subTest(mutation=i):
                 self.assertNotEqual(self.validate(workflow).returncode, 0)
 
+    def test_wrapper_validation_requires_current_pin_and_rejects_exceptions(self):
+        for key, value in (("uses", "gradle/wrapper-validation-action@460a3ca55fc5d559238a0efc7fa9f7465df8585d"),
+                           ("min-wrapper-count", "0"), ("allow-snapshots", "true"),
+                           ("allow-checksums", "0" * 64)):
+            graph = deepcopy(self.workflow)
+            for worker in ("unit-tests", "integration-tests"):
+                wrapper = graph["jobs"][worker]["steps"][4]
+                if key == "uses":
+                    wrapper[key] = value
+                else:
+                    wrapper["with"][key] = value
+            with self.subTest(key=key):
+                self.assertNotEqual(self.validate(graph).returncode, 0)
+
     def test_actual_aggregate_requires_success_for_every_worker(self):
         job = self.workflow['jobs']['tests-required']
         self.assertEqual(job['if'], 'always()')
