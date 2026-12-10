@@ -6,6 +6,8 @@ import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingFailure
 import com.example.bot.data.client.onboarding.OnboardingMutation
 import com.example.bot.data.client.onboarding.OnboardingRead
+import com.example.bot.data.client.onboarding.SHOWCASE_SOURCE_BYTES
+import com.example.bot.data.client.onboarding.StaffTaskPhotoUpload
 import com.example.bot.http.ErrorCodes
 import com.example.bot.http.respondError
 import com.example.bot.plugins.TrustedBotConnection
@@ -17,6 +19,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
+import io.ktor.server.application.install
+import io.ktor.server.plugins.requestsize.RequestSizeLimit
+import io.ktor.server.plugins.requestsize.RequestTooLargeException
+import io.ktor.server.plugins.requestsize.maxRequestSize
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
@@ -51,6 +57,7 @@ internal fun Application.registerClientOnboardingRoutes(
             // The shared /api/client route receives its single guard in clientContextRoutes.
             clientInvitationEndpoints(api)
             clientApplicationEndpoints(api)
+            staffTaskEndpoints(repository)
         }
         route("/api/platform/onboarding") {
             withPlatformOnboardingAuth(connection, configuredOwnerId)
@@ -59,6 +66,90 @@ internal fun Application.registerClientOnboardingRoutes(
         }
     }
 }
+
+private fun Route.staffTaskEndpoints(repository: ClientOnboardingRepository) {
+    route("/clubs/{id}/staff-tasks") {
+        get {
+            call.safeOnboarding { repository.staffTasks(call.onboardingActor(), call.positiveId("id"), null) }
+        }
+        post {
+            call.safeOnboarding {
+                repository.staffTaskCommand(
+                    call.onboardingActor(),
+                    call.positiveId("id"),
+                    null,
+                    call.onboardingBody(),
+                    call.taskKey(),
+                )
+            }
+        }
+        route("/{task}") {
+            get {
+                call.safeOnboarding {
+                    repository.staffTasks(call.onboardingActor(), call.positiveId("id"), call.positiveId("task"))
+                }
+            }
+            post {
+                call.safeOnboarding {
+                    repository.staffTaskCommand(
+                        call.onboardingActor(),
+                        call.positiveId("id"),
+                        call.positiveId("task"),
+                        call.onboardingBody(),
+                        call.taskKey(),
+                    )
+                }
+            }
+            route("/photos") {
+                install(RequestSizeLimit) { maxRequestSize = SHOWCASE_SOURCE_BYTES + MULTIPART_OVERHEAD_BYTES }
+                post {
+                    call.onboardingResponse {
+                        val actor = call.onboardingActor()
+                        val club = call.positiveId("id")
+                        val task = call.positiveId("task")
+                        val key = call.taskKey()
+                        repository.authorizeStaffTaskUpload(actor, club, task)
+                        call.withShowcaseUpload {
+                            call.respond(
+                                repository.uploadStaffTaskPhoto(
+                                    actor,
+                                    club,
+                                    task,
+                                    StaffTaskPhotoUpload(
+                                        key,
+                                        it.contentType.withoutParameters().toString(),
+                                        it.sha256,
+                                        it.tempFile,
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            get("/photos/{photo}") {
+                call.onboardingResponse {
+                    val bytes =
+                        repository.staffTaskPhoto(
+                            call.onboardingActor(),
+                            call.positiveId("id"),
+                            call.positiveId("task"),
+                            call.parameters["photo"] ?: invalidOnboardingInput(),
+                        )
+                    call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
+                    call.response.headers.append("X-Content-Type-Options", "nosniff")
+                    call.respondBytes(bytes, ContentType.Image.JPEG)
+                }
+            }
+        }
+    }
+}
+
+private fun ApplicationCall.taskKey(): String =
+    request.headers
+        .getAll("Idempotency-Key")
+        ?.singleOrNull()
+        ?.takeIf(COMMAND_KEY::matches) ?: invalidOnboardingInput()
 
 private fun Route.clientInvitationEndpoints(api: OnboardingHttp) {
     post("/manager-invitations/resolve") { api.read(call, OnboardingRead.MANAGER_INVITATION_RESOLVE, body = true) }
@@ -393,6 +484,8 @@ private suspend fun ApplicationCall.onboardingResponse(block: suspend () -> Unit
         block()
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (_: RequestTooLargeException) {
+        respondError(HttpStatusCode.PayloadTooLarge, "payload_too_large")
     } catch (failure: OnboardingFailure) {
         val status =
             when (failure.code) {
@@ -400,6 +493,10 @@ private suspend fun ApplicationCall.onboardingResponse(block: suspend () -> Unit
                 "not_found" -> HttpStatusCode.NotFound
                 "forbidden" -> HttpStatusCode.Forbidden
                 "validation_error", "finance_correction_reason_required" -> HttpStatusCode.BadRequest
+                "task_photo_limit", "invalid_showcase_image" -> HttpStatusCode.BadRequest
+                "payload_too_large" -> HttpStatusCode.PayloadTooLarge
+                "unsupported_media_type" -> HttpStatusCode.UnsupportedMediaType
+                "showcase_busy" -> HttpStatusCode.ServiceUnavailable
                 "location_required" -> HttpStatusCode.BadRequest
                 ErrorCodes.INVITATION_LINK_UNAVAILABLE -> HttpStatusCode.ServiceUnavailable
                 in conflictCodes -> HttpStatusCode.Conflict

@@ -11,5 +11,14 @@
 .gc-music-staff .gc-music-rights input { width: 1.2rem; height: 1.2rem; margin: 0; }
 
 .gc-music-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+.gc-music-tabs .gc-secondary { width: auto; min-width: 0; flex: 1; padding-inline: .45rem; }
 .gc-music-tabs [aria-pressed="true"] { background: var(--nc-tint); font-weight: 700; }
 .gc-music-favourite { margin-top: .5rem; }
+.gc-playlist-row { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-block: .65rem; }
+.gc-playlist-editor fieldset { display: grid; gap: .75rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+.gc-playlist-editor legend { margin-bottom: .75rem; font-weight: 650; }
+.gc-playlist-order { padding-inline-start: 1.5rem; margin-block: 0; }
+.gc-playlist-order li { margin-bottom: .65rem; overflow-wrap: anywhere; }
+.gc-playlist-order .ob-actions { margin-block: .3rem; }
+.gc-playlist-order button { min-width: 44px; justify-content: center; }
+.gc-playlist-publication { margin-top: .9rem; }

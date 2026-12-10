@@ -160,6 +160,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
             GuestPublication(setOfNotNull(fixture.club.toLong().takeIf { enabled }), allowedTelegramIds),
         showcase: Boolean = false,
         deskClock: Clock = Clock.systemUTC(),
+        musicClock: Clock? = null,
         installExtra: ApplicationTestBuilder.() -> Unit = {},
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) = testApplication {
@@ -180,7 +181,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                     publication = publication,
                 )
             guestCabinetRoutes(cabinet) { TEST_BOT_TOKEN }
-            val authority = GuestProgramAuthority(source, clock)
+            val authority = GuestProgramAuthority(source, musicClock ?: clock)
             guestProgramRoutes(authority) { TEST_BOT_TOKEN }
             val db = Database.connect(source)
             guestInvitationRoutes(
@@ -199,7 +200,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                     source,
                     clubId.takeIf { enabled },
                     authority,
-                    clock = clock,
+                    clock = musicClock ?: clock,
                     publication = publication,
                 ),
                 MusicAssetRepositoryImpl(db),

@@ -1,5 +1,8 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.assignments.NEWS_SEND
+import com.example.bot.data.client.assignments.PHOTO_PUBLISH
+import com.example.bot.data.client.assignments.liveManagerDelegations
 import com.example.bot.data.client.assignments.managerSourcePermissions
 import com.example.bot.data.client.assignments.managerSources
 import kotlinx.coroutines.CoroutineDispatcher
@@ -253,13 +256,37 @@ internal class GuestNewsSession(
         ) {
             return false
         }
-        return session.managerSources(client, id, author).any { row ->
-            row["role_code"] == "CLUB_MANAGER" &&
-                when (topic) {
-                    GuestNewsTopic.EVENTS -> WRITE_CALENDAR in session.managerSourcePermissions(row)
-                    GuestNewsTopic.PHOTOS -> WRITE_PROFILE in session.managerSourcePermissions(row)
-                    GuestNewsTopic.MUSIC -> "music.publish" in clubManagerCapabilities
-                }
+        val sources = session.managerSources(client, id, author)
+        val manager =
+            sources.any { row ->
+                row["role_code"] == "CLUB_MANAGER" &&
+                    when (topic) {
+                        GuestNewsTopic.EVENTS -> WRITE_CALENDAR in session.managerSourcePermissions(row)
+                        GuestNewsTopic.PHOTOS -> WRITE_PROFILE in session.managerSourcePermissions(row)
+                        GuestNewsTopic.MUSIC -> "music.publish" in clubManagerCapabilities
+                    }
+            }
+        return manager || session.delegatedNewsAllowed(client, id, author, sources, topic)
+    }
+
+    private fun OnboardingSession.delegatedNewsAllowed(
+        client: Long,
+        club: Long,
+        author: Long,
+        sources: List<DbRow>,
+        topic: GuestNewsTopic,
+    ): Boolean {
+        val permissions = guestProgramCapabilities(client, club, author)
+        if (NEWS_SEND !in permissions) return false
+        val settings =
+            sources.flatMap { source ->
+                managerSourcePermissions(source) +
+                    liveManagerDelegations(source).mapNotNull { it["permission_code"] }
+            }
+        return when (topic) {
+            GuestNewsTopic.EVENTS -> WRITE_CALENDAR in settings
+            GuestNewsTopic.PHOTOS -> PHOTO_PUBLISH in permissions || WRITE_PROFILE in settings
+            GuestNewsTopic.MUSIC -> "music.publish" in permissions
         }
     }
 

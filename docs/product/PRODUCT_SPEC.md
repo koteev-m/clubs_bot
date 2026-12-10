@@ -245,6 +245,19 @@ DB/PostgreSQL lifecycle. Выбор стола требует явного со�
 может открыть предпросмотр новости о текущей версии релиза. Постановка
 новости в очередь требует отдельного подтверждения.
 
+Клубные подборки публикуются отдельно от черновиков. Гость видит в
+подборке только доступные опубликованные релизы. Снятие релиза прекращает
+его доступность в подборке, избранном и плеере.
+
+В карточке менеджера клуба «Доступы» объединяют доступные управляющему
+настройки и гостевую программу. Управляющий подтверждает конкретный набор.
+Подготовка и публикация музыкальных подборок и фотоотчётов делегируются
+отдельно в пределах действующего назначения менеджера. Ранее выданное
+право редактировать профиль сохраняет оба действия с фотоотчётами.
+Доступ к новостям делегируется отдельно и требует полномочия на публикацию
+материала соответствующей темы. Эти доступы не дают права передавать их
+другим сотрудникам и не меняют допуски к управлению командой или финансам.
+
 ## 16. Communications и broadcasts
 
 | Requirement ID | Нормализованное требование | Тип | Source locator | Dependencies |
@@ -465,7 +478,7 @@ iBota не является способом обойти этот порядо�
 | DEC-029 | `AMEND` — active accepted extension | staff-only walk-in seating создаёт table session без fictitious booking; только authorized staff, свободный стол текущей operational night, stop-sales/blocks, explicit deposit/bill/club mode, confirmation/audit/ledger; optional Night Pass не позволяет обойти check-in/stamp/loyalty; не guest section и не first slice | Table operations / finance configuration phase | [DEC-029](OPEN_DECISIONS.md#dec-029--spontaneous-tables-staff-only-walk-in-seating) |
 | DEC-030 | `DEFER` — accepted defer classification | Deferred hypothesis, not current target promise, MVP or navigation; no implementation requirement until revisit after canonical Night Pass/check-in, loyalty ledger, reward catalogue, anti-fraud and audit, with upgrade subject, eligibility, selection, budget, validity, staff confirmation and abuse prevention separately defined | Loyalty phase, deferred after prerequisites | [DEC-030](OPEN_DECISIONS.md#dec-030--mystery-upgrade) |
 | DEC-031 | `AMEND` — active accepted extension | Club-configured canonical allocation categories; every deposit/top-up operation may split across active categories with exact totals and historical category snapshot; append-only correcting operation requires reason/confirmation/audit; security stays separate, revenue articles are a different taxonomy, guest cannot see internal allocation; initial catalogue unresolved and not first slice | Table operations / finance configuration phase | [DEC-031](OPEN_DECISIONS.md#dec-031--richer-allocation-categories) |
-| DEC-032 | `AMEND` — active accepted extension | After read-only catalogue, private favourites may bookmark only published tracks/sets without bypassing moderation/access and without exposing user lists; after accepted DJ role/authoring, authorized DJ/admin may create rights-aware moderated curated playlists, and each playlist is associated with club, event or operational night; no public user playlists, collaboration, social catalogue or accepted battles/stems; no first-slice/navigation before music phase | Music phase | [DEC-032](OPEN_DECISIONS.md#dec-032--playlistsfavourites) |
+| DEC-032 | `AMEND` — active accepted extension | Private favourites сохраняют доступ только к опубликованным материалам. Действующий управляющий собирает и публикует подборки своего клуба и может отдельно делегировать менеджеру подготовку и публикацию. Сохранённый черновик и опубликованный снимок разделены. Исходные ограничения публикации и прав продолжают действовать. Роль DJ, привязка к событию или ночи, публичные пользовательские подборки и совместное редактирование отложены. | Music phase | [DEC-032](OPEN_DECISIONS.md#dec-032--playlistsfavourites) |
 | DEC-033 | `AMEND` — active accepted extension | Channel posts target only pre-connected allowlisted club/network channels under separate communications permission, preview and explicit confirmation; arbitrary text IDs have no authority, PII/staff-only content is forbidden, actor/target/confirmed content/result are audited, edit/delete is separately confirmed; distinct from personal/segmented delivery, no automatic scheduling, not first slice | Communications phase | [DEC-033](OPEN_DECISIONS.md#dec-033--channel-posts) |
 | DEC-034 | `AMEND` — active accepted extension | Authorized on-demand exports derive from canonical reports with fixed filters/period/scope/timezone and metadata, frozen financial or explicit non-final semantics, PII minimization/permission and sensitive access audit; formats remain an implementation-slice choice. Scheduled reports follow canonical metrics and accepted delivery with allowlists, test/enablement/log/bounded retry/dedup; AI narrative cannot replace numbers and remains blocked by accepted AI-grounding contract; not first slice/navigation | Analytics/communications phase | [DEC-034](OPEN_DECISIONS.md#dec-034--exportsauto-reports) |
 | DEC-035 | `AMEND` — active accepted extension | Versioned allowlisted configuration templates are created and published only by Owner or an authorized GLOBAL role; templates and explicit-category create-from-existing snapshots produce validated, previewed, confirmed, audited drafts with new independent IDs and no live link; secrets, credentials/keys, staff/roles, guests/PII, booking/entrance/session/financial/audit/idempotency/incident/delivery runtime state never copy; content/media is explicit and rights-checked; no first slice or guest navigation | Onboarding/network-scaling phase | [DEC-035](OPEN_DECISIONS.md#dec-035--cloningtemplates) |
@@ -1446,11 +1459,27 @@ BackButton открывают логический родительский ра
 
 #### Задания сотрудникам
 
-Владелец может поручать задачи управляющим, управляющий — своим подчинённым.
-Поручение описывает ожидаемую работу. Для её выполнения сотруднику нужны
-отдельно подтверждённые полномочия в соответствующем клубе. Создание или
-закрытие задачи само по себе не выдаёт и не отзывает доступ. Реализация
-CRM для поручений относится к следующему этапу.
+Поручение относится к одному клубу и связывает автора и одного исполнителя.
+Владелец бизнеса поручает работу управляющему сети или управляющему своего
+клуба. Управляющий сети ставит задачи управляющим клубов из своего явного
+назначения. Управляющий клуба самостоятельно ставит задачи менеджеру,
+менеджеру входа, финансовому менеджеру или промоутеру своего клуба.
+Поручение содержит название, ожидаемую работу и необязательный срок по
+времени клуба. Открытая операционная ночь не требуется.
+
+Получатель явно принимает поручение. Сдача переводит результат на проверку.
+Фото и комментарий необязательны независимо друг от друга. Автор принимает
+результат, возвращает его с замечанием или отменяет поручение с сохранением
+истории. Новая сдача сохраняет прошлые версии результата и вложения.
+
+Руководитель может делегировать подзадачи по той же иерархии и остаётся
+ответственным за исходную работу. Открытые подзадачи блокируют сдачу вверх.
+Отмена останавливает незавершённую ветку, сохраняя завершённые результаты.
+Каждый уровень видит содержание и вложения только своих поручений. Отзыв
+назначения прекращает доступ, сохраняя историю для участника с действующим
+назначением. Поручения не выдают полномочий для выполнения самой работы.
+Заметность обеспечивают списки и счётчик в кабинете.
+[Контракт и приёмка](../ops/staff-tasks.md).
 
 #### Серверная финансовая изоляция
 
@@ -1842,8 +1871,10 @@ TTL HOLD указан только для оформления. Карточка
 версия разделены. Гость видит последние альбомы и может открыть весь архив
 из страницы клуба. Опубликованный альбом доступен после окончания ночи,
 пока доступен сам клуб и альбом. Дата вечеринки независима от времени
-загрузки и от операционной и финансовой смены. Управление использует
-`client.club.profile.write` в пределах выбранного клуба.
+загрузки и от операционной и финансовой смены. В пределах выбранного клуба
+`photo.reports.prepare` разрешает подготовку черновика, а
+`photo.reports.publish` — публикацию сохранённой версии и снятие с
+публикации. Действующее `client.club.profile.write` сохраняет обе операции.
 
 ### 29.27. Гостевой депозит стола и особое условие ночи
 

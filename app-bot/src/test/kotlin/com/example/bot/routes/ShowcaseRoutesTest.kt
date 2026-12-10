@@ -43,7 +43,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
+open class ShowcaseRoutesTest : ShowcaseUploadsFixture() {
     @Test
     fun `dated photo report publishes an isolated snapshot and stays independent of operations`() =
         database { source ->
@@ -237,32 +237,6 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
 
     private fun DataSource.photoReportAssetCount(id: String): String =
         scalar("SELECT COUNT(*) FROM guest_photo_report_assets WHERE photo_id='$id'")
-
-    private suspend fun ApplicationTestBuilder.createAlbum(
-        path: String,
-        actor: Long,
-    ): Pair<String, String> {
-        val id = UUID.randomUUID().toString()
-        ok("$path/create", actor, obj(), key = id)
-        return "$path/$id" to id
-    }
-
-    private fun reportDraft(
-        version: String,
-        photo: String,
-    ): JsonObject {
-        val draft =
-            JsonObject(
-                obj("title" to "Synthetic album", "eventDate" to "2025-01-02", "cover" to photo) +
-                    ("photos" to JsonArray(listOf(JsonPrimitive(photo)))),
-            )
-        return JsonObject(obj("version" to version) + ("draft" to draft))
-    }
-
-    private fun reportPublication(
-        version: String,
-        visible: Boolean,
-    ): JsonObject = JsonObject(obj("version" to version) + ("visible" to JsonPrimitive(visible)))
 
     private fun seedPhotoReportReceipts(
         source: DataSource,
@@ -606,7 +580,72 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
             }
         }
 
-    private suspend fun ApplicationTestBuilder.upload(
+    private fun reference(id: String) = obj("assetId" to id, "alt" to "Пример")
+
+    private fun config(vararg fields: Pair<String, kotlinx.serialization.json.JsonElement>) = JsonObject(mapOf(*fields))
+
+    private fun draftCommand(
+        version: String,
+        draft: JsonObject,
+    ) = JsonObject(obj("expectedVersion" to version) + ("draft" to draft))
+
+    private fun jpeg(
+        width: Int,
+        height: Int,
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+        assertTrue(ImageIO.write(image, "jpeg", output))
+        return output.toByteArray()
+    }
+
+    private companion object {
+        const val SECOND_REPORT_OWNER = 998207L
+        const val SECOND_REPORT_EDITOR = 998208L
+    }
+}
+
+@Tag("it")
+class ShowcaseRoutesPostgresIT : ShowcaseRoutesTest() {
+    @Test
+    fun `concurrent clubs honor global usage and reclaim only expired orphans`() = checkConcurrentPhotoReportQuota()
+
+    override fun databaseAt(
+        target: String?,
+        block: (DataSource) -> Unit,
+    ) = withClientManagerPostgres(target, block)
+}
+
+private const val ORIGINAL_PAYLOAD = "untrusted appended source metadata"
+
+open class ShowcaseUploadsFixture : GuestCabinetRoutesFixture() {
+    protected suspend fun ApplicationTestBuilder.createAlbum(
+        path: String,
+        actor: Long,
+    ): Pair<String, String> {
+        val id = UUID.randomUUID().toString()
+        ok("$path/create", actor, obj(), key = id)
+        return "$path/$id" to id
+    }
+
+    protected fun reportDraft(
+        version: String,
+        photo: String,
+    ): JsonObject {
+        val draft =
+            JsonObject(
+                obj("title" to "Synthetic album", "eventDate" to "2025-01-02", "cover" to photo) +
+                    ("photos" to JsonArray(listOf(JsonPrimitive(photo)))),
+            )
+        return JsonObject(obj("version" to version) + ("draft" to draft))
+    }
+
+    protected fun reportPublication(
+        version: String,
+        visible: Boolean,
+    ): JsonObject = JsonObject(obj("version" to version) + ("visible" to JsonPrimitive(visible)))
+
+    protected suspend fun ApplicationTestBuilder.upload(
         path: String,
         bytes: ByteArray,
         user: Long = SECOND_MANAGER,
@@ -632,51 +671,69 @@ open class ShowcaseRoutesTest : GuestCabinetRoutesFixture() {
             )
         }
 
-    private fun reference(id: String) = obj("assetId" to id, "alt" to "Пример")
-
-    private fun config(vararg fields: Pair<String, kotlinx.serialization.json.JsonElement>) = JsonObject(mapOf(*fields))
-
-    private fun draftCommand(
-        version: String,
-        draft: JsonObject,
-    ) = JsonObject(obj("expectedVersion" to version) + ("draft" to draft))
-
-    private suspend fun HttpResponse.okBody(): JsonObject {
+    protected suspend fun HttpResponse.okBody(): JsonObject {
         val body = bodyAsText()
         assertEquals(HttpStatusCode.OK, status, body)
         return Json.parseToJsonElement(body).jsonObject
     }
 
-    private fun jpeg(
-        width: Int,
-        height: Int,
-    ): ByteArray {
-        val output = ByteArrayOutputStream()
-        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
-        assertTrue(ImageIO.write(image, "jpeg", output))
-        return output.toByteArray()
-    }
-
-    private fun png(color: Color = Color.GREEN): ByteArray {
+    protected fun png(color: Color = Color.GREEN): ByteArray {
         val picture = BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB)
         picture.setRGB(1, 1, color.rgb)
         val output = ByteArrayOutputStream()
         assertTrue(ImageIO.write(picture, "png", output))
         return output.toByteArray() + ORIGINAL_PAYLOAD.encodeToByteArray()
     }
+}
 
-    private companion object {
-        const val ORIGINAL_PAYLOAD = "untrusted appended source metadata"
-        const val SECOND_REPORT_OWNER = 998207L
-        const val SECOND_REPORT_EDITOR = 998208L
-    }
+open class DelegatedPhotoReportRoutesTest : ShowcaseUploadsFixture() {
+    @Test
+    fun `delegated photo preparation uploads images while separate publication exposes only a saved album`() =
+        database { source ->
+            val fixture = prepare(source)
+            withGuestApp(source, fixture, showcase = true, guestTime = Instant.now().plusSeconds(30)) {
+                val staff = "$C/clubs/${fixture.club}/photo-reports"
+                val roster = "$C/clubs/${fixture.club}/managers"
+                val guest = "/api/guest-cabinet/clubs/${fixture.club}/photo-reports"
+
+                suspend fun grant(code: String) {
+                    val state = ok(roster, SECOND_MANAGER)
+                    val floor =
+                        state["assignments"]!!.jsonArray.map { it.jsonObject }.single {
+                            it.string("role") == "FLOOR_MANAGER"
+                        }
+                    val fields =
+                        obj(
+                            "action" to "access_set",
+                            "assignmentId" to floor.string("id"),
+                            "expectedVersion" to state.string("version"),
+                            "expectedAssignmentVersion" to floor.string("version"),
+                        )
+                    val change = JsonObject(obj("permission" to code) + ("enabled" to JsonPrimitive(true)))
+                    val command =
+                        JsonObject(
+                            fields + mapOf("confirmed" to JsonPrimitive(true), "changes" to JsonArray(listOf(change))),
+                        )
+                    ok(roster, SECOND_MANAGER, command)
+                }
+                grant("photo.reports.prepare")
+                val (album, id) = createAlbum(staff, THIRD_MANAGER)
+                val photo = upload("$album/upload", png(), user = THIRD_MANAGER).okBody().string("id")
+                ok("$album/draft", THIRD_MANAGER, reportDraft("1", photo))
+                requestAs("$album/publication", THIRD_MANAGER, reportPublication("2", true))
+                    .assertClientError(HttpStatusCode.NotFound, "not_found")
+                requestAs("$guest/$id", CABINET_GUEST).assertClientError(HttpStatusCode.NotFound, "not_found")
+                grant("photo.reports.publish")
+                ok("$album/publication", THIRD_MANAGER, reportPublication("2", true))
+                assertEquals(HttpStatusCode.OK, requestAs("$guest/$id/assets/$photo/full", CABINET_GUEST).status)
+                val data = ok("$C/clubs/${fixture.club}/profile", THIRD_MANAGER)
+                assertFalse(JsonPrimitive("client.club.profile.write") in data["permissions"]!!.jsonArray)
+            }
+        }
 }
 
 @Tag("it")
-class ShowcaseRoutesPostgresIT : ShowcaseRoutesTest() {
-    @Test
-    fun `concurrent clubs honor global usage and reclaim only expired orphans`() = checkConcurrentPhotoReportQuota()
-
+class DelegatedPhotoReportRoutesPostgresIT : DelegatedPhotoReportRoutesTest() {
     override fun databaseAt(
         target: String?,
         block: (DataSource) -> Unit,

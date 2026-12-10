@@ -16,6 +16,7 @@ import {
 } from './GuestShowcaseMedia';
 import { GuestQuestions } from './GuestQuestions';
 import { GuestMusic } from './GuestMusic';
+import { GuestPlaylists } from './GuestPlaylists';
 import { GuestInvitations, guestInvitationRoot, type GuestInvitationCard } from './GuestInvitations';
 import { GuestRegistration } from './GuestRegistration';
 import { GuestLoyalty, GuestVisits } from './GuestVisits';
@@ -32,7 +33,7 @@ const networkLaunchPattern = new RegExp(`^gn_(${id})$`);
 const clubIdPattern = new RegExp(`^${id}$`);
 const invitationLaunchPattern = new RegExp(`^gc_(${id})_i_([0-9a-f]{32})$`);
 const signupLaunchPattern = new RegExp(`^gc_(${id})_s_([0-9a-f]{32})$`);
-const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|news|music|visits|loyalty|invitations|q|r|[enqm]/${id}|(?:b|confirmed|r)/${uuid})$`);
+const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|news|music|playlists|visits|loyalty|invitations|q|r|[enqm]/${id}|pl/${id}|(?:b|confirmed|r)/${uuid})$`);
 
 function guestLaunch(start?: string): { club?: string; route?: string; token?: string; registrationToken?: string; network?: string } {
   const network = start?.match(networkLaunchPattern);
@@ -317,7 +318,8 @@ export function GuestSession({
       if (previous) requestAnimationFrame(() => window.scrollTo(0, previous.scroll));
     }
     else if (page === 'b' || page === 'confirmed') go('bookings');
-    else if (page === 'm') go('music');
+    else if (page === 'm' || page === 'playlists') go('music');
+    else if (page === 'pl') go('playlists');
     else if (page === 'n' || page === 'e') go('calendar');
     else if (page === 'loyalty' || page === 'visits' || page === 'news') go('profile');
     else if (page === 'q' && selected) go('q');
@@ -351,7 +353,7 @@ export function GuestSession({
 
   useEffect(() => {
     if (!enabled) return;
-    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'signup', 'r', 'm', 'news'].includes(page)) return;
+    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'signup', 'r', 'm', 'playlists', 'pl', 'news'].includes(page)) return;
     webApp.BackButton?.show();
     webApp.BackButton?.onClick(back);
     return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
@@ -671,7 +673,10 @@ export function GuestSession({
         })} /> : <section className="gc-card"><h1>Бронь недоступна</h1></section>}
     </>}
     {(page === 'music' || page === 'm') && <GuestMusic clubId={home.clubId} itemId={page === 'm' ? selected : undefined}
-      credential={credential} request={request} enabled={enabled} />}
+      credential={credential} request={request} enabled={enabled} openPlaylists={() => go('playlists')} />}
+    {(page === 'playlists' || page === 'pl') && <GuestPlaylists key={route} clubId={home.clubId}
+      playlistId={page === 'pl' ? selected : undefined} credential={credential} request={request} enabled={enabled}
+      open={id => go('pl/' + id)} back={back} />}
     {page === 'news' && <GuestClubNewsSettings club={home.clubId} name={home.name} request={request} enabled={enabled} back={back} />}
     {page === 'signup' && registrationToken && <GuestRegistration key={registrationToken} request={request}
       club={home.clubId} credential={credential} token={registrationToken} name={home.guestName ?? ''} enabled={enabled}
@@ -712,7 +717,7 @@ export function GuestSession({
     <nav className="gc-nav" aria-label="Разделы гостевого кабинета">
       <button aria-current={homeTab ? 'page' : undefined} onClick={() => go('home')}><HomeIcon />Главная</button>
       <button aria-current={['bookings', 'b', 'confirmed'].includes(page) ? 'page' : undefined} onClick={() => go('bookings')}><CalendarDays />Мои брони</button>
-      <button aria-current={page === 'music' ? 'page' : undefined} onClick={() => go('music')}><Music2 />Музыка</button>
+      <button aria-current={['music', 'm', 'playlists', 'pl'].includes(page) ? 'page' : undefined} onClick={() => go('music')}><Music2 />Музыка</button>
       <button aria-current={['profile', 'visits', 'loyalty', 'news'].includes(page) ? 'page' : undefined} onClick={() => go('profile')}><UserRound />Профиль</button>
     </nav>
   </main>;

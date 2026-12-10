@@ -1,7 +1,12 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.assignments.MANAGE_OPERATIONS_TEAM
 import com.example.bot.data.client.assignments.activeManagerSourcesSql
-import com.example.bot.data.client.assignments.managerRoleCodes
+import com.example.bot.data.client.assignments.contentDelegations
+import com.example.bot.data.client.assignments.liveManagerDelegations
+import com.example.bot.data.client.assignments.managerSourcePermissions
+import com.example.bot.data.client.assignments.managerSources
+import com.example.bot.data.client.assignments.targetManagerTuple
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,7 +26,8 @@ internal val guestProgramDelegable =
     )
 
 internal val clubManagerCapabilities =
-    guestProgramDelegable + setOf("invitations.manage", "loyalty.manage") - "invitations.deliver"
+    guestProgramDelegable + setOf("invitations.manage", "loyalty.manage") + contentDelegations.keys -
+        "invitations.deliver"
 
 /** Capability resolution uses the signed identity and the same scoped assignments as the club roster. */
 class GuestProgramAuthority(
@@ -56,7 +62,7 @@ class GuestProgramAuthority(
             if (sql.guestProgramPresent) {
                 val session = staffSession(sql, actor)
                 val client = session.requireClubGrant(club)
-                session.requireBusinessIdentity()
+                sql.requireWorkingIdentity(actor, clock.instant())
                 session.guestProgramCapabilities(client, club)
             } else {
                 emptySet()
@@ -111,23 +117,55 @@ class GuestProgramAuthority(
 internal fun OnboardingSession.guestProgramCapabilities(
     client: Long,
     club: Long,
+    user: Long? = userId,
 ): Set<String> {
-    val roles = if (sql.guestProgramPresent) managerRoleCodes(client, club) else emptySet()
-    if (roles.isEmpty()) return emptySet()
+    val interactiveLegacy = user == userId && !targetManagerTuple(client, club)
+    if (!sql.guestProgramPresent || user == null || interactiveLegacy) return emptySet()
+    val sources = managerSources(client, club, user)
+    val roles = sources.map { it["role_code"] }.toSet()
     return buildSet {
         if ("CLUB_MANAGER" in roles) addAll(clubManagerCapabilities)
         if ("PROMOTER" in roles) add("invitations.issue")
         if ("ENTRANCE_MANAGER" in roles) add("invitations.checkin")
-        val delegated =
-            sql.rows(
-                "SELECT DISTINCT g.permission_code FROM ($activeManagerSourcesSql) s " +
-                    "JOIN client_club_guest_program_access g ON g.assignment_id=s.id " +
-                    "WHERE s.client_id=? AND s.club_id=? AND s.user_id=?",
-                now,
-                client,
-                club,
-                userId,
+        sources.filter { it["role_code"] == "FLOOR_MANAGER" }.forEach { source ->
+            addAll(
+                liveManagerDelegations(
+                    source,
+                ).mapNotNull { it["permission_code"] }.filter(contentDelegations::containsKey),
             )
-        addAll(delegated.mapNotNull { it["permission_code"] }.filter(guestProgramDelegable::contains))
+        }
+        addAll(liveGuestProgramGrants(client, club, user))
     }
+}
+
+internal fun OnboardingSession.liveGuestProgramGrants(
+    client: Long,
+    club: Long,
+    user: Long,
+    assignment: java.util.UUID? = null,
+): Set<String> {
+    val traced = sql.contentDelegationPresent
+    val select = if (traced) ",g.issuer_assignment_id,a.user_id AS issuer_user_id" else ""
+    val join = if (traced) " LEFT JOIN client_role_assignments a ON a.id=g.issuer_assignment_id" else ""
+    val filter = if (assignment == null) "" else " AND s.id=?"
+    val values = listOfNotNull(now, client, club, user, assignment)
+    val grants =
+        sql.rowsWithArguments(
+            "SELECT g.permission_code$select FROM ($activeManagerSourcesSql) s " +
+                "JOIN client_club_guest_program_access g ON g.assignment_id=s.id$join " +
+                "WHERE s.client_id=? AND s.club_id=? AND s.user_id=?$filter",
+            values,
+        )
+    return grants
+        .filter { grant ->
+            grant["issuer_assignment_id"] == null ||
+                grant["issuer_user_id"]?.toLong()?.let { issuer ->
+                    managerSources(client, club, issuer).any {
+                        it["id"] == grant["issuer_assignment_id"] &&
+                            it["role_code"] == "CLUB_MANAGER" &&
+                            MANAGE_OPERATIONS_TEAM in managerSourcePermissions(it)
+                    }
+                } == true
+        }.mapNotNull { it["permission_code"]?.takeIf(guestProgramDelegable::contains) }
+        .toSet()
 }

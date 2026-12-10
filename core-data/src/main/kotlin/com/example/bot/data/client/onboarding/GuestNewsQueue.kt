@@ -104,20 +104,26 @@ class GuestNewsQueue internal constructor(
             pacing()
             val candidate =
                 sql.row(
-                    "SELECT d.user_id,d.consent_version,c.topic FROM guest_news_deliveries d " +
+                    "SELECT d.user_id,d.consent_version,c.topic,c.client_id,c.author_id,c.material_id,c.fingerprint " +
+                        "FROM guest_news_deliveries d " +
                         "JOIN guest_news_campaigns c ON c.id=d.campaign_id AND c.club_id=d.club_id " +
                         "WHERE d.id=? AND d.club_id=? AND d.status='SENDING' AND d.claim_id=?",
                     send.id,
                     send.clubId,
                     send.claimId,
                 ) ?: return@transaction false
-            val pref = preference(send.clubId, candidate.long("user_id"), lock = true)
+            val club = club(send.clubId, lock = true)
             val topic = GuestNewsTopic.valueOf(checkNotNull(candidate["topic"]))
+            if (club == null || !currentCampaign(candidate, club, topic)) {
+                skip(send.id)
+                return@transaction false
+            }
+            val pref = preference(send.clubId, candidate.long("user_id"), lock = true)
             if (!consented(pref, topic, candidate.long("consent_version"))) {
                 skip(send.id)
                 return@transaction false
             }
-            val zone = clubNewsZone(sql.row("SELECT timezone FROM clubs WHERE id=?", send.clubId)?.get("timezone"))
+            val zone = clubNewsZone(club["timezone"])
             val checkedAt = now
             val isQuiet = zone != null && quietHours(checkNotNull(pref))?.contains(checkedAt, zone) == true
             if (zone == send.zone && checkedAt < send.validUntil && !isQuiet) return@transaction true
@@ -193,13 +199,31 @@ private fun GuestNewsSession.beginCurrentMaterial(
     val id = row.long("id")
     val zone = clubNewsZone(club["timezone"]) ?: return defer(id, now.plusSeconds(RECHECK_SECONDS), ZONE_UNAVAILABLE)
     val name = checkNotNull(club["name"])
-    val item = content(club).find(topic, checkNotNull(row["material_id"]))
-    return if (item != null && item.fingerprint(name) == row["fingerprint"]) {
+    val item = currentMaterial(row, club, topic)
+    return if (item != null) {
         beginEligible(row, quiet, zone, item, chat, name, topic)
     } else {
         skip(id)
     }
 }
+
+private fun GuestNewsSession.currentCampaign(
+    row: DbRow,
+    club: DbRow,
+    topic: GuestNewsTopic,
+): Boolean =
+    club.long("client_id") == row.long("client_id") &&
+        managerAllowed(club, row.long("author_id"), topic) &&
+        currentMaterial(row, club, topic) != null
+
+private fun GuestNewsSession.currentMaterial(
+    row: DbRow,
+    club: DbRow,
+    topic: GuestNewsTopic,
+): GuestNewsMaterial? =
+    content(club)
+        .find(topic, checkNotNull(row["material_id"]))
+        ?.takeIf { it.fingerprint(checkNotNull(club["name"])) == row["fingerprint"] }
 
 private fun GuestNewsSession.beginEligible(
     row: DbRow,

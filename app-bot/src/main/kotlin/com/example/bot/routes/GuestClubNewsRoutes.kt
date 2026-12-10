@@ -47,21 +47,25 @@ internal fun Application.guestClubNewsRoutes(
             }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = token)
             get("/{topic}") {
-                call.guestReply { respond(news.materials(guestActor(), guestClub(), newsTopic(parameters["topic"]))) }
+                call.guestReply {
+                    respond(
+                        news.materials(showcaseActor(), guestClub(), newsTopic(parameters["topic"])),
+                    )
+                }
             }
             post("/preview") {
                 call.guestReply {
                     val body = guestBody<PreviewBody>()
                     val revision = body.expectedMusicRevision?.let(::guestId)
-                    respond(news.preview(guestActor(), guestClub(), newsTopic(body.topic), body.material, revision))
+                    respond(news.preview(showcaseActor(), guestClub(), newsTopic(body.topic), body.material, revision))
                 }
             }
             get("/receipt/{id}") {
-                call.guestReply { respond(news.delivery(guestActor(), guestClub(), newsUuid(parameters["id"]))) }
+                call.guestReply { respond(news.delivery(showcaseActor(), guestClub(), newsUuid(parameters["id"]))) }
             }
             post("/confirm") {
                 call.guestReply {
-                    respond(news.confirm(guestActor(), guestClub(), newsUuid(guestBody<ConfirmBody>().id)))
+                    respond(news.confirm(showcaseActor(), guestClub(), newsUuid(guestBody<ConfirmBody>().id)))
                 }
             }
         }

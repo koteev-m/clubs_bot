@@ -33,6 +33,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
@@ -226,6 +227,7 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             source.exec("UPDATE music_items SET published_at=NULL WHERE id=$alternate")
             assertFalse(worker(news).runOnce())
             assertEquals("2", source.scalar("SELECT COUNT(*) FROM guest_news_deliveries WHERE status='SKIPPED'"))
+
             time.time = time.time.plusSeconds(1)
             source.exec("UPDATE music_items SET published_at='${time.time}' WHERE id=$alternate")
             confirm(staff, preview(staff, alternate, "MUSIC").string("id"))
@@ -398,6 +400,76 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals(HttpStatusCode.OK, settings(path, 2, emptyList()).first)
             assertFalse(news.queue.canStart(second))
             assertEquals("SKIPPED", source.scalar("SELECT status FROM guest_news_deliveries"))
+        }
+
+    @Test
+    fun `delegated news scope is rechecked before dispatch and material may withdraw after claim`() =
+        scenario { source, fixture, news, time ->
+            val roster = "$C/clubs/${fixture.club}/managers"
+            val staff = staffPath(fixture.club)
+
+            suspend fun grant(vararg permissions: Pair<String, Boolean>) {
+                val state = ok(roster, SECOND_MANAGER)
+                val floor =
+                    state["assignments"]!!.jsonArray.map { it.jsonObject }.single {
+                        it.string("role") == "FLOOR_MANAGER"
+                    }
+                val body =
+                    buildJsonObject {
+                        put("action", "access_set")
+                        put("expectedVersion", state.string("version"))
+                        put("assignmentId", floor.string("id"))
+                        put("expectedAssignmentVersion", floor.string("version"))
+                        put("confirmed", true)
+                        put(
+                            "changes",
+                            JsonArray(
+                                permissions.map { (code, enabled) ->
+                                    buildJsonObject {
+                                        put("permission", code)
+                                        put("enabled", enabled)
+                                    }
+                                },
+                            ),
+                        )
+                    }
+                ok(roster, SECOND_MANAGER, body)
+            }
+
+            val first = addRelease(source, fixture, time)
+            val firstMaterial = obj("topic" to "MUSIC", "material" to first)
+            assertEquals(HttpStatusCode.OK, settings(prefs(fixture), 0, listOf("MUSIC")).first)
+            grant("music.publish" to true)
+            assertEquals(HttpStatusCode.NotFound, requestAs("$staff/preview", THIRD_MANAGER, firstMaterial).status)
+            grant("club.news.send" to true)
+            assertEquals(HttpStatusCode.NotFound, requestAs("$staff/EVENTS", THIRD_MANAGER).status)
+
+            suspend fun prepare(material: JsonObject): com.example.bot.data.client.onboarding.GuestNewsSend {
+                val preview = ok("$staff/preview", THIRD_MANAGER, material)
+                ok("$staff/confirm", THIRD_MANAGER, obj("id" to preview.string("id")))
+                val claim = checkNotNull(news.queue.claim(Instant.EPOCH))
+                return checkNotNull(news.queue.begin(claim))
+            }
+
+            val revoked = prepare(firstMaterial)
+            grant("club.news.send" to false)
+            assertFalse(news.queue.canStart(revoked))
+            assertFalse(worker(news).runOnce())
+            assertEquals("SKIPPED", source.scalar("SELECT status FROM guest_news_deliveries"))
+
+            grant("club.news.send" to true)
+            time.time = time.time.plusSeconds(5)
+            val second = addRelease(source, fixture, time, id = "65432")
+            val withdrawn = prepare(obj("topic" to "MUSIC", "material" to second))
+            source.exec("UPDATE music_items SET published_at=NULL WHERE id=$second")
+            assertFalse(news.queue.canStart(withdrawn))
+            assertEquals("2", source.scalar("SELECT COUNT(*) FROM guest_news_deliveries WHERE status='SKIPPED'"))
+            time.time = time.time.plusSeconds(5)
+            val third = addRelease(source, fixture, time, id = "65433")
+            val ready = ok("$staff/preview", THIRD_MANAGER, obj("topic" to "MUSIC", "material" to third))
+            ok("$staff/confirm", THIRD_MANAGER, obj("id" to ready.string("id")))
+            assertTrue(worker(news) { SENT }.runOnce())
+            assertEquals("1", source.scalar("SELECT COUNT(*) FROM guest_news_deliveries WHERE status='SENT'"))
         }
 
     private fun scenario(

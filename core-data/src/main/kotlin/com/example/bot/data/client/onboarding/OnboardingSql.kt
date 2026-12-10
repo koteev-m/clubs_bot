@@ -6,6 +6,7 @@ import com.example.bot.data.client.assignments.REVOKE_CLUB_MANAGER
 import com.example.bot.data.client.assignments.managerPermissions
 import com.example.bot.data.client.assignments.managerRoleCodes
 import com.example.bot.data.client.assignments.targetManagerTuple
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -16,6 +17,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import javax.sql.DataSource
 
 internal class OnboardingSql(
     val connection: Connection,
@@ -32,6 +34,10 @@ internal class OnboardingSql(
             "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
                 "AND LOWER(TABLE_NAME)='client_club_guest_program_access'",
         ) != null
+    }
+
+    val contentDelegationPresent: Boolean by lazy {
+        row("SELECT 1 FROM permissions WHERE code=?", com.example.bot.data.client.assignments.NEWS_SEND) != null
     }
 
     private val hasBusinessOwnershipSchema by lazy {
@@ -546,3 +552,28 @@ internal fun OnboardingSql.isWorkingGuestClub(
         club,
         client,
     ) != null
+
+internal fun <T> DataSource.onboardingTransaction(
+    readOnly: Boolean,
+    beforeCommit: (OnboardingSql) -> Unit = {},
+    block: (OnboardingSql) -> T,
+): T =
+    connection.use { connection ->
+        connection.isReadOnly = readOnly
+        connection.transactionIsolation =
+            if (readOnly) Connection.TRANSACTION_REPEATABLE_READ else Connection.TRANSACTION_READ_COMMITTED
+        connection.autoCommit = false
+        try {
+            val sql = OnboardingSql(connection)
+            val result = block(sql)
+            beforeCommit(sql)
+            connection.commit()
+            result
+        } catch (cancelled: CancellationException) {
+            connection.rollback()
+            throw cancelled
+        } catch (failure: Exception) {
+            connection.rollback()
+            throw failure
+        }
+    }

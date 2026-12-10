@@ -1,5 +1,7 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.assignments.PHOTO_PREPARE
+import com.example.bot.data.client.assignments.PHOTO_PUBLISH
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -93,7 +95,7 @@ class PhotoReports internal constructor(
         actor: OnboardingActor,
         club: Long,
         report: String,
-    ) = editor(actor, club) { report(club, report) }
+    ) = editor(actor, club, permission = PHOTO_PREPARE) { report(club, report) }
 
     suspend fun staffList(
         actor: OnboardingActor,
@@ -111,7 +113,7 @@ class PhotoReports internal constructor(
         club: Long,
         report: String,
     ): JsonObject =
-        editor(actor, club, write = true) {
+        editor(actor, club, write = true, permission = PHOTO_PREPARE) {
             val id = showcaseUuid(report)
             if (find(club, id) == null) {
                 if (reports(club).size >= limits.albums) fail("photo_report_quota_exceeded")
@@ -138,7 +140,7 @@ class PhotoReports internal constructor(
         version: Long,
         draft: PhotoReportDraft,
     ): JsonObject =
-        editor(actor, club, write = true) {
+        editor(actor, club, write = true, permission = PHOTO_PREPARE) {
             val current = report(club, report)
             val next = draft.validated(limits.photos)
             if (current.config("draft") != next) {
@@ -164,7 +166,7 @@ class PhotoReports internal constructor(
         commandKey: String,
         visible: Boolean,
     ): JsonObject =
-        editor(actor, club, write = true) {
+        editor(actor, club, write = true, permission = PHOTO_PUBLISH) {
             val current = report(club, report)
             val key = showcaseUuid(commandKey)
             val intent = "$version:$visible"
@@ -237,7 +239,7 @@ class PhotoReports internal constructor(
         report: String,
         version: Long,
     ): JsonObject =
-        editor(actor, club, write = true) {
+        editor(actor, club, write = true, permission = PHOTO_PREPARE) {
             val current = find(club, showcaseUuid(report))
             if (current != null) {
                 if (current["published"] != null || current.long("version") != version) fail("version_conflict")
@@ -256,12 +258,12 @@ class PhotoReports internal constructor(
         format: String,
     ): JsonObject {
         val id = showcaseUuid(key)
-        editor(actor, club) {
+        editor(actor, club, permission = PHOTO_PREPARE) {
             report(club, report)
             previousUpload(club, report, id, hash, format)
         }?.let { return it }
         val image = withContext(dispatcher) { sanitizeShowcaseImage(file, format, photoReport = true) }
-        return editor(actor, club, write = true) {
+        return editor(actor, club, write = true, permission = PHOTO_PREPARE) {
             report(club, report)
             previousUpload(club, report, id, hash, format)?.let { return@editor it }
             cleanup(club)
@@ -371,6 +373,7 @@ class PhotoReports internal constructor(
         actor: OnboardingActor,
         club: Long,
         write: Boolean = false,
+        permission: String? = null,
         work: OnboardingSql.() -> T,
     ): T =
         withContext(dispatcher) {
@@ -383,7 +386,13 @@ class PhotoReports internal constructor(
                 try {
                     val user = sql.user(actor.telegramUserId)?.long("id") ?: fail("not_found")
                     if (write) sql.lockActor(user)
-                    OnboardingSession(sql, actor, user, null, clock).requireClubGrant(club, WRITE_PROFILE)
+                    val session = OnboardingSession(sql, actor, user, null, clock)
+                    val client = session.requireClubGrant(club)
+                    if (!session.hasClubGrant(client, club, WRITE_PROFILE)) {
+                        val permitted = session.guestProgramCapabilities(client, club)
+                        val needed = if (permission == null) setOf(PHOTO_PREPARE, PHOTO_PUBLISH) else setOf(permission)
+                        if (needed.none(permitted::contains)) fail("not_found")
+                    }
                     // Serializes storage accounting across different clubs as well as within one club.
                     if (write) {
                         checkNotNull(

@@ -43,6 +43,11 @@ fun Application.guestMusicRoutes(
 ) {
     rejectMiniAppInitDataQuery(MUSIC_ROOT)
     routing {
+        route("/api/client/clubs/{club}/music-playlists") {
+            intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
+            withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = botTokenProvider)
+            staffPlaylists(repository.playlists)
+        }
         route("$MUSIC_ROOT/{club}") {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = botTokenProvider)
@@ -76,13 +81,14 @@ fun Application.guestMusicRoutes(
                     respond(repository.setFavourite(actor, guestClub(), guestId(parameters["item"]), body.saved))
                 }
             }
+            guestPlaylists(repository.playlists, requireGuestAccess)
             musicMedia(repository, assets, staff = false, requireGuestAccess)
             route("/staff") {
                 get {
                     call.guestReply {
                         respond(
                             repository.workspace(
-                                guestActor(),
+                                showcaseActor(),
                                 guestClub(),
                                 request.queryParameters["before"]?.let(::guestId),
                             ),
@@ -92,10 +98,7 @@ fun Application.guestMusicRoutes(
                 post {
                     call.guestReply {
                         val body = guestBody<DraftBody>()
-                        val raw = request.header("Idempotency-Key")
-                        val key =
-                            raw?.takeIf { KEY.matches(it) }?.let(UUID::fromString)
-                                ?: throw OnboardingFailure("validation_error")
+                        val key = musicIdempotencyKey()
                         val draft =
                             GuestMusicDraft(
                                 body.title.trim(),
@@ -104,7 +107,7 @@ fun Application.guestMusicRoutes(
                                 body.nightId?.let(::guestId),
                                 key,
                             )
-                        respond(repository.create(guestActor(), guestClub(), draft))
+                        respond(repository.create(showcaseActor(), guestClub(), draft))
                     }
                 }
                 musicMedia(repository, assets, staff = true)
@@ -115,7 +118,7 @@ fun Application.guestMusicRoutes(
                         val body = guestBody<PublicationBody>()
                         respond(
                             repository.publication(
-                                guestActor(),
+                                showcaseActor(),
                                 guestClub(),
                                 guestId(parameters["item"]),
                                 guestId(body.revision),
@@ -146,7 +149,7 @@ private fun Route.musicMedia(
     get("/{item}/{media}") {
         call.guestReply {
             val kind = mediaKind(parameters["media"])
-            val actor = guestActor()
+            val actor = if (staff) showcaseActor() else guestActor()
             requireGuestAccess(actor)
             val id = repository.asset(actor, guestClub(), guestId(parameters["item"]), kind, staff)
             beginAuthorizedMusicTransfer()
@@ -187,7 +190,7 @@ private fun Route.uploadRoute(
         post {
             call.guestReply {
                 val revision = guestId(request.queryParameters["revision"])
-                val actor = guestActor()
+                val actor = showcaseActor()
                 val club = guestClub()
                 val item = guestId(parameters["item"])
                 repository.authorizeUpload(actor, club, item)
@@ -219,6 +222,10 @@ private fun Route.uploadRoute(
         }
     }
 }
+
+internal fun ApplicationCall.musicIdempotencyKey(): UUID =
+    request.header("Idempotency-Key")?.takeIf(KEY::matches)?.let(UUID::fromString)
+        ?: throw OnboardingFailure("validation_error")
 
 private val KEY = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 

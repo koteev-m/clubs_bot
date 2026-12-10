@@ -127,7 +127,7 @@ class OnboardingFailure(
     val details: Map<String, String>? = null,
 ) : RuntimeException(code)
 
-interface ClientOnboardingRepository {
+interface ClientOnboardingRepository : ClubStaffTaskRepository {
     suspend fun exportReport(
         actor: OnboardingActor,
         clubId: Long,
