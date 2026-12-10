@@ -855,7 +855,7 @@ for workflow in "$deploy_workflow" "$migrate_workflow"; do
     fail "workflow bypasses the shared release orchestrator: ${workflow##*/}"
   [ "$(grep -Fxc '    environment: ${{ github.event_name == '\''push'\'' && '\''prod'\'' || inputs.environment }}' "$workflow")" = "1" ] ||
     fail "workflow job does not use the shared protected environment: ${workflow##*/}"
-  if grep -Eq 'flywayMigrate|DATABASE_(URL|USER|PASSWORD)|setup-gradle|setup-java|wrapper-validation-action' "$workflow"; then
+  if grep -Eq 'flywayMigrate|DATABASE_(URL|USER|PASSWORD)|setup-gradle|setup-java|wrapper-validation' "$workflow"; then
     fail "workflow contains checkout migration tooling or independent database configuration: ${workflow##*/}"
   fi
 done

@@ -75,6 +75,11 @@ module TestsWorkflow
       "Guard: no dynamic versions in version catalogs", "Validate Gradle Wrapper", "Set up JDK 21",
       "Gradle cache & setup", "Env versions", "Guard: no project-level repositories",
     ], "#{PATH}: setup and dependency guards")
+    policy.validate_exact_value(setup[4], {
+      "name" => "Validate Gradle Wrapper",
+      "uses" => "gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92",
+      "with" => {"min-wrapper-count" => "1", "allow-snapshots" => "false"},
+    }, "#{PATH}: pinned fail-closed wrapper validation")
     policy.validate_exact_value(jobs["integration-tests"]["strategy"], {
       "fail-fast" => false, "matrix" => {"shard" => %w[application data-client data-other]},
     }, "#{PATH}: PostgreSQL shard coverage")

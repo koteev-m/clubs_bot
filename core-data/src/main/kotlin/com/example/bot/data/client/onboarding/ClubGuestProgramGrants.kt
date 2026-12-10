@@ -1,7 +1,9 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.assignments.MANAGE_OPERATIONS_TEAM
 import com.example.bot.data.client.assignments.activeManagerSourcesSql
-import com.example.bot.data.client.assignments.managerRoleCodes
+import com.example.bot.data.client.assignments.managerSourcePermissions
+import com.example.bot.data.client.assignments.managerSources
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -16,15 +18,27 @@ internal class ClubGuestProgramGrants(
     fun canManage(
         client: Long,
         club: Long,
-    ): Boolean = sql.guestProgramPresent && "CLUB_MANAGER" in session.managerRoleCodes(client, club)
+    ): Boolean = sql.guestProgramPresent && issuer(client, club) != null
 
-    fun permissions(assignment: UUID): List<String> =
-        sql
-            .rows(
-                "SELECT permission_code FROM client_club_guest_program_access " +
-                    "WHERE assignment_id=? ORDER BY permission_code",
-                assignment,
-            ).mapNotNull { it["permission_code"] }
+    private fun issuer(
+        client: Long,
+        club: Long,
+    ): UUID? =
+        session
+            .managerSources(client, club)
+            .singleOrNull {
+                it["role_code"] == "CLUB_MANAGER" && MANAGE_OPERATIONS_TEAM in session.managerSourcePermissions(it)
+            }?.get("id")
+            ?.let(UUID::fromString)
+
+    fun permissions(row: DbRow): List<String> =
+        session
+            .liveGuestProgramGrants(
+                row.long("client_id"),
+                row.long("club_id"),
+                row.long("user_id"),
+                UUID.fromString(row["id"]),
+            ).sorted()
 
     fun change(
         client: Long,
@@ -33,7 +47,8 @@ internal class ClubGuestProgramGrants(
         body: JsonObject,
     ) {
         body.only(listOf("action", "assignmentId", "expectedVersion", "permission", "enabled"))
-        if (!canManage(client, club)) fail("not_found")
+        val issuerId = if (sql.guestProgramPresent) issuer(client, club) else null
+        if (issuerId == null) fail("not_found")
         val id = body.optionalUuid("assignmentId") ?: fail("validation_error")
         val code = body.string("permission")?.takeIf(guestProgramDelegable::contains) ?: fail("validation_error")
         val enabled =
@@ -51,15 +66,18 @@ internal class ClubGuestProgramGrants(
                 id,
             ) ?: fail("not_found")
         if (assignment["role_code"] !in roles || assignment.long("user_id") == session.userId) fail("not_found")
-        val exists = code in permissions(id)
-        if (enabled == exists) return
-        if (enabled) {
-            sql.update(
-                "INSERT INTO client_club_guest_program_access(assignment_id,permission_code) VALUES (?,?)",
+        val exists =
+            sql.row(
+                "SELECT permission_code FROM client_club_guest_program_access " +
+                    "WHERE assignment_id=? AND permission_code=?",
                 id,
                 code,
-            )
+            ) != null
+        if (enabled) {
+            if (code in permissions(assignment)) return
+            grant(id, code, issuerId, exists)
         } else {
+            if (!exists) return
             sql.update(
                 "DELETE FROM client_club_guest_program_access WHERE assignment_id=? AND permission_code=?",
                 id,
@@ -76,5 +94,36 @@ internal class ClubGuestProgramGrants(
                 put("permission", code)
             },
         )
+    }
+
+    private fun grant(
+        id: UUID,
+        code: String,
+        issuer: UUID,
+        exists: Boolean,
+    ) {
+        if (!sql.contentDelegationPresent) {
+            sql.update(
+                "INSERT INTO client_club_guest_program_access(assignment_id,permission_code) VALUES (?,?)",
+                id,
+                code,
+            )
+        } else if (exists) {
+            sql.update(
+                "UPDATE client_club_guest_program_access SET issuer_assignment_id=? " +
+                    "WHERE assignment_id=? AND permission_code=?",
+                issuer,
+                id,
+                code,
+            )
+        } else {
+            sql.update(
+                "INSERT INTO client_club_guest_program_access(assignment_id,permission_code,issuer_assignment_id) " +
+                    "VALUES (?,?,?)",
+                id,
+                code,
+                issuer,
+            )
+        }
     }
 }

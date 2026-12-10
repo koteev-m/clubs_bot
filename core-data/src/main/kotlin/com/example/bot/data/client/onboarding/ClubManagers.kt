@@ -201,9 +201,10 @@ internal class ClubManagers(
                                 row.long("user_id") != session.userId &&
                                 guestGrants.canManage(client, club)
                             ) {
-                                put("guestPermissions", strings(guestGrants.permissions(UUID.fromString(row["id"]))))
+                                put("guestPermissions", strings(guestGrants.permissions(row)))
                             }
                             put("permissions", strings(pinnedManagerPolicy(row).permissions.sorted()))
+                            ManagerContentAccess(session).view(client, club, row)?.let { put("accessOptions", it) }
                             if (row["role_code"] in setOf(StaffRole.FLOOR_MANAGER.name, StaffRole.PROMOTER.name)) {
                                 put("delegations", ManagerDelegations(session).list(row))
                             }
@@ -440,6 +441,32 @@ internal class ClubManagers(
         reserveReceipt("manager_roster", club, client, requestHash)
         ManagerDelegations(session).issue(client, club, body)
         bump(club)
+        return roster(club)
+    }
+
+    fun changeAccess(
+        club: Long,
+        body: JsonObject,
+        requestHash: String,
+    ): JsonObject {
+        val client = context(club)
+        val access = ManagerContentAccess(session)
+        if (access.options(client, club).isEmpty()) fail("not_found")
+        session.version(clubRow(club), body)
+        reserveReceipt("manager_roster", club, client, requestHash)
+        access.change(client, club, body)
+        bump(club)
+        return roster(club)
+    }
+
+    fun accessReceipt(
+        club: Long,
+        body: JsonObject,
+    ): JsonObject {
+        val client = context(club)
+        val access = ManagerContentAccess(session)
+        access.requestedChanges(client, club, body)
+        access.recipient(client, club, body)
         return roster(club)
     }
 

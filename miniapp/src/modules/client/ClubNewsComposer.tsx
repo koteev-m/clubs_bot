@@ -10,10 +10,10 @@ type Material = { id: string; title: string };
 type Receipt = { id: string; total: number; statuses: Record<'QUEUED' | 'SENDING' | 'SENT' | 'FAILED' | 'UNKNOWN' | 'SKIPPED', number> };
 type Preview = { id: string; club: string; topic: NewsTopic; text: string; audience: number; expiresAt: string };
 
-export function ClubNewsComposer({ credential, club, back, reportPending, music, embedded = false }: {
-  credential: string; club: string; back: () => void; reportPending: (value: boolean) => void; music?: MusicNewsTarget; embedded?: boolean;
+export function ClubNewsComposer({ credential, club, back, reportPending, music, embedded = false, topics }: {
+  credential: string; club: string; back: () => void; reportPending: (value: boolean) => void; music?: MusicNewsTarget; embedded?: boolean; topics?: readonly NewsTopic[];
 }) {
-  const [topic, setTopic] = useState<NewsTopic>(music ? 'MUSIC' : 'EVENTS');
+  const [topic, setTopic] = useState<NewsTopic>(music ? 'MUSIC' : topics?.[0] ?? 'EVENTS');
   const [material, pick] = useState(music?.id ?? '');
   const [preview, setPreview] = useState<Preview>();
   const [approval, approve] = useState(false);
@@ -50,7 +50,7 @@ export function ClubNewsComposer({ credential, club, back, reportPending, music,
       <label className="ob-field">Тема
         <select value={topic} disabled={pending} onChange={event => {
           setTopic(event.target.value as NewsTopic); pick(''); reset();
-        }}>{clubNewsTopics.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+        }}>{clubNewsTopics.filter(item => !topics || topics.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
       </label>
       <RemoteState {...catalog} />
       {(catalog.data || targeted) && <label className="ob-field">Опубликованный материал

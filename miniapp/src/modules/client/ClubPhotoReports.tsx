@@ -27,7 +27,7 @@ interface Snapshot {
 }
 interface Uploaded { id: string; asset: GuestImagePair; quota: Quota }
 interface UploadItem { id: string; file: File; prepared?: File; error?: string }
-type Hooks = { credential: string; back: () => void; reportDirty: (value: boolean) => void; reportPending: (value: boolean) => void };
+type Hooks = { canPrepare?: boolean; canPublish?: boolean; credential: string; back: () => void; reportDirty: (value: boolean) => void; reportPending: (value: boolean) => void };
 const mib = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 const reportIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -74,7 +74,7 @@ function photoError(error: unknown) {
 }
 
 export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId: string }) {
-  const { credential, back, reportPending } = props;
+  const { credential, back, reportPending, canPrepare = true } = props;
   const root = '/api/client/clubs/' + clubId + '/photo-reports';
   const [selected, select] = useState<string>();
   const [initial, setInitial] = useState<Snapshot>();
@@ -99,13 +99,13 @@ export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId:
       <RemoteState {...list} />
       {list.data && <>
         <QuotaText quota={list.data.quota} />
-        <button type="button" className="po-primary cse-example-trigger" disabled={create.blocked ||
+        {canPrepare && <button type="button" className="po-primary cse-example-trigger" disabled={create.blocked ||
           list.data.quota.albumCount >= list.data.quota.albumLimit}
           onClick={() => create.run(root + '/create', {}, (snapshot) => {
             const album = decodeSnapshot(snapshot);
             setInitial(album);
             select(album.report.id);
-          })}><Images aria-hidden="true" /> Создать фотоотчёт</button>
+          })}><Images aria-hidden="true" /> Создать фотоотчёт</button>}
         {list.data.quota.albumCount >= list.data.quota.albumLimit && <p role="status">Достигнут лимит альбомов клуба.</p>}
         {list.data.items.map((report) => <button type="button" className="gc-row" key={report.id} disabled={create.blocked}
           onClick={() => { if (reportIdPattern.test(report.id)) select(report.id); }}>
@@ -119,7 +119,7 @@ export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId:
   </Shell>;
 }
 
-function AlbumEditor({ path, credential, back, reportDirty, reportPending, initial, reportId }: Hooks & {
+function AlbumEditor({ path, credential, back, reportDirty, reportPending, initial, reportId, canPrepare = true, canPublish = true }: Hooks & {
   path: string; initial?: Snapshot; reportId: string;
 }) {
   const [state, setState] = useState(initial);
@@ -259,6 +259,7 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
           remote.refresh();
         }}>Открыть актуальную версию</button>}
         <fieldset disabled={blocked || stale}>
+          {canPrepare ? <>
           <Field label="Название вечеринки">
             <input type="text" maxLength={120} value={draft.title} onChange={(event) => change((previous) => ({ ...previous, title: event.target.value }))} />
           </Field>
@@ -277,9 +278,11 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
             <button type="button" className="ob-button" onClick={() => void upload([item])}>Повторить загрузку</button>
             <button type="button" className="ob-button" onClick={() => setBatch((previous) => previous.filter(({ id }) => id !== item.id))}>Убрать из очереди</button>
           </div>)}
+          </> : <p>{[draft.title, draft.eventDate].filter(Boolean).join(' · ') || 'Черновик без названия и даты'}</p>}
           {draft.photos.map((id, index) => <div key={id} className="cse-asset">
             <ClubShowcaseImage access={{ credential, path }} reference={newShowcaseRef(id)}
               variant="preview" image={state.assets[id]?.preview} className="gs-photo" decorative />
+            {canPrepare ? <>
             <label><input type="radio" name="report-cover" checked={draft.cover === id}
               onChange={() => change((previous) => ({ ...previous, cover: id }))} />Обложка · фото {index + 1}</label>
             <div className="cse-actions">
@@ -289,6 +292,7 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
                 disabled={index + 1 === draft.photos.length} onClick={() => move(index, 1)}><ArrowDown /></button>
               <button type="button" className="cse-icon" aria-label={`Убрать фото ${index + 1}`} onClick={() => remove(id)}><Trash2 /></button>
             </div>
+            </> : <span>Фото {index + 1}{draft.cover === id ? ' · Обложка' : ''}</span>}
           </div>)}
         </fieldset>
         {uploading && <p role="status">Обрабатываем и загружаем фотографии…</p>}
@@ -296,17 +300,17 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
         {Boolean(mutations.error) && !mutations.unknown && <p role="alert">{photoError(mutations.error)}</p>}
         {mutations.blocked && <CommandState command={mutations} />}
         <div className="cse-actions">
-          <button type="button" className="ob-button" disabled={blocked || stale || !dirty} onClick={() =>
-            mutations.run(path + '/draft', { version: state.version, draft }, (result) => { receive(result); setNotice('Черновик сохранён.'); })}>Сохранить черновик</button>
-          <button type="button" className="po-primary" disabled={blocked || stale || dirty || !draft.title.trim() ||
+          {canPrepare && <button type="button" className="ob-button" disabled={blocked || stale || !dirty} onClick={() =>
+            mutations.run(path + '/draft', { version: state.version, draft }, (result) => { receive(result); setNotice('Черновик сохранён.'); })}>Сохранить черновик</button>}
+          {canPublish && <button type="button" className="po-primary" disabled={blocked || stale || dirty || !draft.title.trim() ||
             !draft.eventDate || !draft.cover || state.report.published && !state.hasUnpublishedEdits}
-            onClick={() => confirm('publish')}>Опубликовать</button>
-          <button type="button" className="ob-button" disabled={blocked || stale || dirty}
+            onClick={() => confirm('publish')}>Опубликовать</button>}
+          {(state.report.published ? canPublish : canPrepare) && <button type="button" className="ob-button" disabled={blocked || stale || dirty}
             onClick={() => confirm(state.report.published ? 'hide' : 'delete')}>
             {state.report.published ? 'Снять с публикации' : 'Удалить альбом'}
-          </button>
+          </button>}
         </div>
-        {confirmation && <section aria-label="Подтверждение операции">
+        {confirmation && (confirmation === 'delete' ? canPrepare : canPublish) && <section aria-label="Подтверждение операции">
           <h3>{confirmation === 'publish' ? 'Подтвердить публикацию' : confirmation === 'hide' ? 'Снять альбом с публикации?' : 'Удалить неопубликованный альбом?'}</h3>
           <div className="cse-actions">
             <button type="button" className="po-primary" disabled={blocked || stale || dirty} onClick={() => {

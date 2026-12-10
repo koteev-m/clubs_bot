@@ -55,9 +55,14 @@ export function createClubRequestScope(
         recheckProfile?.();
         return;
       }
+      const delegatedContent = ['music-playlists', 'photo-reports', 'news'].some(suffix => {
+        const resource = prefix + '/' + suffix;
+        return path === resource || path.startsWith(resource + '/');
+      });
       if (error instanceof OnboardingError && error.status === 404 && ([prefix + '/promoter/bookings',
           prefix + '/promoter/guest-lists', prefix + '/promoter/analytics'].includes(path) ||
-          (path.startsWith(prefix + '/promoter/guest-lists/') && path.endsWith('/registration')))) {
+          (path.startsWith(prefix + '/promoter/guest-lists/') && path.endsWith('/registration')) ||
+          delegatedContent)) {
         recheckProfile?.();
         return;
       }

@@ -11,7 +11,7 @@ export function ClubGuestProgramStaff({ clubId, credential, permissions }: {
 }) {
   const props = { clubId, credential };
   const sections = [
-    { id: 'music', label: 'Музыка', visible: permissions.some((code) => code.startsWith('music.')), content: <GuestMusicStaff {...props} /> },
+    { id: 'music', label: 'Музыка', visible: permissions.some((code) => code === 'music.upload' || code === 'music.publish'), content: <GuestMusicStaff {...props} /> },
     { id: 'invitations', label: 'Приглашения и вход', visible: permissions.some((code) => code.startsWith('invitations.')), content: <GuestInvitationStaff {...props} /> },
     { id: 'visits', label: 'История входа', visible: permissions.includes('visits.correct'), content: <GuestVisitStaff {...props} /> },
     { id: 'loyalty', label: 'Лояльность', visible: permissions.includes('loyalty.manage'), content: <GuestLoyaltyStaff {...props} /> },

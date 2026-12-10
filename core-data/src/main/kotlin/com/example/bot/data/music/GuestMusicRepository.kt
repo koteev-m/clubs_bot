@@ -7,6 +7,7 @@ import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.client.onboarding.fail
 import com.example.bot.data.client.onboarding.long
+import com.example.bot.data.client.onboarding.requireWorkingIdentity
 import com.example.bot.data.client.onboarding.updateLock
 import com.example.bot.music.MusicAssetKind
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,11 +46,13 @@ class GuestMusicFile(
 class GuestMusicRepository(
     private val dataSource: DataSource,
     private val publishedClubId: Long?,
-    private val authority: GuestProgramAuthority,
-    private val clock: Clock = Clock.systemUTC(),
+    internal val authority: GuestProgramAuthority,
+    internal val clock: Clock = Clock.systemUTC(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val publication: GuestPublication = GuestPublication(setOfNotNull(publishedClubId)),
 ) {
+    val playlists = GuestMusicPlaylists(this)
+
     suspend fun catalogue(
         actor: OnboardingActor,
         club: Long,
@@ -58,7 +61,12 @@ class GuestMusicRepository(
     ): JsonObject =
         transaction {
             guestScope(club)
-            page(club, before, guestUser = user(actor.telegramUserId)?.long("id") ?: 0, favouritesOnly = favouritesOnly)
+            musicPage(
+                club,
+                before,
+                guestUser = user(actor.telegramUserId)?.long("id") ?: 0,
+                favouritesOnly = favouritesOnly,
+            )
         }
 
     suspend fun publishedRelease(
@@ -71,7 +79,7 @@ class GuestMusicRepository(
             val release = release(club, item)
             if (release["published_at"] == null || release["rights_confirmed_at"] == null) fail("not_found")
             val userId = user(actor.telegramUserId)?.long("id")
-            release.view(userId != null && hasFavourite(club, userId, item))
+            release.musicView(userId != null && hasFavourite(club, userId, item))
         }
 
     suspend fun setFavourite(
@@ -125,7 +133,7 @@ class GuestMusicRepository(
             buildJsonObject {
                 put("upload", upload)
                 put("publish", publish)
-                put("catalogue", page(club, before))
+                put("catalogue", musicPage(club, before))
                 put(
                     "nights",
                     JsonArray(
@@ -163,7 +171,7 @@ class GuestMusicRepository(
                         draft.key,
                     )
                 if (original != draft || previous.long("created_by") != user) fail("invalid_state")
-                return@transaction previous.view()
+                return@transaction previous.musicView()
             }
             if (draft.night != null && row("$NIGHTS AND n.id=?", club, draft.night) == null) fail("not_found")
             val id =
@@ -183,7 +191,7 @@ class GuestMusicRepository(
                 draft.night,
                 draft.key,
             )
-            release(club, id).view()
+            release(club, id).musicView()
         }
 
     suspend fun authorizeUpload(
@@ -211,7 +219,7 @@ class GuestMusicRepository(
             if (previous != null &&
                 row("SELECT sha256 FROM music_assets WHERE id=?", previous)?.get("sha256") == file.sha256
             ) {
-                return@transaction record.view()
+                return@transaction record.musicView()
             }
             record.expect(revision)
             val id =
@@ -234,7 +242,7 @@ class GuestMusicRepository(
             // Cabinet uploads always allocate a fresh asset. No external asset id can be attached to a release.
             previous?.let { update("DELETE FROM music_assets WHERE id=?", it) }
             permit(actor, club, UPLOAD)
-            release(club, item).view()
+            release(club, item).musicView()
         }
 
     suspend fun publication(
@@ -250,7 +258,7 @@ class GuestMusicRepository(
             val record = release(club, item)
             if (publish && !confirmed) fail("validation_error")
             val published = record["published_at"] != null
-            if (published == publish && record.long("revision") == revision + 1) return@transaction record.view()
+            if (published == publish && record.long("revision") == revision + 1) return@transaction record.musicView()
             record.expect(revision)
             if (published == publish) fail("invalid_state")
             val complete = record["audio_asset_id"] != null && record["cover_asset_id"] != null
@@ -285,7 +293,8 @@ class GuestMusicRepository(
                 UUID.randomUUID().toString(),
                 buildJsonObject { put("clubId", club.toString()) },
             )
-            release(club, item).view()
+            permit(actor, club, PUBLISH)
+            release(club, item).musicView()
         }
 
     suspend fun asset(
@@ -310,7 +319,7 @@ class GuestMusicRepository(
             record[kind.column()]?.toLong() ?: fail("not_found")
         }
 
-    private fun OnboardingSql.guestScope(club: Long) {
+    internal fun OnboardingSql.guestScope(club: Long) {
         if (club !in publication.clubIds) fail("not_found")
         val client =
             row(
@@ -322,7 +331,7 @@ class GuestMusicRepository(
         row("SELECT id FROM clubs WHERE id=? AND is_active=FALSE" + updateLock(), club) ?: fail("not_found")
     }
 
-    private fun OnboardingSql.requireWorkspace(club: Long) {
+    internal fun OnboardingSql.requireWorkspace(club: Long) {
         if (row("SELECT club_id FROM client_working_clubs WHERE club_id=?", club) == null) fail("not_found")
     }
 
@@ -333,9 +342,10 @@ class GuestMusicRepository(
     ) {
         if (!authority.allowed(this, actor, club, code)) fail("not_found")
         requireWorkspace(club)
+        requireWorkingIdentity(actor, clock.instant(), lock = true, afterLock = clock::instant)
     }
 
-    private suspend fun <T> transaction(
+    internal suspend fun <T> transaction(
         readCommitted: Boolean = false,
         block: OnboardingSql.() -> T,
     ): T =
@@ -369,7 +379,7 @@ private fun OnboardingSql.release(
     item: Long,
 ): DbRow = row("$RELEASE WHERE r.club_id=? AND r.item_id=? AND i.is_active=TRUE", club, item) ?: fail("not_found")
 
-private fun OnboardingSql.hasFavourite(
+internal fun OnboardingSql.hasFavourite(
     club: Long,
     user: Long,
     item: Long,
@@ -377,11 +387,12 @@ private fun OnboardingSql.hasFavourite(
     row("SELECT item_id FROM guest_music_favourites WHERE club_id=? AND user_id=? AND item_id=?", club, user, item) !=
         null
 
-private fun OnboardingSql.page(
+internal fun OnboardingSql.musicPage(
     club: Long,
     before: Long?,
     guestUser: Long? = null,
     favouritesOnly: Boolean = false,
+    playableOnly: Boolean = false,
 ): JsonObject {
     val args = mutableListOf<Long>()
     var query = RELEASE
@@ -393,7 +404,8 @@ private fun OnboardingSql.page(
     query += " WHERE r.club_id=? AND i.is_active=TRUE"
     args += club
     if (guestUser != null) query += " AND i.published_at IS NOT NULL AND r.rights_confirmed_at IS NOT NULL"
-    if (favouritesOnly) query += " AND f.item_id IS NOT NULL AND $PLAYABLE"
+    if (favouritesOnly) query += " AND f.item_id IS NOT NULL"
+    if (favouritesOnly || playableOnly) query += " AND $PLAYABLE"
     if (before != null) {
         query += " AND i.id<?"
         args.add(before)
@@ -401,12 +413,12 @@ private fun OnboardingSql.page(
     val result = rowsWithArguments("$query ORDER BY i.id DESC LIMIT ${PAGE_SIZE + 1}", args)
     val items = result.take(PAGE_SIZE)
     return buildJsonObject {
-        put("items", JsonArray(items.map { it.view(if (guestUser == null) null else it["favourite_id"] != null) }))
+        put("items", JsonArray(items.map { it.musicView(if (guestUser == null) null else it["favourite_id"] != null) }))
         put("next", items.lastOrNull()?.get("id")?.takeIf { result.size > PAGE_SIZE })
     }
 }
 
-private fun DbRow.view(favourite: Boolean? = null) =
+internal fun DbRow.musicView(favourite: Boolean? = null) =
     buildJsonObject {
         put("id", get("id"))
         put("title", get("title"))
@@ -433,8 +445,8 @@ private const val RELEASE_FROM =
         "LEFT JOIN club_operational_nights n ON n.id=r.night_id AND n.club_id=r.club_id " +
         "LEFT JOIN canonical_night_event_links l ON l.canonical_night_id=n.id AND l.club_id=n.club_id " +
         "LEFT JOIN events e ON e.id=l.event_id AND e.club_id=l.club_id"
-private const val RELEASE = "SELECT $RELEASE_COLUMNS $RELEASE_FROM"
-private const val PLAYABLE =
+internal const val RELEASE = "SELECT $RELEASE_COLUMNS $RELEASE_FROM"
+internal const val PLAYABLE =
     "i.is_active=TRUE AND i.published_at IS NOT NULL AND r.rights_confirmed_at IS NOT NULL " +
         "AND EXISTS (SELECT 1 FROM music_assets a WHERE a.id=i.audio_asset_id AND a.kind='AUDIO')"
 private const val NIGHTS =

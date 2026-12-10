@@ -1,3 +1,4 @@
+import { ManagerAccess, type AccessOption } from './ManagerAccess';
 import InvitationDelivery, { invitationScope } from './InvitationDelivery';
 import { useEffect, useState } from 'react';
 import { OnboardingError } from './onboarding.api';
@@ -32,6 +33,7 @@ type Assignment = {
 };
 type Delegation = { id: string; version: string; permission: string };
 type Manager = Assignment & {
+  accessOptions?: AccessOption[];
   role: ManagerRole;
   permissions?: string[];
   delegations?: Delegation[];
@@ -99,6 +101,20 @@ const sectionNames: Record<string, string> = {
   'client.club.night.create': 'Формирование операционной ночи',
   'client.club.booking_rules.write': 'Правила бронирования',
 };
+const accessNames: Record<string, string> = {
+  ...sectionNames,
+  ...guestProgramNames,
+  'client.club.profile.write': 'Профиль и оформление клуба, подготовка и публикация фотоотчётов',
+  'music.playlists.prepare': 'Подготовка клубных подборок',
+  'music.playlists.publish': 'Публикация и снятие клубных подборок',
+  'photo.reports.prepare': 'Подготовка фотоотчётов и загрузка снимков',
+  'photo.reports.publish': 'Публикация и снятие фотоотчётов',
+  'club.news.send': 'Предпросмотр и отправка новостей по доступным темам',
+};
+const promoterDelegationNames = {
+  'client.club.promoter.booking': 'Бронирование столов промоутером',
+  'client.club.promoter.guest_lists': 'Гостевые списки промоутера',
+};
 const operationNames: Record<string, string> = {
   'client.club.read': 'Доступ к назначенному клубу',
   'client.club.calendar.write': 'Изменение календаря и расписания',
@@ -157,9 +173,12 @@ export function validManagers(view: Managers) {
             (grant) =>
               typeof grant.id === 'string' &&
               /^[1-9]\d*$/.test(grant.version) &&
-              Object.hasOwn(sectionNames, grant.permission),
+              (Object.hasOwn(accessNames, grant.permission) || Object.hasOwn(promoterDelegationNames, grant.permission)),
           ))),
     ) &&
+    view.assignments.every(item => item.accessOptions === undefined ||
+      (Array.isArray(item.accessOptions) && item.accessOptions.every(option =>
+        Object.hasOwn(accessNames, option.permission) && typeof option.enabled === 'boolean'))) &&
     (view.legacyAssignments === undefined ||
       (Array.isArray(view.legacyAssignments) &&
         view.legacyAssignments.every(
@@ -601,7 +620,13 @@ export default function ClubManagers({
                   </button>
                 )}
                 {currentManager && !intent && (<>
-                    {currentManager.role === 'FLOOR_MANAGER' && currentManager.canRevoke && Boolean(view.delegablePermissions?.length) && (
+                    {currentManager.accessOptions?.length ? <ManagerAccess key={currentManager.id + ':' + view.version}
+                      options={currentManager.accessOptions} label={code => accessNames[code] ?? code} disabled={blocked}
+                      apply={changes => run({
+                        action: 'access_set', expectedVersion: view.version, assignmentId: currentManager.id,
+                        expectedAssignmentVersion: currentManager.version, changes, confirmed: true,
+                      }, () => undefined)} /> : null}
+                    {!currentManager.accessOptions && currentManager.role === 'FLOOR_MANAGER' && currentManager.canRevoke && Boolean(view.delegablePermissions?.length) && (
                       <fieldset disabled={blocked || Boolean(intent)}>
                         <legend>Делегированные настройки</legend>
                         {view.delegablePermissions?.map((permission) => {
@@ -663,7 +688,7 @@ export default function ClubManagers({
                         })}
                       </fieldset>
                     )}
-                    {currentManager.guestPermissions && (
+                    {!currentManager.accessOptions && currentManager.guestPermissions && (
                       <fieldset disabled={blocked || Boolean(intent)}>
                         <legend>Гостевая программа</legend>
                         {Object.entries(guestProgramNames).map(([permission, label]) => {

@@ -1152,3 +1152,276 @@ test('music manager opens a revision-bound news preview and returns to the relea
   expect(previewCount).toBe(1);
   expect(staffReads).toBe(1);
 });
+
+async function playlistBack(page: Page) {
+  await page.evaluate(() => {
+    const bridge = (window as unknown as {
+      Telegram: { WebView: { receiveEvent: (name: string, value: object) => void } };
+    }).Telegram.WebView;
+    bridge.receiveEvent('back_button_pressed', {});
+  });
+}
+
+for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'light' }]) {
+  test(`guest playlists honour live availability at ${variant.width}`, async ({ page }) => {
+    await page.setViewportSize({ width: variant.width, height: 820 });
+    await page.addInitScript(theme => localStorage.setItem('clubs.guest.1.11.theme', theme), variant.theme);
+    const record = { ...track, hasCover: false, favourite: true };
+    const list = { id: '64', title: 'До рассвета', description: 'Сеты с ночной сцены' };
+    const audio = readFileSync(new URL('./fixtures/guest-program-silent.mp3', import.meta.url));
+    let active = true;
+    await page.route('**/api/**', route => {
+      switch (new URL(route.request().url()).pathname) {
+        case published: return route.fulfill({ json: {
+          clubId: '1', name: club, guestId: '11', guestName: 'Анна', timezone: night.timezone,
+          nights: [], bookings: [], holdMinutes: 5, supportReady: false,
+        } });
+        case published + '/entry': return route.fulfill({ json: { clubs: [{ id: '1', name: club }] } });
+        case music:
+        case music + '/favourites': return route.fulfill({ json: { items: [record], next: null } });
+        case music + '/playlists': return route.fulfill({ json: { items: [list], next: null } });
+        case music + '/playlists/64': return route.fulfill({ json: { ...list, items: active ? [record] : [] } });
+        case music + '/22/audio': return active ? route.fulfill({ contentType: 'audio/mpeg', body: audio })
+          : route.fulfill({ status: 404 });
+        default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
+      }
+    });
+    const launch = new URLSearchParams({ tgWebAppData: 'synthetic', tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
+    await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
+    await page.getByRole('navigation', { name: 'Разделы гостевого кабинета' }).getByRole('button', { name: 'Музыка' }).click();
+    await page.getByRole('button', { name: 'Подборки', exact: true }).click();
+    const open = page.getByRole('button', { name: /Открыть подборку «До рассвета»/ });
+    await open.click();
+    await page.getByRole('button', { name: 'Слушать' }).click();
+    await expect(page.locator('audio')).toBeVisible();
+    expect(await page.locator('.gc-music').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await screenshot(page, 'playlist-guest-' + variant.theme);
+    await playlistBack(page);
+    await open.click();
+    await expect(page.getByRole('button', { name: 'Слушать' })).toBeVisible();
+    active = false;
+    await page.getByRole('button', { name: 'Слушать' }).click();
+    await expect(page.getByText(/Не удалось воспроизвести запись/)).toBeVisible();
+    await playlistBack(page);
+    await open.click();
+    await expect(page.getByText('В подборке больше нет доступных записей.')).toBeVisible();
+    await playlistBack(page);
+    await expect(open).toBeVisible();
+    await playlistBack(page);
+    await page.getByRole('button', { name: 'Избранное', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Убрать из избранного' })).toBeVisible();
+  });
+}
+
+test('manager playlists save, reorder, publish and return at 320 px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  const auth = new URLSearchParams({
+    user: JSON.stringify({ id: 880011, first_name: 'Ирина' }), auth_date: '1', hash: 'fixture',
+  }).toString();
+  const staff = '/api/client/clubs/1/music-playlists';
+  const profile = {
+    id: '1', clientId: '7', clientName: club, name: club, timezone: night.timezone, businessRole: 'CLUB_MANAGER',
+    permissions: ['client.club.read', 'client.club.operations.read'], guestProgramPermissions: ['music.publish', 'music.playlists.prepare', 'music.playlists.publish'],
+    availableActions: [], guestLink: 'https://t.me/synthetic_bot?startapp=gc_1',
+  };
+  const records = [{ ...track, hasCover: false }, { ...track, id: '23', title: 'Утренний сет', hasCover: false }];
+  let saved: { id: string; title: string; description: string; releaseIds: string[]; revision: string; publishedRevision: string | null } | undefined;
+  const details = () => ({ ...saved, items: (saved?.releaseIds ?? []).map(id => records.find(release => release.id === id)) });
+  await page.route('**/api/**', route => {
+    const req = route.request();
+    switch (new URL(req.url()).pathname) {
+      case '/api/client/clubs/1/profile': return route.fulfill({ json: profile });
+      case '/api/client/clubs/1/operations': return route.fulfill({ json: { clubId: '1', clientId: '7', blocked: 'no_current_night' } });
+      case music + '/staff': return route.fulfill({ json: { publish: true, upload: false, nights: [], catalogue: { items: records, next: null } } });
+      case staff:
+        if (req.method() === 'POST') {
+          expect(req.headers()['idempotency-key']).toBeTruthy();
+          expect(req.postDataJSON().releaseIds).toEqual(['22', '23']);
+          saved = { ...req.postDataJSON(), id: '64', revision: '1', publishedRevision: null };
+          return route.fulfill({ json: details() });
+        }
+        return route.fulfill({ json: { items: saved ? [saved] : [], next: null } });
+      case staff + '/releases': return route.fulfill({ json: { items: records, next: null } });
+      case staff + '/64':
+        if (req.method() === 'PUT') {
+          expect(req.postDataJSON()).toMatchObject({ revision: '1', releaseIds: ['23', '22'] });
+          saved = { ...saved!, ...req.postDataJSON(), revision: '2' };
+        }
+        return route.fulfill({ json: details() });
+      case staff + '/64/publication':
+        expect(req.postDataJSON()).toEqual({ revision: '2', publish: true });
+        saved = { ...saved!, revision: '3', publishedRevision: '3' };
+        return route.fulfill({ json: details() });
+      default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    }
+  });
+  const launch = new URLSearchParams({ tgWebAppData: auth, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
+  await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
+  await page.getByRole('button', { name: /Музыка.*Треки/ }).click();
+  await page.getByRole('button', { name: 'Подборки клуба' }).click();
+  await page.getByRole('button', { name: 'Создать подборку' }).click();
+  await page.getByLabel('Название').fill('До рассвета');
+  for (const id of ['22', '23']) {
+    await page.getByLabel('Опубликованный релиз').selectOption(id);
+    await page.getByRole('button', { name: 'Добавить в подборку' }).click();
+  }
+  await page.getByRole('button', { name: 'Сохранить черновик' }).click();
+  await page.getByRole('button', { name: 'Утренний сет выше' }).click();
+  await expect(page.getByRole('button', { name: 'Опубликовать сохранённую версию' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Сохранить черновик' }).click();
+  await page.getByRole('button', { name: 'Опубликовать сохранённую версию' }).click();
+  await expect(page.getByRole('button', { name: 'Снять с публикации' })).toBeVisible();
+  await screenshot(page, 'playlist-staff-editor');
+  await playlistBack(page);
+  await expect(page.getByRole('button', { name: 'До рассвета' })).toBeVisible();
+  await playlistBack(page);
+  await expect(page.getByRole('button', { name: 'Подборки клуба' })).toBeVisible();
+});
+
+test('manager permissions confirm individual and all listed access at 320 px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const path = '/api/client/clubs/1/managers';
+  const photo = 'photo.reports.prepare';
+  const playlists = 'music.playlists.publish';
+  const enabled = new Set<string>();
+  let revision = 1;
+  await page.route('**/api/**', (route) => {
+    const req = route.request();
+    if (new URL(req.url()).pathname !== path) return route.fulfill({ status: 404 });
+    if (req.method() === 'POST') {
+      const body = req.postDataJSON();
+      expect(body).toMatchObject({
+        action: 'access_set', assignmentId: '100', expectedAssignmentVersion: '1',
+        expectedVersion: String(revision), confirmed: true,
+        changes: [{ permission: revision === 1 ? photo : playlists, enabled: true }],
+      });
+      enabled.add(body.changes[0].permission);
+      revision += 1;
+    }
+    return route.fulfill({ json: {
+      clubId: '1', clientId: '11', name: club, canWrite: true, roles: ['FLOOR_MANAGER'],
+      version: String(revision), invitations: [], assignments: [{
+        id: '100', recipientLabel: 'Менеджер клуба', role: 'FLOOR_MANAGER', version: '1', canRevoke: true,
+        accessOptions: [photo, playlists].map(permission => ({ permission, enabled: enabled.has(permission) })),
+        delegations: [...enabled].map((permission, index) => ({ id: String(index + 400), version: '1', permission })),
+      }],
+    } });
+  });
+  await page.goto('/app?mode=client&screen=managers&resource=1#tgWebAppData=synthetic-team&tgWebAppVersion=7.10&tgWebAppPlatform=ios');
+  await page.getByRole('region', { name: 'Действующие сотрудники' }).getByRole('button', { name: /Менеджер клуба/ }).click();
+  const access = page.getByRole('group', { name: 'Доступы', exact: true });
+  const media = access.getByRole('checkbox', { name: /Подготовка фотоотчётов/ });
+  const musicRelease = access.getByRole('checkbox', { name: /Публикация и снятие клубных подборок/ });
+  await expect(media).not.toBeChecked();
+  await media.check();
+  await access.getByRole('button', { name: 'Проверить изменения' }).click();
+  await expect(access.getByRole('listitem')).toHaveCount(1);
+  await screenshot(page, 'permissions-confirm-320');
+  await access.getByRole('button', { name: 'Подтвердить доступы' }).click();
+  await expect(media).toBeChecked();
+  await expect(musicRelease).not.toBeChecked();
+  await access.getByRole('button', { name: 'Выбрать все доступные' }).click();
+  await access.getByRole('button', { name: 'Проверить изменения' }).click();
+  await expect(access.getByRole('listitem')).toHaveCount(2);
+  await access.getByRole('button', { name: 'Подтвердить доступы' }).click();
+  await expect(musicRelease).toBeChecked();
+  expect(revision).toBe(3);
+  await screenshot(page, 'permissions-applied-320');
+});
+
+test('delegated playlist preparation has an independent entrance at 320 px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const profile = {
+    id: '1', clientId: '7', clientName: club, name: club, timezone: night.timezone, businessRole: 'FLOOR_MANAGER',
+    permissions: ['client.club.read', 'client.club.operations.read'],
+    guestProgramPermissions: ['music.playlists.prepare'], availableActions: [], staffTaskPendingCount: 1,
+  };
+  const staff = '/api/client/clubs/1/music-playlists';
+  const profilePath = '/api/client/clubs/1/profile';
+  await page.route('**/api/**', (route) => {
+    switch (new URL(route.request().url()).pathname) {
+      case profilePath: return route.fulfill({ json: profile });
+      case '/api/client/clubs/1/operations': return route.fulfill({ json: { clubId: '1', clientId: '7', blocked: 'no_current_night' } });
+      case staff: return route.fulfill({ json: { items: [{ id: '64', title: 'До рассвета', revision: '1', publishedRevision: null }], next: null } });
+      case staff + '/64': return route.fulfill({ json: {
+        id: '64', title: 'До рассвета', description: '', revision: '1', publishedRevision: null,
+        releaseIds: ['22'], items: [track],
+      } });
+      case staff + '/releases': return route.fulfill({ json: { items: [track], next: null } });
+      default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    }
+  });
+  const auth = new URLSearchParams({ user: JSON.stringify({ id: 880011 }), auth_date: '1', hash: 'fixture' }).toString();
+  const launch = new URLSearchParams({ tgWebAppData: auth, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
+  await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
+  await page.getByRole('button', { name: /Музыка.*Треки/ }).click();
+  await page.getByRole('button', { name: 'Подборки клуба' }).click();
+  await page.getByRole('button', { name: 'До рассвета' }).click();
+  await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Опубликовать/ })).toHaveCount(0);
+  await screenshot(page, 'permissions-playlist-prepare-320');
+  await playlistBack(page);
+  await expect(page.getByRole('button', { name: 'До рассвета' })).toBeVisible();
+  await page.getByRole('button', { name: 'До рассвета' }).click();
+
+  const refreshProfile = async (permissions: string[]) => {
+    profile.guestProgramPermissions = permissions;
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('client-session-resumed'));
+    });
+  };
+  await refreshProfile(['music.playlists.prepare', 'music.playlists.publish']);
+  await expect(page.getByRole('button', { name: 'Опубликовать сохранённую версию', exact: true })).toBeEnabled();
+
+  profile.guestProgramPermissions = [];
+  const denied = page.waitForResponse(response => new URL(response.url()).pathname === staff + '/64/publication');
+  await page.getByRole('button', { name: 'Опубликовать сохранённую версию', exact: true }).click();
+  expect((await denied).status()).toBe(404);
+  await expect(page.getByRole('button', { name: /Музыка.*Треки/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Поручения/ })).toBeVisible();
+});
+
+test('delegated photo publisher opens a saved album without editing actions', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const profile = {
+    id: '1', clientId: '7', clientName: club, name: club, timezone: night.timezone, businessRole: 'FLOOR_MANAGER',
+    permissions: ['client.club.read', 'client.club.operations.read'],
+    guestProgramPermissions: ['photo.reports.publish'], availableActions: [],
+  };
+  const id = 'def8ed13-23a3-4878-8796-ae2fb5906d5a';
+  const photo = 'bcf8ed13-23a3-4878-8796-ae2fb5906d5a';
+  const staff = '/api/client/clubs/1/photo-reports';
+  const draft = { title: 'Ночь на набережной', eventDate: '2026-11-28', photos: [photo], cover: photo };
+  const report = { id, title: draft.title, eventDate: draft.eventDate, published: false, cover: null, count: 1 };
+  const quota = { clubBytes: 1024, clubLimit: 65536, albumCount: 1, albumLimit: 24, photoLimit: 40 };
+  const cover = await sampleCover(page);
+  await page.route('**/api/**', (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    switch (pathname) {
+      case '/api/client/clubs/1/profile': return route.fulfill({ json: profile });
+      case '/api/client/clubs/1/operations': return route.fulfill({ json: { clubId: '1', clientId: '7', blocked: 'no_current_night' } });
+      case staff: return route.fulfill({ json: { items: [report], quota } });
+      case staff + '/' + id: return route.fulfill({ json: {
+        report, draft, quota, version: '2', hasUnpublishedEdits: false,
+        assets: { [photo]: { preview: { path: staff + '/' + id + '/assets/' + photo + '/preview' } } },
+      } });
+      case staff + '/' + id + '/assets/' + photo + '/preview': return route.fulfill({ contentType: 'image/png', body: cover });
+      default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    }
+  });
+  const auth = new URLSearchParams({ user: JSON.stringify({ id: 880011 }), auth_date: '1', hash: 'fixture' }).toString();
+  const launch = new URLSearchParams({ tgWebAppData: auth, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
+  await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
+  await page.getByRole('button', { name: /Фотоотчёты/ }).click();
+  await expect(page.getByRole('button', { name: 'Создать фотоотчёт' })).toHaveCount(0);
+  await page.getByRole('button', { name: /Ночь на набережной/ }).click();
+  await expect(page.getByRole('button', { name: 'Опубликовать', exact: true })).toBeEnabled();
+  await expect(page.getByLabel('Загрузить фотографии')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Убрать фото 1' })).toHaveCount(0);
+  await screenshot(page, 'permissions-photo-publish-320');
+  await playlistBack(page);
+  await expect(page.getByRole('button', { name: /Ночь на набережной/ })).toBeVisible();
+});

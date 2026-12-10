@@ -23,13 +23,14 @@ type Workspace = { canBook: boolean; timezone: string; nights: Night[]; bookings
 type NightView = { night: Night; bookable: boolean; tables: Table[] };
 type Section = 'home' | 'calendar' | 'bookings' | 'invitations' | 'guest-lists' | 'analytics';
 
-export function PromoterCabinet({ credential, profile, leave, reportPending, reportDirty, backLabel = 'Другие кабинеты' }: {
+export function PromoterCabinet({ credential, profile, leave, reportPending, reportDirty, staffTasks, backLabel = 'Другие кабинеты' }: {
   credential: string;
   profile: ClubProfile;
   leave: () => void;
   backLabel?: string;
   reportPending: (pending: boolean) => void;
   reportDirty: (dirty: boolean) => void;
+  staffTasks?: React.ReactNode;
 }) {
   const [section, setSection] = useState<Section>('home');
   const [night, setNight] = useState<Night>();
@@ -104,6 +105,7 @@ export function PromoterCabinet({ credential, profile, leave, reportPending, rep
     <div className="promoter-workspace">
       {section === 'home' && <>
         <nav className="promoter-menu" aria-label="Кабинет промоутера">
+          {staffTasks}
           <button className="ob-button" onClick={() => select('calendar')}><CalendarDays size={20} aria-hidden />Календарь ночей</button>
           {canBook && <button className="ob-button" onClick={() => select('bookings')}><ClipboardList size={20} aria-hidden />Мои бронирования</button>}
           {canManageLists && <button className="ob-button" onClick={() => select('guest-lists')}><Users size={20} aria-hidden />Гостевые списки</button>}

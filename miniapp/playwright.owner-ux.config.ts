@@ -27,6 +27,7 @@ export default defineConfig({
     'entrance-cabinet.spec.ts',
     'guest-program-dist.spec.ts',
     'staff-notices.spec.ts',
+    'staff-tasks.spec.ts',
   ],
   outputDir: join(tmpdir(), `clubs-owner-ux-${randomUUID()}`),
   use: {

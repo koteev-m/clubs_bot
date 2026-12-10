@@ -1,6 +1,5 @@
 package com.example.bot.data.client.onboarding
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -11,7 +10,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.sql.Connection
 import java.sql.SQLException
 import java.time.Clock
 import javax.sql.DataSource
@@ -28,7 +26,8 @@ class JdbcClientOnboardingRepository(
     private val phoneCipher: com.example.bot.data.privacy.PhoneCipher? = null,
     private val publishedGuestClubId: Long? = null,
     private val publishedGuestClubIds: Set<Long> = setOfNotNull(publishedGuestClubId),
-) : ClientOnboardingRepository {
+) : ClientOnboardingRepository,
+    ClubStaffTaskRepository by JdbcClubStaffTaskRepository(dataSource, clock, dispatcher) {
     override suspend fun read(
         actor: OnboardingActor,
         operation: OnboardingRead,
@@ -291,9 +290,16 @@ class JdbcClientOnboardingRepository(
                                 keyHash,
                             )
                         if (existing != null) {
-                            val current = replay(session, existing, ownerOperation)
-                            if (existing["request_hash"] != requestHash) fail("idempotency_conflict")
-                            current
+                            if (operation == OnboardingMutation.CLUB_MANAGERS_UPDATE &&
+                                body.string("action") == "access_set"
+                            ) {
+                                if (existing["request_hash"] != requestHash) fail("idempotency_conflict")
+                                ClubManagers(session).accessReceipt(required(resourceId), body)
+                            } else {
+                                val current = replay(session, existing, ownerOperation)
+                                if (existing["request_hash"] != requestHash) fail("idempotency_conflict")
+                                current
+                            }
                         } else {
                             if (operation == OnboardingMutation.CLUB_MANAGERS_UPDATE &&
                                 body.string("action") == "confirm"
@@ -311,6 +317,13 @@ class JdbcClientOnboardingRepository(
                                 return@transaction ClubManagers(
                                     session,
                                 ).delegate(required(resourceId), body, requestHash)
+                            }
+                            if (operation == OnboardingMutation.CLUB_MANAGERS_UPDATE &&
+                                body.string("action") == "access_set"
+                            ) {
+                                return@transaction ClubManagers(
+                                    session,
+                                ).changeAccess(required(resourceId), body, requestHash)
                             }
                             val result = execute(session, operation, resourceId, body)
                             sql.update(
@@ -383,7 +396,7 @@ class JdbcClientOnboardingRepository(
         session: OnboardingSession,
         clubId: Long,
     ): JsonObject {
-        val profile = ClubOnboardingOperations(session).get(clubId)
+        val profile = session.staffTaskProfile(clubId, ClubOnboardingOperations(session).get(clubId))
         val categories = StaffNoticeSettings(session, clubId).profileCategories()
         val view =
             if (categories.isEmpty()) {
@@ -577,26 +590,7 @@ class JdbcClientOnboardingRepository(
         readOnly: Boolean,
         beforeCommit: (OnboardingSql) -> Unit = {},
         block: (OnboardingSql) -> T,
-    ): T =
-        dataSource.connection.use { connection ->
-            connection.isReadOnly = readOnly
-            connection.transactionIsolation =
-                if (readOnly) Connection.TRANSACTION_REPEATABLE_READ else Connection.TRANSACTION_READ_COMMITTED
-            connection.autoCommit = false
-            try {
-                val sql = OnboardingSql(connection)
-                val result = block(sql)
-                beforeCommit(sql)
-                connection.commit()
-                result
-            } catch (cancelled: CancellationException) {
-                connection.rollback()
-                throw cancelled
-            } catch (failure: Exception) {
-                connection.rollback()
-                throw failure
-            }
-        }
+    ): T = dataSource.onboardingTransaction(readOnly, beforeCommit, block)
 
     private fun validateActor(actor: OnboardingActor) {
         if (actor.telegramUserId <= 0 || actor.connectionKey != "platform") fail("forbidden")

@@ -371,3 +371,10 @@
 .ob-team-detail fieldset {
   margin-block: .85rem;
 }
+
+.cm-access { display: grid; gap: 8px; min-inline-size: 0; }
+.cm-access label { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 3px 8px; padding-block: 6px; }
+.cm-access label span { overflow-wrap: anywhere; }
+.cm-access label small { grid-column: 2; }
+.cm-access label input[type="checkbox"] { width: 18px; height: 18px; margin: 1px 0; }
+.cm-access section { display: grid; gap: 8px; }

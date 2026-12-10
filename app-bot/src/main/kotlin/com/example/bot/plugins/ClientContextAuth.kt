@@ -12,6 +12,8 @@ import com.example.bot.security.auth.TelegramUser
 import io.ktor.http.Cookie
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLDecodeException
+import io.ktor.http.decodeURLPart
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
@@ -139,8 +141,25 @@ private val identityKey = AttributeKey<VerifiedClientIdentity>("client.verified.
 private const val INIT_DATA_HEADER = "X-Telegram-Init-Data"
 private const val INIT_DATA_ALIAS = "X-Telegram-InitData"
 private val invitationStaffPathSegments = listOf("api", "guest-cabinet-invitations", "staff", "clubs")
+private val staffMusicPrefix = listOf("api", "guest-club-music")
+private val staffMusicQuery = Regex("(?:before|revision|v)=[1-9][0-9]{0,18}")
 private val clientPathSegments = listOf("api", "client")
 private val platformOnboardingPathSegments = listOf("api", "platform", "onboarding")
+
+private fun ApplicationCall.isStaffMusicPath(): Boolean {
+    if (!matchesPathPrefix(staffMusicPrefix)) return false
+    val section =
+        request
+            .path()
+            .splitToSequence('/')
+            .filter(String::isNotEmpty)
+            .elementAtOrNull(staffMusicPrefix.size + 1)
+    return try {
+        section?.decodeURLPart() == "staff"
+    } catch (_: URLDecodeException) {
+        false
+    }
+}
 
 /** Runs before routing parses query values and before any handler can use legacy identity attributes. */
 internal fun Application.installClientContextAuth(
@@ -152,7 +171,9 @@ internal fun Application.installClientContextAuth(
     attributes.put(authInstalledKey, true)
     intercept(ApplicationCallPipeline.Monitoring) {
         val clientPath = call.matchesPathPrefix(clientPathSegments)
-        val sessionStaffPath = workSessions != null && call.matchesPathPrefix(invitationStaffPathSegments)
+        val musicStaff = call.isStaffMusicPath()
+        val sessionStaffPath =
+            musicStaff || (workSessions != null && call.matchesPathPrefix(invitationStaffPathSegments))
         val protectedPath =
             clientPath ||
                 sessionStaffPath ||
@@ -169,12 +190,15 @@ internal fun Application.installClientContextAuth(
             finish()
             return@intercept
         }
+        val query = call.request.queryString()
+        val authQuery = if (musicStaff && staffMusicQuery.matches(query)) "" else query
+        val targetHeader = TargetInitDataCredentials.header(headers, authQuery) != null
         val identity =
             try {
                 VerifiedClientIdentity.validate(
                     connection,
                     initData,
-                    TargetInitDataCredentials.header(headers, call.request.queryString()) != null,
+                    targetHeader,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -188,7 +212,7 @@ internal fun Application.installClientContextAuth(
             finish()
             return@intercept
         }
-        if (call.request.queryString().isNotEmpty()) {
+        if (authQuery.isNotEmpty()) {
             call.respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
             finish()
             return@intercept
@@ -200,7 +224,7 @@ internal fun Application.installClientContextAuth(
             workSessions?.let { sessions ->
                 if (staffPath && platformConnection) {
                     try {
-                        call.resolveWorkIdentity(sessions, identity, initData)
+                        call.resolveWorkIdentity(sessions, identity, initData, targetHeader)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -226,8 +250,9 @@ private suspend fun ApplicationCall.resolveWorkIdentity(
     sessions: ClientWorkSessions,
     identity: VerifiedClientIdentity,
     initData: String,
+    targetHeader: Boolean,
 ): VerifiedClientIdentity? {
-    if (TargetInitDataCredentials.header(request.headers, request.queryString()) == null) return identity
+    if (!targetHeader) return identity
     val token = request.cookies[WORK_COOKIE]
     val facts = workProof(initData, identity.telegramUserId)
     val sessionEndpoint = request.path() == WORK_SESSION_PATH

@@ -28,6 +28,16 @@ internal val managerDelegationPolicies =
     setOf(WRITE_PROFILE, WRITE_LAYOUT, WRITE_CALENDAR, CREATE_OPERATIONAL_NIGHT, WRITE_BOOKING_RULES)
         .associateWith { DelegationPolicy(it, 1) }
 
+internal const val PLAYLIST_PREPARE = "music.playlists.prepare"
+internal const val PLAYLIST_PUBLISH = "music.playlists.publish"
+internal const val PHOTO_PREPARE = "photo.reports.prepare"
+internal const val PHOTO_PUBLISH = "photo.reports.publish"
+internal const val NEWS_SEND = "club.news.send"
+
+internal val contentDelegations =
+    setOf(PLAYLIST_PREPARE, PLAYLIST_PUBLISH, PHOTO_PREPARE, PHOTO_PUBLISH, NEWS_SEND)
+        .associateWith { DelegationPolicy(it, 1, readOverride = READ_CLUB, authorityOverride = MANAGE_OPERATIONS_TEAM) }
+
 internal const val PROMOTER_BOOKING = "client.club.promoter.booking"
 private val promoterBookingDelegation =
     DelegationPolicy(PROMOTER_BOOKING, 1, readOverride = READ_CLUB, authorityOverride = MANAGE_OPERATIONS_TEAM)
@@ -46,7 +56,7 @@ internal fun delegationPolicy(
 ): DelegationPolicy? =
     when (role) {
         StaffRole.PROMOTER.name -> promoterDelegations[permission]
-        StaffRole.FLOOR_MANAGER.name -> managerDelegationPolicies[permission]
+        StaffRole.FLOOR_MANAGER.name -> managerDelegationPolicies[permission] ?: contentDelegations[permission]
         else -> null
     }
 
@@ -243,7 +253,13 @@ internal fun OnboardingSql.promoterPermissionRegistered(permission: String): Boo
     permission in promoterDelegations && row("SELECT 1 AS present FROM permissions WHERE code=?", permission) != null
 
 internal fun DelegationPolicy.issuerPermissions(): Set<String> =
-    if (permission in promoterDelegations) setOf(authority) else permissions + authority
+    if (permission in promoterDelegations ||
+        permission in contentDelegations
+    ) {
+        setOf(authority)
+    } else {
+        permissions + authority
+    }
 
 internal fun OnboardingSession.liveManagerDelegations(floor: DbRow): List<DbRow> {
     if (!sql.clubManagerOperationsAmendmentPresent) return emptyList()
@@ -275,7 +291,11 @@ internal fun OnboardingSession.liveManagerDelegations(floor: DbRow): List<DbRow>
                 policy.reference == row.policy() &&
                 issuer != null &&
                 managerSourcePermissions(issuer).containsAll(policy.issuerPermissions()) &&
-                (policy.permission !in promoterDelegations || sql.promoterPermissionRegistered(policy.permission))
+                (policy.permission !in promoterDelegations || sql.promoterPermissionRegistered(policy.permission)) &&
+                (
+                    policy.permission !in contentDelegations ||
+                        sql.row("SELECT 1 AS present FROM permissions WHERE code=?", policy.permission) != null
+                )
         }
 }
 

@@ -72,13 +72,13 @@ export function ReleaseCard({ item, base, credential, selected, listen, children
   </article>;
 }
 
-type MusicCatalogueContext = MusicContext & { itemId?: string; request?: ReturnType<typeof guestApi>; enabled?: boolean };
+type MusicCatalogueContext = MusicContext & { itemId?: string; request?: ReturnType<typeof guestApi>; enabled?: boolean; openPlaylists?: () => void };
 
 export function GuestMusic(props: MusicCatalogueContext) {
   return <GuestMusicCatalogue key={props.clubId + '/' + props.credential + '/' + props.itemId} {...props} />;
 }
 
-function GuestMusicCatalogue({ clubId, itemId, credential, request, enabled = true }: MusicCatalogueContext) {
+function GuestMusicCatalogue({ clubId, itemId, credential, request, enabled = true, openPlaylists }: MusicCatalogueContext) {
   const load = useMemo(() => request ?? guestApi(credential), [request, credential]);
   const [items, setItems] = useState<Release[]>([]);
   const [before, setBefore] = useState<string | null>(null);
@@ -160,6 +160,7 @@ function GuestMusicCatalogue({ clubId, itemId, credential, request, enabled = tr
         onClick={() => changeView(false)}>Релизы клуба</button>
       <button type="button" className="gc-secondary" aria-pressed={favourites} disabled={blocked}
         onClick={() => changeView(true)}>Избранное</button>
+      {openPlaylists && <button type="button" className="gc-secondary" disabled={blocked} onClick={openPlaylists}>Подборки</button>}
     </nav>}
     {enabled && items.map(item => <ReleaseCard key={item.id} item={item} base={base} credential={credential}
       selected={selected === item.id} listen={() => select(item.id)}>
