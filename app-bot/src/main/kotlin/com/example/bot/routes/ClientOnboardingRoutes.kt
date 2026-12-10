@@ -2,6 +2,7 @@ package com.example.bot.routes
 
 import com.example.bot.data.client.onboarding.ClientOnboardingRepository
 import com.example.bot.data.client.onboarding.ClubExportKind
+import com.example.bot.data.client.onboarding.ManagedClubBotPreview
 import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingFailure
 import com.example.bot.data.client.onboarding.OnboardingMutation
@@ -49,8 +50,9 @@ internal fun Application.registerClientOnboardingRoutes(
     connection: TrustedBotConnection,
     botUsername: String?,
     configuredOwnerId: Long?,
+    managedBotPreview: ManagedClubBotPreview? = null,
 ) {
-    val api = OnboardingHttp(repository, botUsername)
+    val api = OnboardingHttp(repository, botUsername, managedBotPreview)
     registerClientLayoutRoutes(repository)
     routing {
         route("/api/client") {
@@ -292,6 +294,7 @@ private fun Route.platformApplicationEndpoints(api: OnboardingHttp) {
 private class OnboardingHttp(
     private val repository: ClientOnboardingRepository,
     botUsername: String?,
+    private val managedBotPreview: ManagedClubBotPreview?,
 ) {
     private val username = botUsername?.removePrefix("@")?.takeIf { BOT_USERNAME.matches(it) }
 
@@ -341,7 +344,13 @@ private class OnboardingHttp(
             )
         if (operation == OnboardingRead.CLUB_PROFILE_GET) {
             val published = data["guestPublished"] == JsonPrimitive(true)
-            val profile = JsonObject(data + ("guestPublished" to JsonPrimitive(published)))
+            val preview = managedBotPreview
+            val profileFields = data.toMutableMap()
+            profileFields["guestPublished"] = JsonPrimitive(published)
+            if (preview != null && id != null) {
+                profileFields["managedBotAccess"] = JsonPrimitive(preview.navigationAvailable(actor, id))
+            }
+            val profile = JsonObject(profileFields)
             if (username != null && id != null && published) {
                 JsonObject(profile + ("guestLink" to JsonPrimitive("https://t.me/$username?startapp=gc_$id")))
             } else {
@@ -440,7 +449,7 @@ private val MANAGER_READS =
         OnboardingRead.MANAGER_INVITATION_STATUS,
     )
 
-private fun ApplicationCall.onboardingActor(manager: Boolean = false): OnboardingActor {
+internal fun ApplicationCall.onboardingActor(manager: Boolean = false): OnboardingActor {
     val identity = verifiedClientIdentity()
     if (manager && identity.managerAuthenticatedAt == null) {
         throw OnboardingFailure(if (identity.workSession == null) "unauthorized" else "manager_step_up_required")
@@ -455,11 +464,11 @@ private fun ApplicationCall.onboardingActor(manager: Boolean = false): Onboardin
     )
 }
 
-private fun ApplicationCall.positiveId(parameter: String): Long =
+internal fun ApplicationCall.positiveId(parameter: String): Long =
     parameters[parameter]?.takeIf { POSITIVE_ID.matches(it) }?.toLongOrNull()
         ?: throw OnboardingFailure("validation_error")
 
-private suspend fun ApplicationCall.onboardingBody(limit: Long = MAX_BODY_BYTES): JsonObject {
+internal suspend fun ApplicationCall.onboardingBody(limit: Long = MAX_BODY_BYTES): JsonObject {
     val bytes = receiveChannel().readRemaining(limit + 1).readByteArray()
     if (bytes.size > limit) invalidOnboardingInput()
     return try {
@@ -474,7 +483,7 @@ private suspend fun ApplicationCall.onboardingBody(limit: Long = MAX_BODY_BYTES)
 
 private fun invalidOnboardingInput(): Nothing = throw OnboardingFailure("validation_error")
 
-private suspend fun ApplicationCall.safeOnboarding(block: suspend () -> JsonObject) =
+internal suspend fun ApplicationCall.safeOnboarding(block: suspend () -> JsonObject) =
     onboardingResponse {
         respond(block())
     }

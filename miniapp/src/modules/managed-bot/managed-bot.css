@@ -1,0 +1,14 @@
+.mb-stack, .mb-card { display: grid; gap: 12px; min-inline-size: 0; }
+.mb-card h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.05rem; }
+.mb-card h2 svg { flex: none; }
+.mb-card p { margin: 0; overflow-wrap: anywhere; }
+.mb-card .ob-button { justify-content: center; text-align: center; white-space: normal; }
+.mb-card .ob-field { min-inline-size: 0; }
+.mb-card textarea { min-block-size: 5em; resize: vertical; }
+.mb-avatar { inline-size: 72px; block-size: 72px; object-fit: cover; border-radius: 50%; }
+.mb-qr { justify-self: center; padding: 5px; border-radius: 10px; background: white; }
+.mb-qr canvas { display: block; max-inline-size: 100%; block-size: auto; }
+.mb-preview { overflow-wrap: anywhere; }
+.mb-message { white-space: pre-wrap; padding: 10px; border: 1px solid currentColor; border-radius: 12px; }
+.mb-preview ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.mb-preview li { text-align: center; padding: 8px; border: 1px solid currentColor; border-radius: 9px; }

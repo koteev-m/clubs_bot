@@ -198,6 +198,7 @@ test('MIX manager can leave a slow section and recover the visible editor and re
   let expire = false;
   let calendarReads = 0;
   let layoutReads = 0;
+  let reports = 0;
   let draftVersion = '1';
   let draft = { photos: [] };
   const writes: string[] = [];
@@ -242,7 +243,12 @@ test('MIX manager can leave a slow section and recover the visible editor and re
       if (++layoutReads === 1) return route.fulfill({ status: 503, json: { code: 'internal_error' } });
       return route.fulfill({ json: { clubId: '9', clientId: '7', permissions: club.permissions, halls: [] } });
     }
-    if (pathname === root + '/business-overview') return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    if (pathname === root + '/operations/reports') {
+      expect(request.method()).toBe('POST');
+      expect(request.postDataJSON()).toEqual({ period: 'current' });
+      reports++;
+      return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    }
     return route.fulfill({ status: 404, json: { code: 'not_found' } });
   });
   await page.goto('/app?mode=cabinet&screen=management&resource=9#' + launch);
@@ -284,7 +290,13 @@ test('MIX manager can leave a slow section and recover the visible editor and re
   expect(layoutReads).toBe(2);
   await back.click();
   await management.getByRole('button', { name: /Показатели/ }).click();
-  await expect(page.getByText(/Доступ утрачен или запись недоступна/).first()).toBeVisible();
+  await expect.poll(() => reports).toBe(1);
+  const report = page.getByRole('region', { name: 'Операционные показатели' });
+  await expect(report.getByText(/Доступ утрачен или запись недоступна/)).toBeVisible();
+  await expect(report.getByRole('button', { name: /Скачать CSV/ })).toHaveCount(0);
+  const proof = process.env.CLB_MANAGED_BOT_SCREENSHOTS;
+  if (proof && test.info().project.name === 'chromium')
+    await page.screenshot({ path: join(proof, '10-mix-report-back.png'), fullPage: true, animations: 'disabled' });
   await page.getByRole('button', { name: 'Назад к клубу', exact: true }).click();
   await management.getByRole('button', { name: /Оформление клуба/ }).click();
   await expect(mode).toHaveValue('WORDMARK');

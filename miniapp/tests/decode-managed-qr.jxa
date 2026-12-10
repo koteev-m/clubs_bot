@@ -1,0 +1,16 @@
+ObjC.import('Foundation');
+ObjC.import('Vision');
+
+function run(argv) {
+  const file = $.NSURL.fileURLWithPath(argv[0]);
+  const request = $.VNDetectBarcodesRequest.alloc.init;
+  request.setSymbologies($.NSArray.arrayWithObject($.VNBarcodeSymbologyQR));
+  const handler = $.VNImageRequestHandler.alloc.initWithURLOptions(file, $.NSDictionary.dictionary);
+  const success = handler.performRequestsError($.NSArray.arrayWithObject(request), Ref());
+  if (!success || Number(request.results.count) !== 1) {
+    throw new Error('Expected exactly one decodable QR code in the downloaded PNG.');
+  }
+  const payload = ObjC.unwrap(request.results.firstObject.payloadStringValue);
+  if (typeof payload !== 'string') throw new Error('The downloaded QR code has no text payload.');
+  return payload;
+}

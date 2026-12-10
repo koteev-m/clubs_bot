@@ -305,6 +305,7 @@ open class GuestMusicPlaylistRoutesTest : GuestCabinetRoutesFixture() {
             val roleGrants = source.scalar("SELECT COUNT(*) FROM client_permission_delegations")
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "111"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "112"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "113"))
             assertEquals(
                 "1",
                 source.scalar(

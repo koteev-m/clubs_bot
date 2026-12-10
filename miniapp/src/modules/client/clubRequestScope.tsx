@@ -55,11 +55,14 @@ export function createClubRequestScope(
         recheckProfile?.();
         return;
       }
-      const delegatedContent = ['music-playlists', 'photo-reports', 'news'].some(suffix => {
+      const delegatedContent = ['music-playlists', 'photo-reports', 'news', 'managed-bot'].some(suffix => {
         const resource = prefix + '/' + suffix;
         return path === resource || path.startsWith(resource + '/');
       });
-      if (error instanceof OnboardingError && error.status === 404 && ([prefix + '/promoter/bookings',
+      // Operational report filters travel in POST. A missing report only
+      // requires a fresh club profile check, like other restricted reads.
+      const operationalReportRead = method === 'POST' && path === prefix + '/operations/reports';
+      if (error instanceof OnboardingError && error.status === 404 && (operationalReportRead || [prefix + '/promoter/bookings',
           prefix + '/promoter/guest-lists', prefix + '/promoter/analytics'].includes(path) ||
           (path.startsWith(prefix + '/promoter/guest-lists/') && path.endsWith('/registration')) ||
           delegatedContent)) {

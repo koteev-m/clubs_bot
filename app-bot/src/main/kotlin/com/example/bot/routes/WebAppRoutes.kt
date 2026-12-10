@@ -13,20 +13,20 @@ import io.ktor.server.routing.routing
  *
  * Общие HTTP-плагины устанавливаются основным application module.
  */
-fun Application.webAppRoutes() {
+fun Application.webAppRoutes(allowManagedPreview: Boolean = false) {
     val classLoader = environment.classLoader
 
     routing {
         get("/app") {
-            call.respondMiniAppIndex(classLoader)
+            call.respondMiniAppIndex(classLoader, allowManagedPreview)
         }
 
         get("/app/") {
-            call.respondMiniAppIndex(classLoader)
+            call.respondMiniAppIndex(classLoader, allowManagedPreview)
         }
 
         get("/app/index.html") {
-            call.respondMiniAppIndex(classLoader)
+            call.respondMiniAppIndex(classLoader, allowManagedPreview)
         }
 
         get("/app/layout.html") {
@@ -42,9 +42,13 @@ fun Application.webAppRoutes() {
     }
 }
 
-private suspend fun ApplicationCall.respondMiniAppIndex(classLoader: ClassLoader) {
+private suspend fun ApplicationCall.respondMiniAppIndex(
+    classLoader: ClassLoader,
+    allowManagedPreview: Boolean,
+) {
     val isReactMode =
         when (request.queryParameters["mode"]) {
+            "managed-guest" -> allowManagedPreview
             "support", "guest-support", "platform-owner", "client", "cabinet",
             "guest-cabinet", "guest-cabinet-support",
             -> true

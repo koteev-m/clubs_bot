@@ -1,4 +1,4 @@
-import { Bell, AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart3, ChevronRight, ClipboardList, Copy, Image, Images, Map, Music, Settings, Store, Users, Wallet } from 'lucide-react';
+import { Bot, Bell, AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart3, ChevronRight, ClipboardList, Copy, Image, Images, Map, Music, Settings, Store, Users, Wallet } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { businessRoleNames, type ClubProfile } from './onboarding.types';
@@ -31,9 +31,9 @@ function GuestLink({ link, busy }: { link: string; busy: boolean }) {
   </section>;
 }
 
-export default function ClubManagement({ profile, open, back, busy, guestProgram, showcase, photoReports, news, music }: {
+export default function ClubManagement({ profile, open, back, busy, guestProgram, showcase, photoReports, news, music, managedBot }: {
   profile: ClubProfile; open: (section: Section) => void; back: () => void;
-  busy: boolean; guestProgram?: () => void; showcase?: () => void; photoReports?: () => void; news?: () => void; music?: () => void;
+  busy: boolean; guestProgram?: () => void; showcase?: () => void; photoReports?: () => void; news?: () => void; music?: () => void; managedBot?: () => void;
 }) {
   const can = (code: string) => profile.permissions.includes('client.club.' + code);
   const role = profile.businessRole;
@@ -90,8 +90,13 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
       </details>
     </header>
     <h2>Управление клубом</h2>
-    {(main.length > 0 || showcase || photoReports || news || music) && <nav aria-label="Управление клубом" className="club-ux-main">
+    {(main.length > 0 || showcase || photoReports || news || music || managedBot) && <nav aria-label="Управление клубом" className="club-ux-main">
       {main.map(row)}
+      {managedBot && <button type="button" disabled={busy} className="club-ux-row" onClick={managedBot}>
+        <span className="club-ux-icon" aria-hidden="true"><Bot /></span>
+        <span><strong>Отдельный бот клуба</strong><small>Подключение, настройки и доступы</small></span>
+        <ChevronRight className="club-ux-chevron" aria-hidden="true" />
+      </button>}
       {showcase && <button type="button" disabled={busy} className="club-ux-row" onClick={showcase}>
         <span className="club-ux-icon" aria-hidden="true"><Image /></span>
         <span><strong>Оформление клуба</strong><small>Логотип, обложка и фотографии</small></span>

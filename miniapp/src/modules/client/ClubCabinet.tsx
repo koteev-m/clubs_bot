@@ -14,6 +14,7 @@ import StaffNoticeSettings from './StaffNoticeSettings';
 import StaffTasks, { StaffTasksEntry } from './StaffTasks';
 import type { WorkspaceLocation } from './ClubNightWorkspaceViews';
 import ClubSetup from './ClubSetup';
+import ManagedBot from '../managed-bot/ManagedBot';
 import BusinessOverview from './BusinessOverview';
 import FinanceShiftWorkspace from './FinanceShiftWorkspace';
 import { RemoteState, Shell } from './OnboardingShared';
@@ -422,6 +423,7 @@ function Cabinet({
   const [photoReportsOpen, setPhotoReportsOpen] = useState(false);
   const [newsOpen, setNewsOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
+  const [botOpen, setBotOpen] = useState(false);
   const client = useRef<string>();
   const remote = useRemote<ClubProfile>(
     credential,
@@ -505,7 +507,10 @@ function Cabinet({
   const canSendNews = newsTopics.length > 0;
   const hasGuestProgram = canManageReleases || programPermissions.some(code =>
     code.startsWith('invitations.') || code === 'visits.correct' || code === 'loyalty.manage');
-  const managementEntry = clubManager || businessRole === 'BUSINESS_OWNER' || floorSettings ||
+  const canOpenBot = profile?.managedBotAccess === true &&
+    (businessRole === 'BUSINESS_OWNER' || clubManager || floorManager);
+  const openBot = () => { if (canLeave()) setBotOpen(true); };
+  const managementEntry = canOpenBot || businessRole === 'BUSINESS_OWNER' || clubManager || floorSettings ||
     canManageMusic || photoReportsAccess || canSendNews;
   const promoterEntry = profile?.promoterAssigned && (mode === 'overview' || mode === 'choice');
   const entranceEntry = (businessRole === 'ENTRANCE_MANAGER' || profile?.entranceAssigned) &&
@@ -516,6 +521,14 @@ function Cabinet({
   const openEntrance = () => { if (canLeave()) setEntranceOpen(true); };
   const taskEntry = profile && typeof profile.staffTaskPendingCount === 'number' && <StaffTasksEntry due={profile.staffTaskPendingCount}
     open={() => { if (canLeave()) setStaffTasksOpen(true); }} />;
+  if (profile && botOpen) {
+    const closeBot = () => { setBotOpen(false); revalidateProfile(); };
+    if (!canOpenBot) return <Shell title="Нет доступа к боту" subtitle={profile.name} back={closeBot}>
+      <p>В текущем назначении нет доступа к настройкам отдельного бота.</p>
+    </Shell>;
+    return <ManagedBot key={profile.clientId + ':' + id} credential={credential} club={profile}
+      back={closeBot} reportPending={trackPending} />;
+  }
   if (profile && typeof profile.staffTaskPendingCount === 'number' && staffTasksOpen) {
     return <StaffTasks key={id + ':' + credential} credential={credential} club={id} name={profile.name}
       leave={() => { setStaffTasksOpen(false); revalidateProfile(); }} reportPending={trackPending} reportDirty={trackDirty} />;
@@ -634,6 +647,7 @@ function Cabinet({
               reportPending={trackPending} reportBack={trackTableBack} />
           : <button type="button" className="ob-button" onClick={close}>Условия столов недоступны · Назад</button>
         : <ClubManagement profile={profile} open={safeOpen} back={close} busy={pending}
+            managedBot={canOpenBot ? openBot : undefined}
             showcase={canEditShowcase ? () => { if (canLeave()) setShowcaseOpen(true); } : undefined}
             photoReports={photoReportsAccess ? () => { if (canLeave()) setPhotoReportsOpen(true); } : undefined}
             music={canManageMusic ? () => { if (canLeave()) setMusicOpen(true); } : undefined}
@@ -736,6 +750,7 @@ function Cabinet({
                       !profile.permissions.includes('client.club.reports.read') && (
                         <BusinessOverview credential={credential} profile={profile} financialOnly />
                       )}
+                    {canOpenBot && <button className="ob-button" disabled={pending} onClick={openBot}>Отдельный бот клуба</button>}
                   {!limitedStaff && (!floorManager || floorSettings) && (
                       <button
                         type="button"
@@ -879,6 +894,7 @@ function Cabinet({
               credential={credential}
               profile={profile}
               navigationBlocked={pending}
+              openManagedBot={canOpenBot ? openBot : undefined}
               {...callbacks}
             />
           )}

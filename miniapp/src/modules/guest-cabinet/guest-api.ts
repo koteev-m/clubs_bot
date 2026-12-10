@@ -7,6 +7,7 @@ export const supportRoot = '/api/guest-club-support';
 export interface GuestDirectory {
   clubs: { id: string; name: string; address: string | null }[];
   canBrowseCatalogue?: boolean;
+  managedClubId?: string;
 }
 
 export interface GuestImageRef {
