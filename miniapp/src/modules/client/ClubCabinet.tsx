@@ -14,7 +14,8 @@ import StaffNoticeSettings from './StaffNoticeSettings';
 import StaffTasks, { StaffTasksEntry } from './StaffTasks';
 import type { WorkspaceLocation } from './ClubNightWorkspaceViews';
 import ClubSetup from './ClubSetup';
-import ManagedBot from '../managed-bot/ManagedBot';
+import ManagedBotEntry from '../managed-bot/ManagedBotEntry';
+import { decodeConnection, decodePilot, pilotPath } from '../managed-bot/managedBotPilot.api';
 import BusinessOverview from './BusinessOverview';
 import FinanceShiftWorkspace from './FinanceShiftWorkspace';
 import { RemoteState, Shell } from './OnboardingShared';
@@ -424,6 +425,7 @@ function Cabinet({
   const [newsOpen, setNewsOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [botOpen, setBotOpen] = useState(false);
+  const openedPilot = useRef(false);
   const client = useRef<string>();
   const remote = useRemote<ClubProfile>(
     credential,
@@ -507,10 +509,23 @@ function Cabinet({
   const canSendNews = newsTopics.length > 0;
   const hasGuestProgram = canManageReleases || programPermissions.some(code =>
     code.startsWith('invitations.') || code === 'visits.correct' || code === 'loyalty.manage');
-  const canOpenBot = profile?.managedBotAccess === true &&
-    (businessRole === 'BUSINESS_OWNER' || clubManager || floorManager);
-  const openBot = () => { if (canLeave()) setBotOpen(true); };
-  const managementEntry = canOpenBot || businessRole === 'BUSINESS_OWNER' || clubManager || floorSettings ||
+  const businessOwner = businessRole === 'BUSINESS_OWNER';
+  const canCheckPilot = businessOwner || clubManager || floorManager;
+  const pilotCabinetMode = mode === 'management' || mode === 'settings' ||
+    ((businessOwner || floorManager) && (mode === 'overview' || mode === 'choice'));
+  const managedPilotAccess = useRemote<unknown>(credential,
+    !botOpen && profile && profile.managedBotAccess !== true && canCheckPilot && pilotCabinetMode
+      ? pilotPath(id) + (businessOwner ? '' : '/connection') : null, undefined,
+    { onSuccess: payload => { if (businessOwner) decodePilot(payload); else decodeConnection(payload); } });
+  const hasPilotAccess = !managedPilotAccess.loading && !managedPilotAccess.error && Boolean(managedPilotAccess.data);
+  const canOpenBot = canCheckPilot &&
+    (profile?.managedBotAccess === true || hasPilotAccess || (botOpen && openedPilot.current));
+  const openBot = () => {
+    if (!canLeave()) return;
+    openedPilot.current = hasPilotAccess;
+    setBotOpen(true);
+  };
+  const managementEntry = businessOwner || canOpenBot || clubManager || floorSettings ||
     canManageMusic || photoReportsAccess || canSendNews;
   const promoterEntry = profile?.promoterAssigned && (mode === 'overview' || mode === 'choice');
   const entranceEntry = (businessRole === 'ENTRANCE_MANAGER' || profile?.entranceAssigned) &&
@@ -526,7 +541,7 @@ function Cabinet({
     if (!canOpenBot) return <Shell title="Нет доступа к боту" subtitle={profile.name} back={closeBot}>
       <p>В текущем назначении нет доступа к настройкам отдельного бота.</p>
     </Shell>;
-    return <ManagedBot key={profile.clientId + ':' + id} credential={credential} club={profile}
+    return <ManagedBotEntry key={profile.clientId + ':' + id} credential={credential} club={profile}
       back={closeBot} reportPending={trackPending} />;
   }
   if (profile && typeof profile.staffTaskPendingCount === 'number' && staffTasksOpen) {

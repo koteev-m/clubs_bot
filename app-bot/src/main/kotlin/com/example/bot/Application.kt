@@ -69,6 +69,7 @@ import com.example.bot.notifications.TelegramOperationalNotificationService
 import com.example.bot.opschat.ClubOpsChatConfigRepository
 import com.example.bot.plugins.ActorMdcPlugin
 import com.example.bot.plugins.DataSourceHolder
+import com.example.bot.plugins.TrustedBotConnection
 import com.example.bot.plugins.appConfig
 import com.example.bot.plugins.configureLoggingAndRequestId
 import com.example.bot.plugins.configureSecurity
@@ -107,7 +108,7 @@ import com.example.bot.routes.adminTableOpsRoutes
 import com.example.bot.routes.adminTablesRoutes
 import com.example.bot.routes.bookingA3Routes
 import com.example.bot.routes.checkinRoutes
-import com.example.bot.routes.clientOnboardingRoutes
+import com.example.bot.routes.clientContextRoutes
 import com.example.bot.routes.clubsRoutes
 import com.example.bot.routes.errorCodesRoutes
 import com.example.bot.routes.guestCabinetRoutes
@@ -160,6 +161,7 @@ import com.example.bot.telegram.TelegramClient
 import com.example.bot.telegram.TelegramGuestBookingFallback
 import com.example.bot.telegram.TelegramGuestFallbackHandler
 import com.example.bot.telegram.installDefaultCabinetMenu
+import com.example.bot.telegram.managed.installNightConciergeManagedPilot
 import com.example.bot.telegram.webhook.TelegramWebhookIngressMetrics
 import com.example.bot.telegram.webhook.TelegramWebhookIngressWorker
 import com.example.bot.workers.PersonalNoticeSendBudget
@@ -492,8 +494,10 @@ fun Application.module() {
         configuredOwnerId = config.bot.ownerId,
         botTokenProvider = { config.bot.token },
     )
-    clientOnboardingRoutes(
-        contextRepository = clientContextRepository,
+    val clientConnection = TrustedBotConnection("platform", ClientAudience.Platform) { config.bot.token }
+    clientContextRoutes(
+        repository = clientContextRepository,
+        connection = clientConnection,
         workSessions = ClientWorkSessions(checkNotNull(DataSourceHolder.dataSource)),
         onboardingRepository =
             JdbcClientOnboardingRepository(
@@ -504,7 +508,16 @@ fun Application.module() {
             ),
         configuredOwnerId = config.bot.ownerId,
         botUsername = config.bot.username,
-        botTokenProvider = { config.bot.token },
+    )
+    installNightConciergeManagedPilot(
+        checkNotNull(DataSourceHolder.dataSource),
+        clientConnection,
+        {
+            config.bot.token
+                .substringBefore(':')
+                .toLong()
+        },
+        appClock,
     )
     showcaseRoutes(ShowcaseRepository(checkNotNull(DataSourceHolder.dataSource), appClock))
     photoReportRoutes(guestCabinet.photoReports)

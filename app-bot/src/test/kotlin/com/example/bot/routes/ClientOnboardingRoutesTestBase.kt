@@ -133,9 +133,11 @@ open class ClientOnboardingRoutesTestBase(
         return Json.parseToJsonElement(text).jsonObject
     }
 
+    protected open fun signingInstant(): Instant = Instant.now()
+
     protected fun signed(
         user: Long,
-        authenticatedAt: Instant = Instant.now(),
+        authenticatedAt: Instant = signingInstant(),
     ): String =
         WebAppInitDataTestHelper.createInitData(
             TEST_BOT_TOKEN,

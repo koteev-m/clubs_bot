@@ -7,14 +7,21 @@ import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.data.client.onboarding.ManagedBotDelivery
 import com.example.bot.data.client.onboarding.ManagedBotEvidence
+import com.example.bot.data.client.onboarding.ManagedBotPilot
+import com.example.bot.data.client.onboarding.ManagedBotPilotScope
 import com.example.bot.data.client.onboarding.ManagedBotPreviewPolicy
+import com.example.bot.data.client.onboarding.ManagedBotProvisioning
 import com.example.bot.data.client.onboarding.ManagedBotSendResult
 import com.example.bot.data.client.onboarding.ManagedClubBotPreview
+import com.example.bot.data.client.onboarding.PilotLease
+import com.example.bot.data.client.onboarding.PilotOwnerProof
 import com.example.bot.data.privacy.PhoneCipher
 import com.example.bot.plugins.TrustedBotConnection
 import com.example.bot.plugins.installJsonErrorPages
 import com.example.bot.telegram.managed.ManagedBotAdapter
 import com.example.bot.telegram.managed.ManagedBotFixtureTransport
+import com.example.bot.telegram.managed.ManagedTelegramIdentity
+import com.example.bot.telegram.managed.PilotProvisioningTransport
 import com.example.bot.webapp.TEST_BOT_TOKEN
 import com.example.bot.webapp.WebAppInitDataTestHelper
 import io.ktor.http.HttpStatusCode
@@ -30,6 +37,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.h2.jdbcx.JdbcDataSource
@@ -66,13 +74,108 @@ object ManagedBotBrowserFixture {
                     publication = GuestPublication(fixture.clubs.map { it.id }.toSet()),
                 ),
             ) { TEST_BOT_TOKEN }
-            webAppRoutes(allowManagedPreview = true)
-            managedFixtureRoutes(fixture)
+            val pilotScenario = System.getenv("CLB_JOINT_PILOT_SCENARIO")
+            val pilotClub = fixture.clubs.singleOrNull { it.scenario == pilotScenario && it.persona == "owner" }
+            webAppRoutes(allowManagedPreview = true, allowManagedPilot = pilotClub != null)
+            val pilotClock = if (pilotClub != null) PilotClock() else null
+            if (pilotClub != null && pilotClock != null) installPilotFixture(platform, fixture, pilotClub, pilotClock)
+            managedFixtureRoutes(fixture, pilotClock?.initial)
         }.start(wait = true)
     }
 }
 
-private fun Application.managedFixtureRoutes(fixture: ManagedFixture) {
+private fun Application.installPilotFixture(
+    platform: TrustedBotConnection,
+    fixture: ManagedFixture,
+    club: ManagedFixtureClub,
+    clock: PilotClock,
+) {
+    val owner = checkNotNull(PERSONAS[club.persona])
+    val scope = ManagedBotPilotScope(MANAGER_BOT, TEST_BOT_TOKEN.substringBefore(':').toLong(), club.id, owner)
+    val pilot = ManagedBotPilot(fixture.source, scope, clock)
+    val storage = EmulatedPilot(MANAGER_BOT, owner, CABINET_GUEST)
+    val service = ManagedBotProvisioning(fixture.source, scope, setOf(CABINET_GUEST), clock)
+    val transport = PilotProvisioningTransport(service, storage, storage, "https://pilot.example.test", clock)
+    managedBotPilotRoutes(
+        platform,
+        pilot,
+        ManagedTelegramIdentity { bot -> club.username.takeIf { bot == club.bot } },
+        storage.managerSecret,
+        "pilot_manager_bot",
+    )
+    managedBotProvisioningRoutes(platform, service, transport) { PilotOwnerProof(it, clock.now) }
+    val event = AtomicLong(1200)
+    routing {
+        post("/fixture/pilot/candidate/{intent}") {
+            call.safeOnboarding {
+                val id = UUID.fromString(call.parameters["intent"] ?: invalidFixture())
+                pilot.receive(
+                    com.example.bot.data.client.onboarding.ManagedBotPilotSignal.Start(
+                        event.incrementAndGet(),
+                        owner,
+                        id,
+                        clock.now,
+                    ),
+                )
+                clock.advance(2)
+                pilot.receive(
+                    com.example.bot.data.client.onboarding.ManagedBotPilotSignal.Observed(
+                        event.incrementAndGet(),
+                        owner,
+                        club.bot,
+                    ),
+                )
+                pilot.receive(
+                    com.example.bot.data.client.onboarding.ManagedBotPilotSignal.Created(
+                        event.incrementAndGet(),
+                        owner,
+                        club.bot,
+                        clock.now,
+                    ),
+                )
+                buildJsonObject { put("received", true) }
+            }
+        }
+        get("/fixture/pilot/identity/{persona}/{entry}/{epoch}") {
+            call.safeOnboarding {
+                val user = PERSONAS[call.parameters["persona"]] ?: invalidFixture()
+                val id = UUID.fromString(call.parameters["entry"] ?: invalidFixture())
+                val epoch = call.parameters["epoch"]?.toLongOrNull() ?: invalidFixture()
+                val lease = service.resolve(id, epoch)
+                if (clock.now.epochSecond <= lease.startedAt.epochSecond) clock.advance(1)
+                val token = storage.child(lease).token
+                val data =
+                    WebAppInitDataTestHelper.createInitData(
+                        token,
+                        mapOf(
+                            "user" to WebAppInitDataTestHelper.encodeUser(user),
+                            "auth_date" to clock.now.epochSecond.toString(),
+                        ),
+                    )
+                buildJsonObject { put("initData", data) }
+            }
+        }
+        post("/fixture/pilot/reply/{entry}/{epoch}") {
+            call.safeOnboarding {
+                val id = UUID.fromString(call.parameters["entry"] ?: invalidFixture())
+                val epoch = call.parameters["epoch"]?.toLongOrNull() ?: invalidFixture()
+                val lease: PilotLease = service.resolve(id, epoch)
+                transport.ingress(
+                    id,
+                    epoch,
+                    storage.child(lease).webhookSecret,
+                    message(event.incrementAndGet(), CABINET_GUEST, clock.now, true, "text", JsonPrimitive("/start")),
+                )
+                buildJsonObject { put("received", true) }
+            }
+        }
+    }
+}
+
+private fun Application.managedFixtureRoutes(
+    fixture: ManagedFixture,
+    pilotAuthentication: Instant?,
+) {
     routing {
         // These routes supply only synthetic Telegram inputs and assertion data, never Club API responses.
         get("/fixture/managed/seed/{scenario}") {
@@ -98,7 +201,7 @@ private fun Application.managedFixtureRoutes(fixture: ManagedFixture) {
                 val entry = call.request.queryParameters["entry"]?.let(UUID::fromString)
                 val token = if (entry == null) TEST_BOT_TOKEN else fixture.telegram.token(entry)
                 buildJsonObject {
-                    put("initData", fixtureSign(persona, token))
+                    put("initData", fixtureSign(persona, token, pilotAuthentication ?: Instant.now()))
                 }
             }
         }
@@ -262,12 +365,13 @@ private data class ManagedFixtureClub(
 private fun fixtureSign(
     user: Long,
     token: String,
+    issuedAt: Instant,
 ): String =
     WebAppInitDataTestHelper.createInitData(
         token,
         mapOf(
             "user" to WebAppInitDataTestHelper.encodeUser(user, "fixture_user", "Тестовый", "Пользователь"),
-            "auth_date" to Instant.now().epochSecond.toString(),
+            "auth_date" to issuedAt.epochSecond.toString(),
         ),
     )
 

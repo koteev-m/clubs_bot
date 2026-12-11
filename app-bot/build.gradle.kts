@@ -196,10 +196,25 @@ val quiescedMigrationStartScripts by tasks.registering(CreateStartScripts::class
     }
 }
 
+val closedPilotStartScripts by tasks.registering(CreateStartScripts::class) {
+    applicationName = "app-bot-pilot"
+    mainClass.set("com.example.bot.telegram.managed.ManagedPilotMainKt")
+    classpath = tasks.named<CreateStartScripts>("startScripts").get().classpath
+    outputDir =
+        layout.buildDirectory
+            .dir("closed-pilot-start-scripts")
+            .get()
+            .asFile
+    defaultJvmOpts = application.applicationDefaultJvmArgs
+}
+
 distributions {
     named("main") {
         contents {
             from(quiescedMigrationStartScripts) {
+                into("bin")
+            }
+            from(closedPilotStartScripts) {
                 into("bin")
             }
         }

@@ -726,7 +726,7 @@ test('a fresh read after a lost reply unlocks an acknowledged result without dis
   expect(writes).toBe(1);
 });
 
-test('an ordinary profile without the preview capability has no bot entry', async ({ page }) => {
+test('an ordinary owner profile can check availability but never opens the preview without its capability', async ({ page }) => {
   let botReads = 0;
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -736,7 +736,8 @@ test('an ordinary profile without the preview capability has no bot entry', asyn
   });
   await page.goto(staffHome + launch());
   await expect(page.getByText(club, { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: botEntry })).toHaveCount(0);
+  await page.getByRole('button', { name: botEntry }).click();
+  await expect(page.getByRole('heading', { name: 'Подключение пока недоступно' })).toBeVisible();
   expect(botReads).toBe(0);
 });
 

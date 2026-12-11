@@ -488,7 +488,7 @@ internal suspend fun ApplicationCall.safeOnboarding(block: suspend () -> JsonObj
         respond(block())
     }
 
-private suspend fun ApplicationCall.onboardingResponse(block: suspend () -> Unit) {
+internal suspend fun ApplicationCall.onboardingResponse(block: suspend () -> Unit) {
     try {
         block()
     } catch (cancelled: CancellationException) {
