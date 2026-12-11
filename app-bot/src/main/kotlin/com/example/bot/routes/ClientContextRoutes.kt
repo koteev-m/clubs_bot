@@ -5,6 +5,7 @@ import com.example.bot.data.client.ClientClub
 import com.example.bot.data.client.ClientContextRepository
 import com.example.bot.data.client.ClientWorkSessions
 import com.example.bot.data.client.onboarding.ClientOnboardingRepository
+import com.example.bot.data.client.onboarding.ManagedClubBotPreview
 import com.example.bot.data.security.PermissionCodes
 import com.example.bot.http.ErrorCodes
 import com.example.bot.http.respondError
@@ -59,13 +60,16 @@ internal fun Application.clientContextRoutes(
     botUsername: String? = null,
     configuredOwnerId: Long? = null,
     workSessions: ClientWorkSessions? = null,
+    managedBotPreview: ManagedClubBotPreview? = null,
 ) {
     installClientContextAuth(
         connection,
         includePlatformOnboarding = onboardingRepository != null,
         workSessions = workSessions,
     )
-    onboardingRepository?.let { registerClientOnboardingRoutes(it, connection, botUsername, configuredOwnerId) }
+    onboardingRepository?.let {
+        registerClientOnboardingRoutes(it, connection, botUsername, configuredOwnerId, managedBotPreview)
+    }
     routing {
         route("/api/client") {
             withClientContextAuth(connection)

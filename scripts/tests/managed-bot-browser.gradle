@@ -1,0 +1,11 @@
+// A loopback-only synthetic Telegram test host. Never uses Application.module().
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':app-bot')
+    if (app == null) return
+    app.tasks.register('runManagedBotBrowserFixture', JavaExec) {
+        dependsOn app.tasks.named('testClasses')
+        classpath = app.sourceSets.test.runtimeClasspath
+        mainClass = 'com.example.bot.routes.ManagedBotBrowserFixture'
+        environment 'CLB_MANAGED_BROWSER_FIXTURE', 'synthetic'
+    }
+}

@@ -390,6 +390,12 @@ export function useCommand<T>(
       retry();
     },
     retryWith: retry,
+    acknowledgeUnknown() {
+      if (!pending.current?.unknown || executing.current) return false;
+      pending.current = null;
+      setState({ saving: false, unknown: false, success: false });
+      return true;
+    },
     reset() {
       // A pending unknown command must be retried with its original intent.
       if (pending.current || executing.current) return;

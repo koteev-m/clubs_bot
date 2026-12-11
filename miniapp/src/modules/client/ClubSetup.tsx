@@ -123,6 +123,7 @@ export default function ClubSetup({
   openCalendar,
   openBookingRules,
   openBookingPreview,
+  openManagedBot,
 }: {
   credential: string;
   profile: ClubProfile;
@@ -138,6 +139,7 @@ export default function ClubSetup({
   openCalendar?: () => void;
   openBookingRules?: () => void;
   openBookingPreview?: () => void;
+  openManagedBot?: () => void;
 }) {
   const base = '/api/client/clubs/' + profile.id;
   const options = { retainOnForeground: true };
@@ -1071,8 +1073,10 @@ export default function ClubSetup({
           title="Отдельный бот клуба"
           check={{
             status: unverified,
-            detail:
-              'Кабинет пока не получает статус отдельного бота. Night Concierge открывает доступ к платформе.',
+            detail: openManagedBot
+              ? 'Проверьте подключение отдельного Telegram-бота для этого клуба.'
+              : 'Кабинет пока не получает статус отдельного бота. Night Concierge открывает доступ к платформе.',
+            action: openManagedBot ? { label: 'Открыть настройки бота', open: openManagedBot } : undefined,
           }}
         />
       </ul>

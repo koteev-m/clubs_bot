@@ -28,6 +28,7 @@ export default defineConfig({
     'guest-program-dist.spec.ts',
     'staff-notices.spec.ts',
     'staff-tasks.spec.ts',
+    'managed-bot.spec.ts',
   ],
   outputDir: join(tmpdir(), `clubs-owner-ux-${randomUUID()}`),
   use: {

@@ -47,24 +47,32 @@ function guestLaunch(start?: string): { club?: string; route?: string; token?: s
   return { club: match[1], route: match[2] ? `${match[2]}/${match[3]}` : 'home' };
 }
 
+function boundManagedClub(directory?: GuestDirectory): string | undefined {
+  const club = directory?.managedClubId;
+  return directory?.canBrowseCatalogue === false && typeof club === 'string' && clubIdPattern.test(club) &&
+    directory.clubs.length === 1 && directory.clubs[0]?.id === club ? club : undefined;
+}
+const rejectedGuestScope = (error: unknown) => [401, 403, 404].includes(errorStatus(error) ?? 0);
+
 type Destination = { club?: string; network?: string; automatic?: boolean; scroll: number };
 const directoryThemeKey = 'clubs.guest.directory';
 
-export default function GuestCabinet({ start, onOwner }: { start?: string; onOwner: () => void }) {
+export default function GuestCabinet({ start, onOwner, managed = false }: { start?: string; onOwner: () => void; managed?: boolean }) {
   const { initData, refreshEpoch = 0, restoring } = useInitData();
   const credential = useRef('');
   if (initData || (!document.hidden && !restoring)) credential.current = initData;
   if (!credential.current) return <main className="gc-shell"><p role="status">Откройте гостевой кабинет из Telegram.</p></main>;
   return <GuestAccess key={telegramPresentationSubject(credential.current)}
-    credential={credential.current} enabled={Boolean(initData)} epoch={refreshEpoch} start={start} onOwner={onOwner} />;
+    credential={credential.current} enabled={Boolean(initData)} epoch={refreshEpoch} start={start} onOwner={onOwner} managed={managed} />;
 }
 
-function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
-  credential: string; enabled: boolean; epoch: number; start?: string; onOwner: () => void;
+function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
+  credential: string; enabled: boolean; epoch: number; start?: string; onOwner: () => void; managed: boolean;
 }) {
   const launch = guestLaunch(start);
   const webApp = useTelegram();
   const [trail, setTrail] = useState<Destination[]>(() => {
+    if (managed) return [{ scroll: 0 }];
     const query = new URLSearchParams(location.search);
     const direct = query.get('club');
     if (launch.club) return [{ club: launch.club, scroll: 0 }];
@@ -80,9 +88,9 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
   const [original, setOriginal] = useState(true);
   const [theme, setTheme] = useState<Theme>(() => savedTheme(directoryThemeKey));
   const request = useMemo(() => guestApi(credential), [credential]);
-  const [directory, setDirectory] = useState<{ data: GuestDirectory; epoch: number; network?: string }>();
+  const [directory, setDirectory] = useState<{ data: GuestDirectory; epoch: number; attempt: number; network?: string }>();
   const [directoryError, setDirectoryError] = useState('');
-  const [snapshot, setSnapshot] = useState<{ home: Home; epoch: number; club: string; destination: Destination }>();
+  const [snapshot, setSnapshot] = useState<{ home: Home; epoch: number; attempt: number; club: string; destination: Destination }>();
   const [error, setError] = useState('');
   const [ownerEpoch, setOwnerEpoch] = useState<number>();
   const owner = ownerEpoch === epoch;
@@ -90,22 +98,27 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
   const clubs = directory?.network === network ? directory?.data.clubs : undefined;
   const autoEnter = destination.automatic || (original && !start && directory?.data.canBrowseCatalogue === false);
   const selectedClub = !network || clubs?.some(({ id }) => id === destination.club) ? destination.club : undefined;
-  const club = selectedClub ?? (autoEnter && clubs?.length === 1 ? clubs[0].id : undefined);
-  const current = useRef({ club, epoch, destination, enabled });
+  const directoryFresh = directory?.epoch === epoch && directory.attempt === attempt;
+  const homeAdmitted = !managed || directoryFresh;
+  const boundClub = boundManagedClub(directory?.data);
+  const club = managed ? boundClub : selectedClub ?? (autoEnter && clubs?.length === 1 ? clubs[0].id : undefined);
+  const allowedLaunch = !managed || launch.club === boundClub;
+  const managedEntryDenied = managed && directoryFresh && !boundClub;
+  const current = useRef({ club, epoch, attempt, destination, enabled });
   const homeRead = useRef(0);
-  current.current = { club, epoch, destination, enabled };
-  const acceptsResult = useCallback(() => current.current.enabled && current.current.epoch === epoch &&
-    current.current.club === club && current.current.destination === destination, [club, epoch, destination]);
+  current.current = { club, epoch, attempt, destination, enabled: enabled && homeAdmitted };
+  const acceptsResult = useCallback(() => current.current.enabled && current.current.epoch === epoch && current.current.attempt === attempt &&
+    current.current.club === club && current.current.destination === destination, [club, epoch, attempt, destination]);
   const url = club ? guestRoot + '?club=' + encodeURIComponent(club) : undefined;
   const refresh = useCallback(async () => {
     if (!club || !url || !acceptsResult()) return;
     const read = ++homeRead.current;
     const home = await request<Home>(url);
-    if (read === homeRead.current && acceptsResult()) {
-      setSnapshot({ home, epoch, club, destination });
+    if (read === homeRead.current && acceptsResult() && (!managed || home.clubId === club)) {
+      setSnapshot({ home, epoch, attempt, club, destination });
       return home;
     }
-  }, [request, url, club, epoch, destination, acceptsResult]);
+  }, [request, url, club, epoch, attempt, destination, acceptsResult, managed]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -113,34 +126,63 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
     setDirectoryError('');
     const endpoint = guestRoot + '/entry' + (network ? '?network=' + network : '');
     void request<GuestDirectory>(endpoint, { signal: controller.signal }).then(
-      (data) => { if (!controller.signal.aborted) setDirectory({ data, epoch, network }); },
-      (reason) => { if (!controller.signal.aborted) { setDirectory(undefined); setDirectoryError(guestError(reason)); } },
+      (data) => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data?.clubs)) {
+          setDirectory(undefined);
+          if (managed) setSnapshot(undefined);
+          setDirectoryError('Не удалось проверить доступ к клубу.');
+          return;
+        }
+        if (managed) setSnapshot(previous => previous?.club === boundManagedClub(data) ? previous : undefined);
+        setDirectory({ data, epoch, attempt, network });
+      },
+      (reason) => {
+        if (controller.signal.aborted) return;
+        if (!managed || rejectedGuestScope(reason)) {
+          setDirectory(undefined);
+          if (managed) setSnapshot(undefined);
+        }
+        setDirectoryError(guestError(reason));
+      },
     );
     return () => controller.abort();
-  }, [attempt, enabled, epoch, network, request]);
+  }, [attempt, enabled, epoch, network, request, managed]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || managed) return;
     const controller = new AbortController();
     void request<{ platformOwner: boolean }>('/api/platform/access', { signal: controller.signal }).then(
       (access) => { if (!controller.signal.aborted) setOwnerEpoch(access.platformOwner ? epoch : undefined); },
       () => { if (!controller.signal.aborted) setOwnerEpoch(undefined); },
     );
     return () => controller.abort();
-  }, [enabled, epoch, request]);
+  }, [enabled, epoch, request, managed]);
 
   useEffect(() => {
-    if (!enabled || !club || !url) return;
+    if (!enabled || !club || !url || !homeAdmitted) return;
     const controller = new AbortController();
     const read = ++homeRead.current;
     const currentRead = () => !controller.signal.aborted && read === homeRead.current && acceptsResult();
     setError('');
     void request<Home>(url, { signal: controller.signal }).then(
-      (home) => { if (currentRead()) setSnapshot({ home, epoch, club, destination }); },
-      (reason) => { if (currentRead()) { setSnapshot(undefined); setError(guestError(reason)); } },
+      (home) => {
+        if (!currentRead()) return;
+        if (managed && home?.clubId !== club) {
+          setSnapshot(undefined);
+          setError('Не удалось проверить доступ к клубу.');
+          return;
+        }
+        setSnapshot({ home, epoch, attempt, club, destination });
+      },
+      (reason) => {
+        if (!currentRead()) return;
+        if (!managed || rejectedGuestScope(reason)) setSnapshot(undefined);
+        setError(guestError(reason));
+      },
     );
     return () => controller.abort();
-  }, [attempt, club, destination, enabled, epoch, request, url, acceptsResult]);
+  }, [attempt, club, destination, enabled, epoch, request, url, acceptsResult, managed, homeAdmitted]);
 
   const changeTrail = useCallback((next?: Destination) => {
     const address = new URL(location.href);
@@ -156,14 +198,14 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
     const scroll = window.scrollY;
     setTrail((previous) => next ? [...previous.slice(0, -1), { ...previous.at(-1)!, scroll }, next] : previous.slice(0, -1));
   }, []);
-  const back = trail.length > 1 ? () => changeTrail() : undefined;
-  const openCatalogue = directory?.epoch === epoch && directory.data.canBrowseCatalogue
+  const back = !managed && trail.length > 1 ? () => changeTrail() : undefined;
+  const openCatalogue = !managed && directory?.epoch === epoch && directory.data.canBrowseCatalogue
     ? () => changeTrail({ scroll: 0 }) : undefined;
-  const openNetwork = network && club ? () => changeTrail({ network, scroll: 0 }) : undefined;
+  const openNetwork = !managed && network && club ? () => changeTrail({ network, scroll: 0 }) : undefined;
   const matchingSnapshot = snapshot?.club === club && snapshot?.destination === destination ? snapshot : undefined;
   const networkConfirmed = !network || directory?.epoch === epoch && directory.network === network;
-  const ready = enabled && networkConfirmed && (club ? Boolean(matchingSnapshot && matchingSnapshot.epoch === epoch) :
-    directory?.epoch === epoch && directory.network === network);
+  const ready = enabled && networkConfirmed && homeAdmitted && (club ? Boolean(matchingSnapshot && matchingSnapshot.epoch === epoch && (!managed || matchingSnapshot.attempt === attempt)) :
+    !managed && directory?.epoch === epoch && directory.network === network);
   const restoreScroll = useRef<Destination>();
   useLayoutEffect(() => {
     if (!ready || restoreScroll.current === destination) return;
@@ -192,13 +234,14 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
     try { localStorage.setItem(directoryThemeKey + '.theme', value); } catch { /* Session theme stays applied. */ }
   };
 
-  const failure = club ? error : directoryError;
+  const failure = managed && directoryError ? directoryError : club ? error : directoryError || (managedEntryDenied ? 'Подключение гостевого кабинета клуба не подтверждено.' : '');
   return <>
     {matchingSnapshot && <div hidden={!ready}>
       <GuestSession key={matchingSnapshot.home.clubId} credential={credential} request={sessionRequest} home={matchingSnapshot.home}
-        enabled={Boolean(ready)} initialRoute={original ? launch.route : undefined}
-        explicitRoute={original && Boolean(start)}
-        invitationToken={original ? launch.token : undefined} registrationToken={original ? launch.registrationToken : undefined} refresh={refresh}
+        enabled={Boolean(ready)} initialRoute={original && allowedLaunch ? launch.route : undefined}
+        explicitRoute={managed || (original && Boolean(start))}
+        invitationToken={original && allowedLaunch ? launch.token : undefined}
+        registrationToken={original && allowedLaunch ? launch.registrationToken : undefined} refresh={refresh}
         owner={owner ? onOwner : undefined} changeClub={back}
         openCatalogue={openCatalogue} openNetwork={openNetwork} onTheme={setGuestTheme}
       />
@@ -211,8 +254,8 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner }: {
             <option value="auto">Как в Telegram</option><option value="light">Светлая</option><option value="dark">Тёмная</option>
           </select>
         </div>
-        <h1>{club ? 'Гостевой кабинет' : network ? 'Клубы сети' : 'Клубы'}</h1>
-        {!club && !network && <p className="gc-muted">Night Concierge</p>}
+        <h1>{managed || club ? 'Гостевой кабинет' : network ? 'Клубы сети' : 'Клубы'}</h1>
+        {!managed && !club && !network && <p className="gc-muted">Night Concierge</p>}
       </header>
       {enabled && failure ? <><p role="alert">{failure}</p><button className="gc-link" onClick={() => retry((value) => value + 1)}>Повторить</button></>
         : !club && ready && clubs ? (clubs.length ? <section aria-label="Опубликованные клубы" className="gc-directory-list">
