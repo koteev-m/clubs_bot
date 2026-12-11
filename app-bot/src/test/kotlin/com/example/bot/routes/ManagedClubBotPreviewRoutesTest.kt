@@ -66,12 +66,12 @@ open class ManagedClubBotPreviewRoutesTest : ManagedClubBotPreviewFixture() {
                 } else {
                     "h2"
                 }
-            assertEquals(1, migrateBookingRulesFixture(source, dialect))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "113"))
             assertEquals(
                 "113",
                 source.scalar("SELECT version FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1"),
             )
-            assertEquals(0, migrateBookingRulesFixture(source, dialect))
+            assertEquals(0, migrateBookingRulesFixture(source, dialect, "113"))
             assertEquals(counts, tables.associateWith { source.scalar("SELECT COUNT(*) FROM $it") })
             assertEquals("0", source.scalar("SELECT COUNT(*) FROM managed_club_bots"))
             assertEquals("0", source.scalar("SELECT COUNT(*) FROM managed_club_bot_grants"))

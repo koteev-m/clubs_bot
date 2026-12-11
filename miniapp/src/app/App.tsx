@@ -17,6 +17,7 @@ import { useTelegram } from './providers/TelegramProvider';
 import CabinetEntry from './CabinetEntry';
 import { FilePickerSession } from '../shared/ui/FilePickerInput';
 
+const ManagedPilotGuest = lazy(() => import('../modules/managed-bot/ManagedPilotGuest'));
 const ManagedGuestPreview = lazy(() => import('../modules/managed-bot/ManagedGuestPreview'));
 const GuestCabinet = lazy(() => import('../modules/guest-cabinet/GuestCabinet'));
 const guestStart = /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbqerm]_[a-z0-9-]{1,36}|_[is]_[0-9a-f]{32})?)$/;
@@ -111,6 +112,11 @@ export default function App() {
     baseUrl: import.meta.env.BASE_URL,
   });
 
+  if (launch.pathname === '/managed-bot-pilot/app') {
+    return <Suspense fallback={<main lang="ru" aria-busy="true">Проверяем пробный вход…</main>}>
+      <ManagedPilotGuest search={launch.search} credential={initData} />
+    </Suspense>;
+  }
   if (mode === 'managed-guest') {
     return <Suspense fallback={<main lang="ru" aria-busy="true">Загружаем гостевой кабинет…</main>}>
       <ManagedGuestPreview search={search} credential={initData} />

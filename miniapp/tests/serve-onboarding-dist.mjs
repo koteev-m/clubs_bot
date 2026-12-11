@@ -12,7 +12,9 @@ const legacy = resolve(root, 'src/main/resources/miniapp');
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1:' + port);
   let file;
-  if (url.pathname === '/app' || url.pathname === '/app/') {
+  if (url.pathname === '/managed-bot-pilot/app') {
+    file = resolve(dist, 'index.html');
+  } else if (url.pathname === '/app' || url.pathname === '/app/') {
     const mode = url.searchParams.get('mode');
     const start = url.searchParams.get('tgWebAppStartParam') ?? url.searchParams.get('startapp');
     file = resolve(

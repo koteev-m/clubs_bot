@@ -5,10 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import java.sql.SQLException
 import java.time.Clock
 import java.util.UUID
@@ -149,41 +146,18 @@ class ManagedClubBotPreview(
             sql.requireEndpoint(row, endpoint, telegram)
             if (client != null && client != endpoint.client) fail("not_found")
             if (club != null && club != endpoint.club) fail("not_found")
-            val user = sql.user(telegram)?.long("id")
-            val clubRow = sql.row("SELECT * FROM clubs WHERE id=?", endpoint.club) ?: fail("not_found")
-            val bookings =
-                user
-                    ?.takeIf { row["menu"] == "CLUB_AND_BOOKINGS" }
-                    ?.let {
-                        val session =
-                            OnboardingSession(sql, OnboardingActor(telegram, endpoint.id.toString()), it, null, clock)
-                        GuestCabinetSession(session, endpoint.club, clubRow).chatBookingViews()
-                    }.orEmpty()
-            buildJsonObject {
-                put("clientId", endpoint.client.toString())
-                put("clubId", endpoint.club.toString())
-                put("clubName", clubRow["name"])
-                put("appearance", row["appearance"])
-                put("welcome", row["welcome"])
-                put("menu", row["menu"])
-                put("preview", true)
-                put("publiclyAvailable", false)
-                put("canBrowseCatalogue", false)
-                if (row["menu"] == "CLUB_AND_BOOKINGS") {
-                    put(
-                        "bookings",
-                        JsonArray(
-                            bookings.map { booking ->
-                                buildJsonObject {
-                                    put("id", booking.id.toString())
-                                    put("status", booking.status.name)
-                                    put("businessDate", booking.businessDate.toString())
-                                }
-                            },
-                        ),
-                    )
-                }
-            }
+            sql.managedGuest(
+                ManagedGuestRead(
+                    endpoint.client,
+                    endpoint.club,
+                    endpoint.id.toString(),
+                    row["menu"] ?: "CLUB",
+                    row["appearance"].orEmpty(),
+                    row["welcome"].orEmpty(),
+                ),
+                telegram,
+                clock,
+            )
         }
 
     suspend fun ingress(

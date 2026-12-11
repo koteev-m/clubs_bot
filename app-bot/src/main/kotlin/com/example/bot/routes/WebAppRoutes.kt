@@ -13,7 +13,10 @@ import io.ktor.server.routing.routing
  *
  * Общие HTTP-плагины устанавливаются основным application module.
  */
-fun Application.webAppRoutes(allowManagedPreview: Boolean = false) {
+fun Application.webAppRoutes(
+    allowManagedPreview: Boolean = false,
+    allowManagedPilot: Boolean = false,
+) {
     val classLoader = environment.classLoader
 
     routing {
@@ -39,6 +42,18 @@ fun Application.webAppRoutes(allowManagedPreview: Boolean = false) {
 
         staticResources("/app/assets", "webapp/app/assets")
         staticResources("/app/react/assets", "webapp/app/react/assets")
+    }
+    if (allowManagedPilot) managedPilotWebAppRoute()
+}
+
+internal fun Application.managedPilotWebAppRoute() {
+    val classLoader = environment.classLoader
+    routing {
+        get("/managed-bot-pilot/app") {
+            call.response.headers.append("Cache-Control", "no-store")
+            call.response.headers.append("Referrer-Policy", "no-referrer")
+            call.respondMiniAppResource(classLoader, "webapp/app/react/index.html", ContentType.Text.Html)
+        }
     }
 }
 

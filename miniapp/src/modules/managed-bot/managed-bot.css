@@ -12,3 +12,7 @@
 .mb-message { white-space: pre-wrap; padding: 10px; border: 1px solid currentColor; border-radius: 12px; }
 .mb-preview ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .mb-preview li { text-align: center; padding: 8px; border: 1px solid currentColor; border-radius: 9px; }
+
+.mb-pilot-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mb-pilot-tabs button[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+.mb-pilot-tabs .ob-button { padding-inline: 6px; margin: 0; }

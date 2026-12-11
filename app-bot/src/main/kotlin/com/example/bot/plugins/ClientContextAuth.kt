@@ -33,9 +33,14 @@ import java.time.Duration
 internal class TrustedBotConnection(
     val connectionKey: String,
     val audience: ClientAudience,
+    internal val allowPilotManagerAuthentication: Boolean,
     private val tokenProvider: () -> String,
 ) {
+    constructor(connectionKey: String, audience: ClientAudience, tokenProvider: () -> String) :
+        this(connectionKey, audience, false, tokenProvider)
+
     init {
+        require(!allowPilotManagerAuthentication || (connectionKey == "platform" && audience is ClientAudience.Client))
         require(connectionKey.isNotBlank()) { "Client connection key is required" }
         try {
             checkedToken()
@@ -45,6 +50,9 @@ internal class TrustedBotConnection(
             throw IllegalArgumentException("Invalid client bot configuration")
         }
     }
+
+    internal val supportsManagerAuthentication: Boolean
+        get() = connectionKey == "platform" && (audience == ClientAudience.Platform || allowPilotManagerAuthentication)
 
     fun verify(initData: String): TelegramUser? =
         InitDataValidator.validate(initData, checkedToken())?.takeIf { it.id > 0 }
@@ -102,10 +110,7 @@ internal class VerifiedClientIdentity private constructor(
         ): VerifiedClientIdentity? =
             connection.verify(initData)?.let { user ->
                 val authenticatedAt =
-                    if (strictHeader &&
-                        connection.connectionKey == "platform" &&
-                        connection.audience == ClientAudience.Platform
-                    ) {
+                    if (strictHeader && connection.supportsManagerAuthentication) {
                         try {
                             TargetInitDataCredentials
                                 .parse(initData)

@@ -25,7 +25,7 @@ const bookingStatus: Record<string, string> = {
   WAITING_EXPIRED: 'Время ожидания истекло',
 };
 
-function readPreview(value: unknown): Preview | undefined {
+export function readPreview(value: unknown): Preview | undefined {
   if (typeof value !== 'object' || !value) return;
   const p = value as Partial<Preview> & Record<string, unknown>;
   if (p.preview !== true || p.publiclyAvailable !== false || p.canBrowseCatalogue !== false ||
@@ -84,7 +84,12 @@ export default function ManagedGuestPreview({ search, credential }: { search: UR
       {entry && credential && <button className="gc-secondary" onClick={() => setAttempt(n => n + 1)}>Проверить снова</button>}
     </section>}
     {!problem && !preview && <p role="status">Проверяем подключение…</p>}
-    {preview && <>
+    {preview && <ManagedGuestDetails preview={preview} refresh={() => setAttempt(n => n + 1)} />}
+  </main>;
+}
+
+export function ManagedGuestDetails({ preview, refresh }: { preview: Preview; refresh: () => void }) {
+  return <>
       <section className="gc-card" aria-label="Информация о клубе">
         {preview.appearance && <p>{preview.appearance}</p>}
         <p>{preview.welcome || 'Добро пожаловать!'}</p>
@@ -97,7 +102,6 @@ export default function ManagedGuestPreview({ search, credential }: { search: UR
           <span>{bookingStatus[booking.status]}</span>
         </div>)}
       </section>}
-      <div><button className="gc-secondary" onClick={() => setAttempt(n => n + 1)}>Обновить данные</button></div>
-    </>}
-  </main>;
+      <div><button className="gc-secondary" onClick={refresh}>Обновить данные</button></div>
+  </>;
 }

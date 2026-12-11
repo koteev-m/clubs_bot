@@ -169,3 +169,9 @@ private fun writeRendition(
         writer.dispose()
     }
 }
+
+/** Shared bounded decoder removes metadata before the pilot transfers a JPEG to Telegram. */
+fun prepareManagedPilotAvatar(
+    source: Path,
+    contentType: String,
+): ByteArray = sanitizeShowcaseImage(source, contentType, photoReport = true).preview.bytes
