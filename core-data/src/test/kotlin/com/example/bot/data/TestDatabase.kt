@@ -4,38 +4,50 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import java.io.Closeable
 import java.util.UUID
 
-class TestDatabase : Closeable {
+class TestDatabase(
+    poolSize: Int = 3,
+) : Closeable {
     val dataSource: HikariDataSource
     val database: Database
 
     init {
         val config =
             HikariConfig().apply {
-                jdbcUrl =
-                    "jdbc:h2:mem:${UUID.randomUUID()};MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false"
+                // The fixed-size pool keeps the database alive until its last physical connection closes.
+                jdbcUrl = "jdbc:h2:mem:${UUID.randomUUID()};MODE=PostgreSQL;DATABASE_TO_UPPER=false"
                 driverClassName = "org.h2.Driver"
                 username = "sa"
                 password = ""
-                maximumPoolSize = 3
+                maximumPoolSize = poolSize
             }
         dataSource = HikariDataSource(config)
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration/common", "classpath:db/migration/h2")
-            .cleanDisabled(false)
-            .load()
-            .also { flyway ->
-                flyway.clean()
-                flyway.migrate()
-            }
-        database = Database.connect(dataSource)
+        database = prepareTestDatabase(dataSource)
     }
 
     override fun close() {
-        dataSource.close()
+        dataSource.use {
+            TransactionManager.closeAndUnregister(database)
+        }
     }
 }
+
+internal fun prepareTestDatabase(dataSource: HikariDataSource): Database =
+    try {
+        val flyway =
+            Flyway
+                .configure()
+                .dataSource(dataSource)
+                .locations("classpath:db/migration/common", "classpath:db/migration/h2")
+                .cleanDisabled(false)
+                .load()
+        flyway.clean()
+        flyway.migrate()
+        Database.connect(dataSource)
+    } catch (failure: Throwable) {
+        // Preserve the setup failure even if closing the pool also fails.
+        dataSource.use { throw failure }
+    }

@@ -1,10 +1,7 @@
 package com.example.bot.data.security
 
-import com.zaxxer.hikari.HikariConfig
-import com.zaxxer.hikari.HikariDataSource
+import com.example.bot.data.TestDatabase
 import kotlinx.coroutines.runBlocking
-import org.flywaydb.core.Flyway
-import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
@@ -15,45 +12,21 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import java.util.UUID
 
 class ExposedUserIdentityProvisionerTest {
-    private lateinit var dataSource: HikariDataSource
-    private lateinit var database: Database
+    private lateinit var fixture: TestDatabase
+    private val database get() = fixture.database
     private lateinit var repository: ExposedUserRepository
 
     @BeforeEach
     fun setUp() {
-        val jdbcUrl =
-            "jdbc:h2:mem:user-identity-${UUID.randomUUID()};" +
-                "MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false"
-        dataSource =
-            HikariDataSource(
-                HikariConfig().apply {
-                    this.jdbcUrl = jdbcUrl
-                    driverClassName = "org.h2.Driver"
-                    username = "sa"
-                    password = ""
-                    maximumPoolSize = 4
-                },
-            )
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration/common", "classpath:db/migration/h2")
-            .cleanDisabled(false)
-            .load()
-            .also { flyway ->
-                flyway.clean()
-                flyway.migrate()
-            }
-        database = Database.connect(dataSource)
+        fixture = TestDatabase(poolSize = 4)
         repository = ExposedUserRepository(database)
     }
 
     @AfterEach
     fun tearDown() {
-        dataSource.close()
+        if (::fixture.isInitialized) fixture.close()
     }
 
     @Test

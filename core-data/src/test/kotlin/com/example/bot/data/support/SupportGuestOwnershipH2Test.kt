@@ -1,18 +1,15 @@
 package com.example.bot.data.support
 
+import com.example.bot.data.TestDatabase
 import com.example.bot.support.SupportServiceError
 import com.example.bot.support.SupportServiceResult
 import com.example.bot.support.TicketSenderType
 import com.example.bot.support.TicketStatus
 import com.example.bot.support.TicketTopic
 import com.example.bot.support.TicketWithMessage
-import com.zaxxer.hikari.HikariConfig
-import com.zaxxer.hikari.HikariDataSource
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
-import org.flywaydb.core.Flyway
-import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.deleteWhere
@@ -32,12 +29,11 @@ import java.sql.SQLException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 
 class SupportGuestOwnershipH2Test {
-    private lateinit var dataSource: HikariDataSource
-    private lateinit var database: Database
+    private lateinit var fixture: TestDatabase
+    private val database get() = fixture.database
     private lateinit var repository: SupportRepository
     private lateinit var service: SupportServiceImpl
 
@@ -46,35 +42,14 @@ class SupportGuestOwnershipH2Test {
 
     @BeforeEach
     fun setUp() {
-        val dbName = "support-guest-ownership-${UUID.randomUUID()}"
-        dataSource =
-            HikariDataSource(
-                HikariConfig().apply {
-                    jdbcUrl = "jdbc:h2:mem:$dbName;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false"
-                    driverClassName = "org.h2.Driver"
-                    username = "sa"
-                    password = ""
-                    maximumPoolSize = 3
-                },
-            )
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration/common", "classpath:db/migration/h2")
-            .cleanDisabled(false)
-            .load()
-            .also { flyway ->
-                flyway.clean()
-                flyway.migrate()
-            }
-        database = Database.connect(dataSource)
+        fixture = TestDatabase()
         repository = SupportRepository(database, fixedClock)
         service = SupportServiceImpl(repository)
     }
 
     @AfterEach
     fun tearDown() {
-        dataSource.close()
+        if (::fixture.isInitialized) fixture.close()
     }
 
     @Test
