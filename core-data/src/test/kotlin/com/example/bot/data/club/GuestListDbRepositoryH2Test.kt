@@ -2,12 +2,9 @@ package com.example.bot.data.club
 
 import com.example.bot.club.GuestListOwnerType
 import com.example.bot.club.GuestListStatus
+import com.example.bot.data.TestDatabase
 import com.example.bot.data.booking.EventsTable
-import com.zaxxer.hikari.HikariConfig
-import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
-import org.flywaydb.core.Flyway
-import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -22,45 +19,20 @@ import java.time.Instant
 import java.time.ZoneOffset
 
 class GuestListDbRepositoryH2Test {
-    private lateinit var dataSource: HikariDataSource
-    private lateinit var database: Database
+    private lateinit var fixture: TestDatabase
+    private val database get() = fixture.database
 
     private val fixedInstant: Instant = Instant.parse("2024-05-05T12:00:00Z")
     private val fixedClock: Clock = Clock.fixed(fixedInstant, ZoneOffset.UTC)
 
     @BeforeEach
     fun setUp() {
-        val jdbcUrl = "jdbc:h2:mem:guest-list-db;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false"
-
-        dataSource =
-            HikariDataSource(
-                HikariConfig().apply {
-                    this.jdbcUrl = jdbcUrl
-                    driverClassName = "org.h2.Driver"
-                    username = "sa"
-                    password = ""
-                    maximumPoolSize = 3
-                },
-            )
-
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration/common", "classpath:db/migration/h2")
-            .cleanDisabled(false)
-            .load()
-            .also { flyway ->
-                flyway.clean()
-                flyway.migrate()
-            }
-
+        fixture = TestDatabase()
         verifyGuestListMigrationsApplied()
-
-        database = Database.connect(dataSource)
     }
 
     private fun verifyGuestListMigrationsApplied() {
-        dataSource.connection.use { connection ->
+        fixture.dataSource.connection.use { connection ->
             connection.createStatement().use { statement ->
                 val versions =
                     statement
@@ -75,14 +47,17 @@ class GuestListDbRepositoryH2Test {
 
                 val normalizedVersions = versions.filterNotNull().map { it.trimStart('0') }.toSet()
 
-                assertTrue(normalizedVersions.containsAll(setOf("17", "18")), "Unexpected migration versions: $versions")
+                assertTrue(
+                    normalizedVersions.containsAll(setOf("17", "18")),
+                    "Unexpected migration versions: $versions",
+                )
             }
         }
     }
 
     @AfterEach
     fun tearDown() {
-        dataSource.close()
+        if (::fixture.isInitialized) fixture.close()
     }
 
     @Test

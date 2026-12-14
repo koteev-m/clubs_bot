@@ -117,12 +117,7 @@ internal open class ClubBotSelfServiceFixture : GuestCabinetRoutesFixture() {
     protected fun event(
         http: ClubBotHttpFixture,
         update: Long,
-    ): JsonObject {
-        val raw = observed(update, RECIPIENT, bot)
-        val signal = raw.getValue("managed_bot").jsonObject
-        val actor = JsonObject(signal.getValue("bot").jsonObject + ("username" to JsonPrimitive(http.handle(bot))))
-        return JsonObject(raw + ("managed_bot" to JsonObject(signal + ("bot" to actor))))
-    }
+    ): JsonObject = http.observation(update, RECIPIENT, bot)
 
     protected suspend fun ApplicationTestBuilder.observe(
         event: JsonObject,

@@ -644,7 +644,7 @@ internal open class ManagedBotProvisioningHandoverTest : ManagedBotProvisioningF
                             client
                                 .post("/telegram/club-manager") {
                                     header("X-Telegram-Bot-Api-Secret-Token", http.webhook)
-                                    setBody(observed(913, RECIPIENT, FIRST_BOT).toString())
+                                    setBody(http.observation(913, RECIPIENT, FIRST_BOT).toString())
                                 }.status,
                         )
                     }
@@ -655,6 +655,11 @@ internal open class ManagedBotProvisioningHandoverTest : ManagedBotProvisioningF
                         .jsonArray
                         .single()
                         .jsonObject
+                if (rediscovered) {
+                    assertEquals(http.handle(FIRST_BOT), candidate.string("username"))
+                    val key = source.scalar("SELECT observation_id FROM club_bot_observations")
+                    assertEquals(key, candidate.string("key"))
+                }
                 if (conflict) {
                     val bind =
                         obj(

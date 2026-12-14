@@ -1,12 +1,9 @@
 package com.example.bot.data.layout
 
+import com.example.bot.data.TestDatabase
 import com.example.bot.data.db.Clubs
 import com.example.bot.layout.AdminTableUpdate
-import com.zaxxer.hikari.HikariConfig
-import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
-import org.flywaydb.core.Flyway
-import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.AfterEach
@@ -19,42 +16,17 @@ import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
-import java.util.UUID
 
 class LayoutDbRepositoryH2Test {
-    private lateinit var dataSource: HikariDataSource
-    private lateinit var database: Database
+    private lateinit var fixture: TestDatabase
+    private val database get() = fixture.database
     private lateinit var repository: LayoutDbRepository
     private lateinit var clock: Clock
     private var seedClubId: Long = 0
 
     @BeforeEach
     fun setUp() {
-        val dbName = "layout-db-${UUID.randomUUID()}"
-        val jdbcUrl = "jdbc:h2:mem:$dbName;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false"
-        dataSource =
-            HikariDataSource(
-                HikariConfig().apply {
-                    this.jdbcUrl = jdbcUrl
-                    driverClassName = "org.h2.Driver"
-                    username = "sa"
-                    password = ""
-                    maximumPoolSize = 3
-                },
-            )
-
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration/common", "classpath:db/migration/h2")
-            .cleanDisabled(false)
-            .load()
-            .also { flyway ->
-                flyway.clean()
-                flyway.migrate()
-            }
-
-        database = Database.connect(dataSource)
+        fixture = TestDatabase()
         clock = Clock.fixed(Instant.parse("2024-06-01T00:00:00Z"), ZoneOffset.UTC)
         repository = LayoutDbRepository(database, clock)
 
@@ -63,56 +35,58 @@ class LayoutDbRepositoryH2Test {
 
     @AfterEach
     fun tearDown() {
-        dataSource.close()
+        if (::fixture.isInitialized) fixture.close()
     }
 
     @Test
-    fun `layout watermark bumps when hall revision changes`() = runBlocking {
-        val before = requireNotNull(repository.lastUpdatedAt(seedClubId, null))
+    fun `layout watermark bumps when hall revision changes`() =
+        runBlocking {
+            val before = requireNotNull(repository.lastUpdatedAt(seedClubId, null))
 
-        val updated =
-            repository.update(
-                AdminTableUpdate(
-                    id = 1,
-                    clubId = seedClubId,
-                    label = "VIP-1A",
-                    minDeposit = null,
-                    capacity = null,
-                    zone = null,
-                    arrivalWindow = null,
-                    mysteryEligible = null,
-                ),
-            )
-        assertNotNull(updated)
+            val updated =
+                repository.update(
+                    AdminTableUpdate(
+                        id = 1,
+                        clubId = seedClubId,
+                        label = "VIP-1A",
+                        minDeposit = null,
+                        capacity = null,
+                        zone = null,
+                        arrivalWindow = null,
+                        mysteryEligible = null,
+                    ),
+                )
+            assertNotNull(updated)
 
-        val after = requireNotNull(repository.lastUpdatedAt(seedClubId, null))
-        assertTrue(after.isAfter(before))
-    }
+            val after = requireNotNull(repository.lastUpdatedAt(seedClubId, null))
+            assertTrue(after.isAfter(before))
+        }
 
     @Test
-    fun `layout returns zones and tables`() = runBlocking {
-        val layout = requireNotNull(repository.getLayout(seedClubId, null))
-        assertEquals(2, layout.zones.size)
-        assertEquals(2, layout.tables.size)
-    }
+    fun `layout returns zones and tables`() =
+        runBlocking {
+            val layout = requireNotNull(repository.getLayout(seedClubId, null))
+            assertEquals(2, layout.zones.size)
+            assertEquals(2, layout.tables.size)
+        }
 
     private fun seedLayout() {
         val now = OffsetDateTime.ofInstant(Instant.now(clock), ZoneOffset.UTC)
         transaction(database) {
             val clubEntity =
                 Clubs.insert {
-                it[name] = "Club 1"
-                it[description] = null
-                it[timezone] = "Europe/Moscow"
-                it[adminChatId] = null
-                it[city] = "Moscow"
-                it[genres] = "[]"
-                it[tags] = "[]"
-                it[logoUrl] = null
-                it[isActive] = true
-                it[createdAt] = now
-                it[updatedAt] = now
-            } get Clubs.id
+                    it[name] = "Club 1"
+                    it[description] = null
+                    it[timezone] = "Europe/Moscow"
+                    it[adminChatId] = null
+                    it[city] = "Moscow"
+                    it[genres] = "[]"
+                    it[tags] = "[]"
+                    it[logoUrl] = null
+                    it[isActive] = true
+                    it[createdAt] = now
+                    it[updatedAt] = now
+                } get Clubs.id
             seedClubId = clubEntity.value.toLong()
             val hallEntity =
                 HallsTable.insert {

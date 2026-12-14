@@ -306,7 +306,7 @@ class ClubBotStore(
     }
 
     // An initial observation has no row to lock. The unique V116 intent serializes it with
-    // legacy BIND before either transaction can read the installation or the observation.
+    // legacy BIND and RECHECK before reading the installation or the observation.
     private fun OnboardingSql.lockPilot() {
         row("SELECT id FROM managed_bot_pilot_intents WHERE manager_bot_id=? FOR UPDATE", manager)
     }
@@ -343,18 +343,18 @@ class ClubBotStore(
         val uncertain = prior != null && update < prior
         if (!uncertain) {
             sql.update("DELETE FROM club_bot_observations WHERE manager_id=? AND bot_id=?", manager, bot)
-            if (creator > 0 && botHandle.matches(username)) {
-                sql.update(
-                    "INSERT INTO club_bot_observations VALUES (?,?,?,?,?,?,?)",
-                    manager,
-                    bot,
-                    creator,
-                    username,
-                    UUID.randomUUID(),
-                    update,
-                    clock.instant(),
-                )
-            }
+            // Preserve ordering even without a usable handle. An empty handle blocks both the
+            // stale pilot intent and earlier updates, but can never be selected or rechecked.
+            sql.update(
+                "INSERT INTO club_bot_observations VALUES (?,?,?,?,?,?,?)",
+                manager,
+                bot,
+                creator,
+                username.takeIf { creator > 0 && botHandle.matches(it) }.orEmpty(),
+                UUID.randomUUID(),
+                update,
+                clock.instant(),
+            )
         } else {
             // Invalidate the old choice, retain its metadata until rechecked against getMe.
             sql.update(
@@ -441,7 +441,7 @@ class ClubBotStore(
     ): JsonObject =
         tx { sql ->
             val action = value(body, "action")
-            if (action == "BIND") sql.lockPilot()
+            if (action == "BIND" || action == "RECHECK") sql.lockPilot()
             val access = sql.lock(club, actor)
             val id = key(value(body, "commandId"))
             val fingerprint = digest(canonical(body).toString())
@@ -697,18 +697,21 @@ class ClubBotStore(
                 record.club,
             )
 
-        // Old operator proofs never authorize a new connection. A confirmed intent can only be offered
-        // to its own current business owner and only in the same club, before any newer observation.
-        private fun legacy() =
+        // The intent identifies a candidate for a fresh Start, independently of V116 webhook provisioning.
+        // Earlier V117 builds removed incomplete observations. Respect any surviving installation fence.
+        private fun confirmedPilot() =
             sql
                 .row(
-                    "SELECT p.id AS observation_id,p.bot_id,p.username,x.epoch FROM managed_bot_pilot_intents p " +
-                        "LEFT JOIN managed_bot_pilot_connections x ON x.intent_id=p.id " +
+                    "SELECT p.id AS observation_id,p.bot_id,p.username,i.club_id AS bound_club " +
+                        "FROM managed_bot_pilot_intents p " +
+                        "LEFT JOIN club_bot_installations i ON i.active_bot=p.bot_id " +
                         "WHERE p.manager_bot_id=? AND p.club_id=? AND p.client_id=? " +
                         "AND p.creator_id=? AND p.owner_ref=? " +
                         "AND p.confirmed_at IS NOT NULL AND p.review_required=FALSE " +
+                        "AND NOT EXISTS (SELECT 1 FROM managed_bot_pilot_cancellations x WHERE x.intent_id=p.id) " +
                         "AND NOT EXISTS (SELECT 1 FROM club_bot_observations o WHERE o.bot_id=p.bot_id) " +
-                        "AND NOT EXISTS (SELECT 1 FROM club_bot_installations i WHERE i.active_bot=p.bot_id)",
+                        "AND NOT EXISTS (SELECT 1 FROM club_bot_changes h WHERE h.club_id=p.club_id " +
+                        "AND h.bot_id=p.bot_id AND h.action='OBSERVED')",
                     manager,
                     record.club,
                     record.client,
@@ -720,6 +723,8 @@ class ClubBotStore(
                     ) !in setOf(manager, primary) &&
                         botHandle.matches(it["username"].orEmpty())
                 }
+
+        private fun legacy() = confirmedPilot()?.takeIf { it["bound_club"] == null }
 
         // A newer observation changes the choice key. It cannot change ownership of the old endpoint.
         private fun pilotHook(bot: Long): String {
@@ -743,7 +748,8 @@ class ClubBotStore(
         private fun candidates() =
             sql.rows(
                 "SELECT o.* FROM club_bot_observations o LEFT JOIN club_bot_installations i ON i.active_bot=o.bot_id " +
-                    "WHERE o.manager_id=? AND o.creator_tg=? AND i.club_id IS NULL ORDER BY o.seen_at DESC",
+                    "WHERE o.manager_id=? AND o.creator_tg=? AND o.username<>'' " +
+                    "AND i.club_id IS NULL ORDER BY o.seen_at DESC",
                 manager,
                 record.telegram,
             ) + listOfNotNull(legacy())
@@ -940,7 +946,7 @@ class ClubBotStore(
                     val candidate =
                         previous ?: sql.row(
                             "SELECT * FROM club_bot_observations WHERE observation_id=? " +
-                                "AND manager_id=? AND creator_tg=? FOR UPDATE",
+                                "AND manager_id=? AND creator_tg=? AND username<>'' FOR UPDATE",
                             chosen,
                             manager,
                             r.telegram,
@@ -1037,14 +1043,20 @@ class ClubBotStore(
                 }
                 "RECHECK" -> {
                     expect("PAUSED")
+                    val bot = r.bot ?: fail("not_found")
                     val observation =
                         sql.row(
                             "SELECT creator_tg,username FROM club_bot_observations WHERE manager_id=? AND bot_id=?",
                             manager,
-                            r.bot,
+                            bot,
                         )
-                    if (observation == null && r.previousHook.isEmpty()) fail("not_found")
-                    if (observation != null && observation.long("creator_tg") != r.telegram) fail("not_found")
+                    if (observation == null) {
+                        val pilot = confirmedPilot() ?: fail("not_found")
+                        if (pilot.long("bot_id") != bot || pilot["bound_club"] != r.club.toString()) fail("not_found")
+                    } else if (observation.long("creator_tg") != r.telegram || observation["username"].isNullOrEmpty()
+                    ) {
+                        fail("not_found")
+                    }
                     r.copy(
                         phase = "PREPARING",
                         entry = UUID.randomUUID().toString(),
