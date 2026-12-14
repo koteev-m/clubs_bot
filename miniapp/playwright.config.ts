@@ -13,6 +13,7 @@ export default defineConfig({
     'owner-manager-unknown.spec.ts',
     'onboarding-production.spec.ts',
     'managed-bot-joint.spec.ts',
+    'club-bot-self.spec.ts',
     // These suites exercise the packaged entry with playwright.owner-ux.config.ts.
     'owner-ux-map.spec.ts',
     'owner-map-preview.spec.ts',

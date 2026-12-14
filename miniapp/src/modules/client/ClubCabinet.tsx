@@ -514,12 +514,12 @@ function Cabinet({
   const pilotCabinetMode = mode === 'management' || mode === 'settings' ||
     ((businessOwner || floorManager) && (mode === 'overview' || mode === 'choice'));
   const managedPilotAccess = useRemote<unknown>(credential,
-    !botOpen && profile && profile.managedBotAccess !== true && canCheckPilot && pilotCabinetMode
+    !botOpen && profile && profile.clubBotService === undefined && profile.managedBotAccess !== true && canCheckPilot && pilotCabinetMode
       ? pilotPath(id) + (businessOwner ? '' : '/connection') : null, undefined,
     { onSuccess: payload => { if (businessOwner) decodePilot(payload); else decodeConnection(payload); } });
   const hasPilotAccess = !managedPilotAccess.loading && !managedPilotAccess.error && Boolean(managedPilotAccess.data);
   const canOpenBot = canCheckPilot &&
-    (profile?.managedBotAccess === true || hasPilotAccess || (botOpen && openedPilot.current));
+    (profile?.clubBotService === true || profile?.managedBotAccess === true || hasPilotAccess || (botOpen && openedPilot.current));
   const openBot = () => {
     if (!canLeave()) return;
     openedPilot.current = hasPilotAccess;

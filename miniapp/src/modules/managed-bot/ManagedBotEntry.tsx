@@ -5,6 +5,7 @@ import { Field, Shell } from '../client/OnboardingShared';
 import { OnboardingError } from '../client/onboarding.api';
 import { useCommand, useRemote } from '../client/onboarding.hooks';
 import type { ClubProfile } from '../client/onboarding.types';
+import ClubBot from './ClubBot';
 import ManagedBot from './ManagedBot';
 import { PilotConnection } from './PilotConnection';
 import { candidateCurrent, decodeCandidate, decodePilot, pilotPath, verifyConfirmation, type Candidate, type Pilot } from './managedBotPilot.api';
@@ -13,6 +14,8 @@ type Props = { credential: string; club: ClubProfile; back: () => void; reportPe
 type Operation = 'begin' | 'candidate' | 'confirm';
 
 export default function ManagedBotEntry(props: Props) {
+  if (props.club.clubBotService === true) return <ClubBot
+    key={JSON.stringify([props.credential, props.club.clientId, props.club.id, props.club.businessRole])} {...props} />;
   if (props.club.businessRole !== 'BUSINESS_OWNER')
     return <PilotConnection key={JSON.stringify([props.credential, props.club.clientId, props.club.id, props.club.businessRole])} {...props} />;
   return <OwnerPilot key={JSON.stringify([props.credential, props.club.clientId, props.club.id])} {...props} />;

@@ -51,38 +51,7 @@ fun Application.guestMusicRoutes(
         route("$MUSIC_ROOT/{club}") {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = botTokenProvider)
-            get {
-                call.guestReply {
-                    val actor = guestActor()
-                    requireGuestAccess(actor)
-                    respond(repository.catalogue(actor, guestClub(), request.queryParameters["before"]?.let(::guestId)))
-                }
-            }
-            get("/favourites") {
-                call.guestReply {
-                    val actor = guestActor()
-                    requireGuestAccess(actor)
-                    val before = request.queryParameters["before"]?.let(::guestId)
-                    respond(repository.catalogue(actor, guestClub(), before, favouritesOnly = true))
-                }
-            }
-            get("/{item}") {
-                call.guestReply {
-                    val actor = guestActor()
-                    requireGuestAccess(actor)
-                    respond(repository.publishedRelease(actor, guestClub(), guestId(parameters["item"])))
-                }
-            }
-            put("/{item}/favourite") {
-                call.guestReply {
-                    val actor = guestActor()
-                    requireGuestAccess(actor)
-                    val body = guestBody<FavouriteBody>()
-                    respond(repository.setFavourite(actor, guestClub(), guestId(parameters["item"]), body.saved))
-                }
-            }
-            guestPlaylists(repository.playlists, requireGuestAccess)
-            musicMedia(repository, assets, staff = false, requireGuestAccess)
+            guestMusicEndpoints(repository, assets, requireGuestAccess)
             route("/staff") {
                 get {
                     call.guestReply {
@@ -248,3 +217,42 @@ private data class PublicationBody(
 private data class FavouriteBody(
     val saved: Boolean,
 )
+
+internal fun Route.guestMusicEndpoints(
+    repository: GuestMusicRepository,
+    assets: MusicAssetRepository,
+    requireGuestAccess: (OnboardingActor) -> Unit,
+) {
+    get {
+        call.guestReply {
+            val actor = guestActor()
+            requireGuestAccess(actor)
+            respond(repository.catalogue(actor, guestClub(), request.queryParameters["before"]?.let(::guestId)))
+        }
+    }
+    get("/favourites") {
+        call.guestReply {
+            val actor = guestActor()
+            requireGuestAccess(actor)
+            val before = request.queryParameters["before"]?.let(::guestId)
+            respond(repository.catalogue(actor, guestClub(), before, favouritesOnly = true))
+        }
+    }
+    get("/{item}") {
+        call.guestReply {
+            val actor = guestActor()
+            requireGuestAccess(actor)
+            respond(repository.publishedRelease(actor, guestClub(), guestId(parameters["item"])))
+        }
+    }
+    put("/{item}/favourite") {
+        call.guestReply {
+            val actor = guestActor()
+            requireGuestAccess(actor)
+            val body = guestBody<FavouriteBody>()
+            respond(repository.setFavourite(actor, guestClub(), guestId(parameters["item"]), body.saved))
+        }
+    }
+    guestPlaylists(repository.playlists, requireGuestAccess)
+    musicMedia(repository, assets, staff = false, requireGuestAccess)
+}

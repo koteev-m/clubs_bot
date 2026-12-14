@@ -350,6 +350,10 @@ private class OnboardingHttp(
             if (preview != null && id != null) {
                 profileFields["managedBotAccess"] = JsonPrimitive(preview.navigationAvailable(actor, id))
             }
+            val service = call.application.attributes.getOrNull(ClubBotAccess)
+            if (service != null && id != null) {
+                profileFields["clubBotService"] = JsonPrimitive(service.navigation(actor, id))
+            }
             val profile = JsonObject(profileFields)
             if (username != null && id != null && published) {
                 JsonObject(profile + ("guestLink" to JsonPrimitive("https://t.me/$username?startapp=gc_$id")))
@@ -502,6 +506,7 @@ internal suspend fun ApplicationCall.onboardingResponse(block: suspend () -> Uni
                 "not_found" -> HttpStatusCode.NotFound
                 "forbidden" -> HttpStatusCode.Forbidden
                 "validation_error", "finance_correction_reason_required" -> HttpStatusCode.BadRequest
+                "image_limit" -> HttpStatusCode.TooManyRequests
                 "task_photo_limit", "invalid_showcase_image" -> HttpStatusCode.BadRequest
                 "payload_too_large" -> HttpStatusCode.PayloadTooLarge
                 "unsupported_media_type" -> HttpStatusCode.UnsupportedMediaType

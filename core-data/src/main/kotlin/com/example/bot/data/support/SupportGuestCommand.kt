@@ -10,6 +10,7 @@ import kotlin.coroutines.CoroutineContext
 /** Command identity from the published cabinet's authenticated request. */
 class SupportGuestCommand(
     val commandKey: String,
+    val botEntry: String? = null,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<SupportGuestCommand>
 }

@@ -8,6 +8,8 @@ import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
 
+const val MAX_GUEST_NOTICE_ATTEMPTS = 4
+
 enum class GuestBookingNoticeKind { CONFIRMED, CANCELLED, MOVED }
 
 internal fun OnboardingSql.enqueueGuestBookingNotice(
@@ -63,6 +65,7 @@ data class GuestBookingNoticeDetails(
     val arrival: Instant?,
     val retentionMinutes: Int?,
     val agreedMinor: Long?,
+    val origin: String? = null,
 )
 
 enum class GuestBookingDeliveryStatus { SENT, FAILED, UNKNOWN, SUPERSEDED, QUEUED }
@@ -80,11 +83,7 @@ class GuestBookingNoticeQueue(
                     "outcome='LEASE_EXPIRED' WHERE status='SENDING' AND lease_until<=?",
                 now,
             )
-            sql.update(
-                "UPDATE guest_booking_notices SET status='QUEUED',lease_until=NULL,claim_id=NULL " +
-                    "WHERE status='PREPARING' AND lease_until<=?",
-                now,
-            )
+            sql.recoverPreparation(now)
             sql.update(
                 "UPDATE guest_booking_notices SET status='SUPERSEDED',outcome='BEFORE_ACTIVATION' " +
                     "WHERE status='QUEUED' AND created_at<?",
@@ -99,14 +98,17 @@ class GuestBookingNoticeQueue(
                     now,
                 ) ?: return@transaction null
             val id = row.long("id")
+            val attempts = row.long("attempts").toInt()
             val claim = UUID.randomUUID()
             val claimed =
                 sql.update(
                     "UPDATE guest_booking_notices SET status='PREPARING',lease_until=?,claim_id=? " +
-                        "WHERE id=? AND status='QUEUED'",
+                        "WHERE id=? AND status='QUEUED' AND attempts=? AND next_attempt_at<=?",
                     now.plusSeconds(LEASE_SECONDS),
                     claim,
                     id,
+                    attempts,
+                    now,
                 )
             if (claimed != 1) return@transaction null
             GuestBookingNotice(
@@ -114,92 +116,89 @@ class GuestBookingNoticeQueue(
                 UUID.fromString(row.getValue("booking_id")),
                 row.long("club_id"),
                 GuestBookingNoticeKind.valueOf(checkNotNull(row["kind"])),
-                row.long("attempts").toInt() + 1,
+                attempts + 1,
                 row.instant("created_at"),
                 claim,
             )
         }
 
-    suspend fun details(notice: GuestBookingNotice): GuestBookingNoticeDetails? =
-        transaction { sql ->
-            val now = clock.instant()
-            val row =
-                sql.row(
-                    "SELECT u.telegram_user_id,c.name,n.timezone,n.business_date,n.client_id," +
-                        "b.slot_start,b.slot_end,b.table_number," +
-                        "b.arrival_by,b.staff_booking_deposit_minor,b.guest_retention_minutes " +
-                        "FROM guest_booking_notices q JOIN bookings b ON b.id=q.booking_id " +
-                        "AND b.club_id=q.club_id AND b.guest_user_id=q.guest_user_id AND b.anonymized_at IS NULL " +
-                        "JOIN users u ON u.id=q.guest_user_id AND u.telegram_user_id>0 " +
-                        "JOIN clubs c ON c.id=q.club_id AND c.is_active=FALSE " +
-                        "JOIN client_working_clubs w ON w.club_id=c.id " +
-                        "JOIN clients cl ON cl.id=w.client_id AND cl.is_active=TRUE AND cl.archived_at IS NULL " +
-                        "JOIN canonical_night_event_links l " +
-                        "ON l.club_id=b.club_id AND l.event_id=b.event_id " +
-                        "AND l.legacy_start_at=b.slot_start AND l.legacy_end_at=b.slot_end " +
-                        "JOIN club_operational_nights n ON n.club_id=l.club_id AND n.id=l.canonical_night_id " +
-                        "AND n.client_id=w.client_id " +
-                        "WHERE q.id=? AND q.claim_id=? AND q.status='PREPARING' AND q.lease_until>? " +
-                        "AND (q.kind='CANCELLED' OR (n.status='SCHEDULED' " +
-                        "AND b.staff_closed_session_id IS NULL AND b.slot_end>?)) " +
-                        "AND b.status=? AND NOT EXISTS (SELECT 1 FROM guest_booking_notices newer " +
-                        "WHERE newer.booking_id=q.booking_id AND newer.id>q.id)",
-                    notice.id,
-                    notice.claim,
-                    now,
-                    now,
-                    if (notice.kind == GuestBookingNoticeKind.CANCELLED) "CANCELLED" else "BOOKED",
-                ) ?: return@transaction null
-            GuestBookingNoticeDetails(
-                row.long("telegram_user_id"),
-                row.long("client_id"),
-                checkNotNull(row["name"]),
-                checkNotNull(row["business_date"]),
-                checkNotNull(row["timezone"]),
-                row.instant("slot_start"),
-                row.instant("slot_end"),
-                checkNotNull(row["table_number"]),
-                row["arrival_by"]?.let { row.instant("arrival_by") },
-                row["guest_retention_minutes"]?.toInt(),
-                row["staff_booking_deposit_minor"]?.toLong(),
-            )
-        }
+    private fun OnboardingSql.recoverPreparation(now: Instant) {
+        // The lease already exceeds every preparation backoff. Count only work that actually started.
+        update(
+            "UPDATE guest_booking_notices SET lease_until=NULL,claim_id=NULL," +
+                "status=CASE WHEN attempts+1>=? THEN 'FAILED' ELSE 'QUEUED' END," +
+                "outcome=CASE WHEN attempts+1>=? THEN 'RETRY_LIMIT' ELSE 'PREPARATION_EXPIRED' END," +
+                "attempts=attempts+1 WHERE status='PREPARING' AND lease_until<=? AND outcome='PREPARATION_STARTED'",
+            MAX_GUEST_NOTICE_ATTEMPTS,
+            MAX_GUEST_NOTICE_ATTEMPTS,
+            now,
+        )
+        update(
+            "UPDATE guest_booking_notices SET status='QUEUED',lease_until=NULL,claim_id=NULL " +
+                "WHERE status='PREPARING' AND lease_until<=? AND (outcome IS NULL OR outcome<>'PREPARATION_STARTED')",
+            now,
+        )
+    }
 
-    suspend fun begin(notice: GuestBookingNotice): Boolean =
-        transaction { sql ->
-            val now = clock.instant()
-            val started =
+    suspend fun prepare(notice: GuestBookingNotice): GuestBookingNoticeDetails? {
+        // Persist the start separately so even a lost DB connection during the subsequent read is bounded.
+        val started =
+            transaction { sql ->
                 sql.update(
-                    "UPDATE guest_booking_notices SET status='SENDING',attempts=attempts+1,lease_until=? " +
-                        "WHERE id=? AND claim_id=? AND status='PREPARING' AND lease_until>? " +
-                        "AND EXISTS (SELECT 1 FROM bookings b WHERE b.id=? AND b.club_id=? " +
-                        "AND b.status=? AND b.anonymized_at IS NULL) " +
-                        "AND NOT EXISTS (SELECT 1 FROM guest_booking_notices newer " +
-                        "WHERE newer.booking_id=? AND newer.id>?)",
-                    now.plusSeconds(LEASE_SECONDS),
+                    "UPDATE guest_booking_notices SET outcome='PREPARATION_STARTED' " +
+                        "WHERE id=? AND status='PREPARING' AND claim_id=? AND lease_until>? " +
+                        "AND (outcome IS NULL OR outcome<>'PREPARATION_STARTED')",
                     notice.id,
                     notice.claim,
-                    now,
-                    notice.booking,
-                    notice.club,
-                    if (notice.kind == GuestBookingNoticeKind.CANCELLED) "CANCELLED" else "BOOKED",
-                    notice.booking,
-                    notice.id,
-                )
-            if (started == 0) {
-                sql.update(
-                    "UPDATE guest_booking_notices SET status='SUPERSEDED',outcome='BOOKING_CHANGED'," +
-                        "lease_until=NULL,claim_id=NULL " +
-                        "WHERE id=? AND claim_id=? AND status='PREPARING' AND lease_until>?",
-                    notice.id,
-                    notice.claim,
-                    now,
+                    clock.instant(),
                 )
             }
-            started == 1
-        }
+        return if (started == 1) transaction { sql -> sql.currentDetails(notice, clock) } else null
+    }
 
-    suspend fun finish(
+    suspend fun begin(
+        notice: GuestBookingNotice,
+        expected: GuestBookingNoticeDetails? = null,
+    ): Boolean = transaction { sql -> sql.claimSend(notice, expected, clock) }
+
+    // A thrown exception is not evidence that sendMessage was (or was not) called.
+    // Reconcile the committed claim, never the stack position of the failing call.
+    suspend fun finishWithoutReply(
+        notice: GuestBookingNotice,
+        status: GuestBookingDeliveryStatus,
+        outcome: String,
+        retryAt: Instant? = null,
+    ) {
+        require(status != GuestBookingDeliveryStatus.SENT && status != GuestBookingDeliveryStatus.UNKNOWN)
+        transaction { sql ->
+            val now = clock.instant()
+            val finished =
+                sql.update(
+                    "UPDATE guest_booking_notices SET attempts=attempts+1,status=?,lease_until=NULL,claim_id=NULL," +
+                        "outcome=?,next_attempt_at=? " +
+                        "WHERE id=? AND claim_id=? AND status='PREPARING' AND lease_until>?",
+                    status.name,
+                    outcome,
+                    retryAt ?: now,
+                    notice.id,
+                    notice.claim,
+                    now,
+                )
+            if (finished == 0) {
+                // Even a failure between committing SENDING and entering the HTTP client is ambiguous on restart.
+                sql.update(
+                    "UPDATE guest_booking_notices SET status='UNKNOWN',outcome='NO_CONFIRMED_RESPONSE'," +
+                        "lease_until=NULL,claim_id=NULL WHERE id=? AND claim_id=? AND status='SENDING'",
+                    notice.id,
+                    notice.claim,
+                )
+            } else if (status == GuestBookingDeliveryStatus.QUEUED) {
+                sql.supersedeIfNewer(notice)
+            }
+        }
+    }
+
+    suspend fun finishAfterReply(
         notice: GuestBookingNotice,
         status: GuestBookingDeliveryStatus,
         outcome: String,
@@ -210,27 +209,28 @@ class GuestBookingNoticeQueue(
             val finished =
                 sql.update(
                     "UPDATE guest_booking_notices SET status=?,lease_until=NULL,claim_id=NULL," +
-                        "outcome=?,telegram_message_id=?,next_attempt_at=? WHERE id=? AND claim_id=? " +
-                        "AND (status='SENDING' OR (status='PREPARING' AND lease_until>?))",
+                        "outcome=?,telegram_message_id=?,next_attempt_at=? " +
+                        "WHERE id=? AND claim_id=? AND status='SENDING'",
                     status.name,
                     outcome,
                     messageId,
                     retryAt ?: clock.instant(),
                     notice.id,
                     notice.claim,
-                    clock.instant(),
                 )
-            if (finished == 1 && status == GuestBookingDeliveryStatus.QUEUED) {
-                sql.update(
-                    "UPDATE guest_booking_notices SET status='SUPERSEDED',outcome='NEWER_CHANGE' " +
-                        "WHERE id=? AND status='QUEUED' AND EXISTS (SELECT 1 FROM guest_booking_notices newer " +
-                        "WHERE newer.booking_id=? AND newer.id>?)",
-                    notice.id,
-                    notice.booking,
-                    notice.id,
-                )
-            }
+            if (finished == 1 && status == GuestBookingDeliveryStatus.QUEUED) sql.supersedeIfNewer(notice)
         }
+    }
+
+    private fun OnboardingSql.supersedeIfNewer(notice: GuestBookingNotice) {
+        update(
+            "UPDATE guest_booking_notices SET status='SUPERSEDED',outcome='NEWER_CHANGE' " +
+                "WHERE id=? AND status='QUEUED' AND EXISTS (SELECT 1 FROM guest_booking_notices newer " +
+                "WHERE newer.booking_id=? AND newer.id>?)",
+            notice.id,
+            notice.booking,
+            notice.id,
+        )
     }
 
     private suspend fun <T> transaction(block: (OnboardingSql) -> T): T =
@@ -246,8 +246,132 @@ class GuestBookingNoticeQueue(
                 }
             }
         }
+}
 
-    private companion object {
-        const val LEASE_SECONDS = 60L
+private const val LEASE_SECONDS = 60L
+
+data class GuestBookingDispatch(
+    val notice: GuestBookingNotice,
+    val details: GuestBookingNoticeDetails,
+)
+
+internal fun OnboardingSql.beginGuestDispatch(
+    dispatch: GuestBookingDispatch,
+    clock: Clock,
+) = claimSend(dispatch.notice, dispatch.details, clock)
+
+private fun OnboardingSql.currentDetails(
+    notice: GuestBookingNotice,
+    clock: Clock,
+): GuestBookingNoticeDetails? {
+    val sql = this
+    val now = clock.instant()
+    val row =
+        sql.row(
+            "SELECT o.entry_id,u.telegram_user_id,c.name,n.timezone,n.business_date,n.client_id," +
+                "b.slot_start,b.slot_end,b.table_number," +
+                "b.arrival_by,b.staff_booking_deposit_minor,b.guest_retention_minutes " +
+                "FROM guest_booking_notices q JOIN bookings b ON b.id=q.booking_id " +
+                "AND b.club_id=q.club_id AND b.guest_user_id=q.guest_user_id AND b.anonymized_at IS NULL " +
+                "LEFT JOIN club_bot_booking_origins o ON o.booking_id=b.id " +
+                "JOIN users u ON u.id=q.guest_user_id AND u.telegram_user_id>0 " +
+                "JOIN clubs c ON c.id=q.club_id AND c.is_active=FALSE " +
+                "JOIN client_working_clubs w ON w.club_id=c.id " +
+                "JOIN clients cl ON cl.id=w.client_id AND cl.is_active=TRUE AND cl.archived_at IS NULL " +
+                "JOIN canonical_night_event_links l " +
+                "ON l.club_id=b.club_id AND l.event_id=b.event_id " +
+                "AND l.legacy_start_at=b.slot_start AND l.legacy_end_at=b.slot_end " +
+                "JOIN club_operational_nights n ON n.club_id=l.club_id AND n.id=l.canonical_night_id " +
+                "AND n.client_id=w.client_id " +
+                "WHERE q.id=? AND q.claim_id=? AND q.status='PREPARING' AND q.lease_until>? " +
+                "AND (q.kind='CANCELLED' OR (n.status='SCHEDULED' " +
+                "AND b.staff_closed_session_id IS NULL AND b.slot_end>?)) " +
+                "AND b.status=? AND NOT EXISTS (SELECT 1 FROM guest_booking_notices newer " +
+                "WHERE newer.booking_id=q.booking_id AND newer.id>q.id)",
+            notice.id,
+            notice.claim,
+            now,
+            now,
+            if (notice.kind == GuestBookingNoticeKind.CANCELLED) "CANCELLED" else "BOOKED",
+        ) ?: return null
+    return GuestBookingNoticeDetails(
+        row.long("telegram_user_id"),
+        row.long("client_id"),
+        checkNotNull(row["name"]),
+        checkNotNull(row["business_date"]),
+        checkNotNull(row["timezone"]),
+        row.instant("slot_start"),
+        row.instant("slot_end"),
+        checkNotNull(row["table_number"]),
+        row["arrival_by"]?.let { row.instant("arrival_by") },
+        row["guest_retention_minutes"]?.toInt(),
+        row["staff_booking_deposit_minor"]?.toLong(),
+        row["entry_id"],
+    )
+}
+
+private fun GuestBookingNoticeDetails.sameRecipient(other: GuestBookingNoticeDetails) =
+    chat == other.chat && client == other.client && origin == other.origin
+
+// Authorize the irreversible transition in the same transaction as the connection check.
+// No HTTP is performed under the booking lock. A committed SENDING is the point of no blind retry.
+private fun OnboardingSql.claimSend(
+    notice: GuestBookingNotice,
+    expected: GuestBookingNoticeDetails?,
+    clock: Clock,
+): Boolean {
+    val sql = this
+    sql.row("SELECT id FROM bookings WHERE id=? AND club_id=? FOR UPDATE", notice.booking, notice.club)
+    val now = clock.instant()
+    val latest = if (expected == null) null else sql.currentDetails(notice, clock)
+    val same = latest == expected
+    val rebuild = !same && expected != null && latest?.sameRecipient(expected) == true
+    if (rebuild) {
+        // The event still exists, but its display data changed. Rebuild from source on the next claim.
+        val retry = notice.attempts < MAX_GUEST_NOTICE_ATTEMPTS
+        sql.update(
+            "UPDATE guest_booking_notices SET status=?,outcome=?,attempts=attempts+1,lease_until=NULL," +
+                "claim_id=NULL,next_attempt_at=? WHERE id=? AND claim_id=? AND status='PREPARING' AND lease_until>?",
+            if (retry) "QUEUED" else "FAILED",
+            if (retry) "REBUILD" else "RETRY_LIMIT",
+            now,
+            notice.id,
+            notice.claim,
+            now,
+        )
+        return false
     }
+    val started =
+        if (!same) {
+            0
+        } else {
+            sql.update(
+                "UPDATE guest_booking_notices SET status='SENDING',outcome=NULL,attempts=attempts+1,lease_until=? " +
+                    "WHERE id=? AND claim_id=? AND status='PREPARING' AND lease_until>? " +
+                    "AND EXISTS (SELECT 1 FROM bookings b WHERE b.id=? AND b.club_id=? " +
+                    "AND b.status=? AND b.anonymized_at IS NULL) " +
+                    "AND NOT EXISTS (SELECT 1 FROM guest_booking_notices newer " +
+                    "WHERE newer.booking_id=? AND newer.id>?)",
+                now.plusSeconds(LEASE_SECONDS),
+                notice.id,
+                notice.claim,
+                now,
+                notice.booking,
+                notice.club,
+                if (notice.kind == GuestBookingNoticeKind.CANCELLED) "CANCELLED" else "BOOKED",
+                notice.booking,
+                notice.id,
+            )
+        }
+    if (started == 0) {
+        sql.update(
+            "UPDATE guest_booking_notices SET status='SUPERSEDED',outcome='BOOKING_CHANGED'," +
+                "lease_until=NULL,claim_id=NULL " +
+                "WHERE id=? AND claim_id=? AND status='PREPARING' AND lease_until>?",
+            notice.id,
+            notice.claim,
+            now,
+        )
+    }
+    return started == 1
 }

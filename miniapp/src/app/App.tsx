@@ -112,6 +112,12 @@ export default function App() {
     baseUrl: import.meta.env.BASE_URL,
   });
 
+  if (launch.pathname.startsWith('/club-bot/')) {
+    if (!/^\/club-bot\/[0-9a-f-]{36}$/.test(launch.pathname) || launch.search) return <main>Ссылка недействительна</main>;
+    return <Suspense fallback={<main lang="ru" aria-busy="true">Открываем клуб…</main>}>
+      <GuestCabinet managed onOwner={() => undefined} />
+    </Suspense>;
+  }
   if (launch.pathname === '/managed-bot-pilot/app') {
     return <Suspense fallback={<main lang="ru" aria-busy="true">Проверяем пробный вход…</main>}>
       <ManagedPilotGuest search={launch.search} credential={initData} />

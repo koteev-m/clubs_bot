@@ -86,7 +86,7 @@ private val GUEST_LAUNCH =
 private val CLIENT_LAUNCH =
     Regex("c[im]_[A-Za-z0-9_-]{43}|client|wn_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
-private suspend fun ApplicationCall.respondMiniAppResource(
+internal suspend fun ApplicationCall.respondMiniAppResource(
     classLoader: ClassLoader,
     resourcePath: String,
     contentType: ContentType,

@@ -34,6 +34,7 @@ data class ClaimedSupportReplyDelivery(
     val actingStaffUserId: Long,
     val actingRole: String,
     val persistedReplyText: String,
+    val botEntry: String? = null,
 )
 
 sealed interface SupportReplyDeliveryClaimResult {
@@ -135,6 +136,7 @@ internal class SupportReplyDeliveryPersistence(
                     actingStaffUserId = deliveryRow[SupportReplyDeliveriesTable.actingStaffUserId],
                     actingRole = deliveryRow[SupportReplyDeliveriesTable.actingRole],
                     persistedReplyText = messageRow[TicketMessagesTable.text],
+                    botEntry = ticketRow[TicketsTable.botEntry]?.toString(),
                 ),
             )
         }

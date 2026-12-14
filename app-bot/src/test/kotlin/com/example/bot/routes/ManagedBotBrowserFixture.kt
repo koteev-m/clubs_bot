@@ -39,6 +39,8 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.h2.jdbcx.JdbcDataSource
 import java.sql.Connection
@@ -79,6 +81,24 @@ object ManagedBotBrowserFixture {
             webAppRoutes(allowManagedPreview = true, allowManagedPilot = pilotClub != null)
             val pilotClock = if (pilotClub != null) PilotClock() else null
             if (pilotClub != null && pilotClock != null) installPilotFixture(platform, fixture, pilotClub, pilotClock)
+            if (System.getenv("CLB_SELF_SERVICE_FIXTURE") == "synthetic") {
+                val http = ClubBotHttpFixture()
+                http.install(this, fixture.source, platform, fixture.clubs.map { it.id }.toSet())
+                routing {
+                    get("/fixture/club-bot/{bot}/{persona}") {
+                        call.safeOnboarding {
+                            val bot = call.positiveId("bot")
+                            val user = PERSONAS[call.parameters["persona"]] ?: invalidFixture()
+                            buildJsonObject {
+                                put("initData", http.sign(bot, user))
+                                put("entry", http.entry(bot))
+                                put("webhook", http.secrets[bot])
+                                put("user", user)
+                            }
+                        }
+                    }
+                }
+            }
             managedFixtureRoutes(fixture, pilotClock?.initial)
         }.start(wait = true)
     }
@@ -189,6 +209,7 @@ private fun Application.managedFixtureRoutes(
                             put("owner", club.persona)
                             put("guestA", club.guestA)
                             put("guestB", club.guestB)
+                            club.inputs.forEach { (key, value) -> put(key, value) }
                             put("observedUsername", club.username)
                         }
                     },
@@ -236,7 +257,7 @@ private fun invalidFixture(): Nothing =
     throw com.example.bot.data.client.onboarding
         .OnboardingFailure("not_found")
 
-private class ManagedBrowserSeed : GuestCabinetRoutesFixture() {
+private class ManagedBrowserSeed : GuestListRegistrationFixture() {
     fun build(): ManagedFixture {
         val source =
             JdbcDataSource().apply {
@@ -247,7 +268,14 @@ private class ManagedBrowserSeed : GuestCabinetRoutesFixture() {
         migrateBookingRulesFixture(source, "h2")
         val clubs =
             SCENARIOS.flatMapIndexed { index, scenario ->
-                val left = prepare(source, customer = RECIPIENT, eventId = 9100L + index * 1000)
+                val left =
+                    prepare(
+                        source,
+                        currentNight = System.getenv("CLB_SELF_SERVICE_FIXTURE") == "synthetic",
+                        customer = RECIPIENT,
+                        eventId =
+                            9100L + index * 1000,
+                    )
                 val right = prepare(source, customer = FOREIGN, eventId = 9200L + index * 1000)
                 listOf(
                     managedClub(source, left, scenario, "owner", BOOKING_BOT_ID + index * 2L),
@@ -276,9 +304,15 @@ private class ManagedBrowserSeed : GuestCabinetRoutesFixture() {
         owner: String,
         bot: Long,
     ): ManagedFixtureClub {
+        val inputs = mutableMapOf<String, String>()
+        val matrix = System.getenv("CLB_SELF_SERVICE_FIXTURE") == "synthetic" && owner == "owner"
         lateinit var a: String
         lateinit var b: String
-        withGuestApp(source, fixture) {
+        withGuestApp(
+            source,
+            fixture,
+            guestTime = if (matrix) Instant.now().plusSeconds(4) else fixture.start.minusSeconds(60),
+        ) {
             val root = "/api/guest-cabinet/clubs/${fixture.club}"
 
             suspend fun book(
@@ -290,9 +324,79 @@ private class ManagedBrowserSeed : GuestCabinetRoutesFixture() {
             }
             a = book(CABINET_GUEST, fixture.table)
             b = book(GUEST_B, fixture.otherTable)
+            if (matrix) {
+                val roster = "$C/clubs/${fixture.club}/managers"
+                val staff =
+                    ok(
+                        roster,
+                        SECOND_MANAGER,
+                    ).getValue("assignments").jsonArray.single().jsonObject.string("id")
+                val manager =
+                    ok(roster, RECIPIENT)
+                        .getValue("assignments")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                        .string("id")
+                for (permission in listOf("support.reply", "support.status.manage")) {
+                    ok(roster, RECIPIENT, supportGrant(ok(roster, RECIPIENT), manager, permission))
+                }
+                for (permission in listOf("support.view", "support.reply", "support.status.manage")) {
+                    ok(roster, SECOND_MANAGER, supportGrant(ok(roster, SECOND_MANAGER), staff, permission))
+                }
+                val list = establish(fixture, A, "Guests")
+                inputs["list"] = open(list, A)
+                inputs["invitation"] = issueToken(fixture, SECOND_MANAGER, "")
+                inputs["night"] = fixture.night
+                inputs["table"] = fixture.table
+                inputs["arrival"] = fixture.arrival.toString()
+                inputs["track"] = (882000 + fixture.club.toLong()).toString()
+                seedRelease(source, fixture.club, inputs.getValue("track"))
+            }
         }
         val client = source.scalar("SELECT client_id FROM client_clubs WHERE club_id=${fixture.club}")
-        return ManagedFixtureClub(scenario, fixture.club.toLong(), client, owner, bot, "observed_${bot}_bot", a, b)
+        return ManagedFixtureClub(
+            scenario,
+            fixture.club.toLong(),
+            client,
+            owner,
+            bot,
+            "observed_${bot}_bot",
+            a,
+            b,
+            inputs,
+        )
+    }
+
+    private fun seedRelease(
+        source: DataSource,
+        club: String,
+        id: String,
+    ) {
+        val account = source.scalar("SELECT id FROM users WHERE telegram_user_id=$SECOND_MANAGER")
+        val date = Instant.now()
+        source.connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "INSERT INTO music_assets(id,kind,bytes,content_type,sha256,size_bytes,created_at,updated_at) " +
+                        "VALUES ($id,'AUDIO',?,'audio/mpeg',?,3,'$date','$date')",
+                ).use {
+                    it.setBytes(1, byteArrayOf(73, 68, 51))
+                    it.setString(2, "0".repeat(64))
+                    it.executeUpdate()
+                }
+            connection.createStatement().use { sql ->
+                sql.executeUpdate(
+                    "INSERT INTO music_items(id,club_id,title,dj,source_type,audio_asset_id,published_at) " +
+                        "VALUES ($id,$club,'Релиз $id','Артист','FILE',$id,'$date')",
+                )
+                sql.executeUpdate(
+                    "INSERT INTO club_music_releases(item_id,club_id,creation_key,rights_confirmed_by," +
+                        "rights_confirmed_at) " +
+                        "VALUES ($id,$club,'${UUID.randomUUID()}',$account,'$date')",
+                )
+            }
+        }
     }
 }
 
@@ -360,6 +464,7 @@ private data class ManagedFixtureClub(
     val username: String,
     val guestA: String,
     val guestB: String,
+    val inputs: Map<String, String>,
 )
 
 private fun fixtureSign(

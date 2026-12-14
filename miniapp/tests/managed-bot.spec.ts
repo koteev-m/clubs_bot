@@ -728,9 +728,13 @@ test('a fresh read after a lost reply unlocks an acknowledged result without dis
 
 test('an ordinary owner profile can check availability but never opens the preview without its capability', async ({ page }) => {
   let botReads = 0;
+  let discovery = 0;
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === root + '/profile') return route.fulfill({ json: { ...nightProfile, managedBotAccess: undefined } });
+    // V116 only offers navigation after successful discovery. Simulate withdrawal before opening.
+    if (path === root + '/managed-bot-pilot' && ++discovery === 1)
+      return route.fulfill({ json: { status: 'NOT_REQUESTED' } });
     if (path === connection) botReads++;
     return route.fulfill({ status: 404 });
   });
@@ -738,6 +742,7 @@ test('an ordinary owner profile can check availability but never opens the previ
   await expect(page.getByText(club, { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: botEntry }).click();
   await expect(page.getByRole('heading', { name: 'Подключение пока недоступно' })).toBeVisible();
+  expect(discovery).toBeGreaterThanOrEqual(2);
   expect(botReads).toBe(0);
 });
 

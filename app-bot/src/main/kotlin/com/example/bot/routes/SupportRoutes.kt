@@ -182,6 +182,7 @@ private data class SupportReplyResponse(
     val deliveryStatus: String,
 )
 
+private val publishedClub = io.ktor.util.AttributeKey<GuestSupportScope>("published.support.club")
 private val operationalSupportRoles = setOf(Role.MANAGER, Role.CLUB_ADMIN)
 
 fun Application.supportRoutes(
@@ -204,199 +205,15 @@ fun Application.supportRoutes(
             else -> "/api/guest-club-support/$publishedClubId"
         }
     if (publishedCabinet != null || isProdLikeProfile()) rejectMiniAppInitDataQuery(prefix)
+    if (publishedCabinet != null && publishedClubId != null && !legacyCabinetPath) {
+        clubBotSupport(publishedCabinet, publishedClubId, supportService, userRepository, opsPublisher)
+    }
     routing {
         route(prefix) {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false) { botTokenProvider() }
 
-            val publishedClub = io.ktor.util.AttributeKey<GuestSupportScope>("published.support.club")
-            if (publishedCabinet != null) {
-                intercept(ApplicationCallPipeline.Plugins) {
-                    try {
-                        call.attributes.put(
-                            publishedClub,
-                            publishedCabinet.supportScope(call.guestActor(), publishedClubId),
-                        )
-                    } catch (_: OnboardingFailure) {
-                        call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
-                        finish()
-                        return@intercept
-                    }
-                    val authenticatedAt = call.attributes[MiniAppUserKey].authenticatedAt
-                    if (authenticatedAt != null) {
-                        withContext(CabinetSupportAuthentication(authenticatedAt)) { proceed() }
-                    }
-                }
-            }
-
-            post("/tickets") {
-                if (!call.hasGuestAcceptance(publishedCabinet)) return@post
-                val request =
-                    receiveCreateTicketRequestOrNull { call.receive<CreateTicketRequest>() } ?: run {
-                        logger.warn("support.ticket.create invalid_json")
-                        return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
-                    }
-
-                val clubId = request.clubId
-                val topic = request.topic?.let { TicketTopic.fromWire(it) }
-                val text = normalizeText(request.text)
-                if (clubId == null || clubId <= 0 || topic == null || text == null) {
-                    logger.warn("support.ticket.create validation_error club_id={} topic={}", clubId, request.topic)
-                    return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
-                }
-
-                val published = call.attributes.getOrNull(publishedClub)
-                if (published != null && published.clubId != clubId) {
-                    return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
-                }
-                if (published != null && !published.canCreate) {
-                    return@post call.respondError(HttpStatusCode.ServiceUnavailable, ErrorCodes.invalid_state)
-                }
-                val userId =
-                    call.userIdOrNull(userRepository)
-                        ?: return@post call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
-
-                when (
-                    val result =
-                        call.withSupportGuestCommand(publishedCabinet != null) {
-                            supportService.createTicket(
-                                clubId = clubId,
-                                userId = userId,
-                                bookingId = null,
-                                listEntryId = null,
-                                topic = topic,
-                                text = text,
-                                attachments = request.attachments,
-                            )
-                        } ?: return@post
-                ) {
-                    is SupportServiceResult.Success -> {
-                        val ticket = result.value.ticket
-                        if (!result.value.replayed) {
-                            logger.info("support.ticket.create id={} club_id={}", ticket.id, clubId)
-                            runCatching {
-                                opsPublisher.enqueue(
-                                    OpsDomainNotification(
-                                        clubId = ticket.clubId,
-                                        event = OpsNotificationEvent.SUPPORT_QUESTION_CREATED,
-                                        subjectId = ticket.id.toString(),
-                                        occurredAt = ticket.createdAt,
-                                    ),
-                                )
-                            }
-                        }
-                        call.respond(
-                            HttpStatusCode.Created,
-                            TicketResponse(
-                                id = ticket.id,
-                                clubId = ticket.clubId,
-                                topic = ticket.topic.wire,
-                                status = ticket.status.wire,
-                                updatedAt = ticket.updatedAt.toString(),
-                            ),
-                        )
-                    }
-
-                    is SupportServiceResult.Failure -> {
-                        if (result.error == SupportServiceError.CommandConflict) {
-                            return@post call.respondError(HttpStatusCode.Conflict, ErrorCodes.idempotency_conflict)
-                        }
-                        if (result.error == SupportServiceError.TicketNotFound) {
-                            return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.support_ticket_not_found)
-                        }
-                        logger.warn("support.ticket.create internal_error club_id={}", clubId)
-                        call.respondError(HttpStatusCode.InternalServerError, ErrorCodes.internal_error)
-                    }
-                }
-            }
-
-            get("/tickets/my") {
-                if (!call.hasGuestAcceptance(publishedCabinet)) return@get
-                val userId =
-                    call.userIdOrNull(userRepository)
-                        ?: return@get call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
-                val tickets = supportService.listMyTickets(userId)
-                call.respond(HttpStatusCode.OK, tickets.map { it.toResponse() })
-            }
-
-            get("/tickets/my/{ticketId}") {
-                if (!call.hasGuestAcceptance(publishedCabinet)) return@get
-                val ticketId = call.parseGuestTicketIdOrRespond() ?: return@get
-                val userId =
-                    call.userIdOrNull(userRepository)
-                        ?: return@get call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
-
-                when (val result = supportService.getMyTicket(ticketId = ticketId, userId = userId)) {
-                    is SupportServiceResult.Success ->
-                        call.respond(HttpStatusCode.OK, result.value.toResponse())
-
-                    is SupportServiceResult.Failure ->
-                        when (result.error) {
-                            SupportServiceError.TicketNotFound -> {
-                                logger.info("support.ticket.my.detail not_found ticket_id={}", ticketId)
-                                call.respondError(HttpStatusCode.NotFound, ErrorCodes.support_ticket_not_found)
-                            }
-
-                            else -> {
-                                logger.warn("support.ticket.my.detail internal_error ticket_id={}", ticketId)
-                                call.respondError(HttpStatusCode.InternalServerError, ErrorCodes.internal_error)
-                            }
-                        }
-                }
-            }
-
-            post("/tickets/{id}/messages") {
-                if (!call.hasGuestAcceptance(publishedCabinet)) return@post
-                val ticketId = call.parameters["id"]?.toLongOrNull()
-                if (ticketId == null || ticketId <= 0) {
-                    logger.warn("support.ticket.message validation_error ticket_id={}", call.parameters["id"])
-                    return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
-                }
-
-                val request =
-                    receiveSupportRequestOrNull { call.receive<AddMessageRequest>() } ?: run {
-                        logger.warn("support.ticket.message invalid_json ticket_id={}", ticketId)
-                        return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
-                    }
-
-                val text = normalizeText(request.text)
-                if (text == null) {
-                    logger.warn("support.ticket.message validation_error ticket_id={}", ticketId)
-                    return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
-                }
-
-                val userId =
-                    call.userIdOrNull(userRepository)
-                        ?: return@post call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
-
-                when (
-                    val result =
-                        call.withSupportGuestCommand(publishedCabinet != null) {
-                            supportService.addGuestMessage(
-                                ticketId = ticketId,
-                                userId = userId,
-                                text = text,
-                                attachments = request.attachments,
-                            )
-                        } ?: return@post
-                ) {
-                    is SupportServiceResult.Success -> {
-                        val message = result.value
-                        call.respond(
-                            HttpStatusCode.OK,
-                            message.toResponse(),
-                        )
-                    }
-
-                    is SupportServiceResult.Failure -> {
-                        if (publishedCabinet != null && result.error == SupportServiceError.TicketForbidden) {
-                            return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.support_ticket_not_found)
-                        }
-                        val (status, code) = mapSupportError(result.error)
-                        call.respondError(status, code)
-                    }
-                }
-            }
+            supportGuestEndpoints(publishedCabinet, publishedClubId, supportService, userRepository, opsPublisher)
 
             route("/staff") {
                 requireSupportUser(userRepository)
@@ -865,9 +682,12 @@ private suspend fun <T> ApplicationCall.withSupportGuestCommand(
     published: Boolean,
     execute: suspend () -> T,
 ): T? {
-    val key = request.headers["Idempotency-Key"].takeIf { published } ?: return execute()
-    return if (Regex("[A-Za-z0-9._:-]{8,128}").matches(key)) {
-        withContext(SupportGuestCommand(key)) { execute() }
+    val entry = attributes.getOrNull(BrandedEntry)
+    val key = request.headers["Idempotency-Key"].takeIf { published }
+    return if (key == null && entry == null) {
+        execute()
+    } else if (key != null && Regex("[A-Za-z0-9._:-]{8,128}").matches(key)) {
+        withContext(SupportGuestCommand(key, entry)) { execute() }
     } else {
         respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
         null
@@ -1025,3 +845,215 @@ private suspend fun ApplicationCall.hasGuestAcceptance(cabinet: GuestCabinetRepo
         respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
         false
     }
+
+internal fun Application.clubBotSupport(
+    cabinet: GuestCabinetRepository,
+    club: Long,
+    service: SupportService,
+    users: UserRepository,
+    publisher: OpsNotificationPublisher = NoopOpsNotificationPublisher,
+) {
+    val telegram = attributes.getOrNull(ClubBotDelivery) ?: return
+    routing {
+        route("/api/branded/{entry}/guest-club-support/$club") {
+            requireClubBot(telegram, club)
+            supportGuestEndpoints(cabinet, club, service, users, publisher)
+        }
+    }
+}
+
+private fun Route.supportGuestEndpoints(
+    publishedCabinet: GuestCabinetRepository?,
+    publishedClubId: Long?,
+    supportService: SupportService,
+    userRepository: UserRepository,
+    opsPublisher: OpsNotificationPublisher,
+) {
+    if (publishedCabinet != null) {
+        intercept(ApplicationCallPipeline.Plugins) {
+            try {
+                call.attributes.put(
+                    publishedClub,
+                    publishedCabinet.supportScope(call.guestActor(), publishedClubId),
+                )
+            } catch (_: OnboardingFailure) {
+                call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+                finish()
+                return@intercept
+            }
+            val authenticatedAt = call.attributes[MiniAppUserKey].authenticatedAt
+            if (authenticatedAt != null) {
+                withContext(CabinetSupportAuthentication(authenticatedAt)) { proceed() }
+            }
+        }
+    }
+
+    post("/tickets") {
+        if (!call.hasGuestAcceptance(publishedCabinet)) return@post
+        val request =
+            receiveCreateTicketRequestOrNull { call.receive<CreateTicketRequest>() } ?: run {
+                logger.warn("support.ticket.create invalid_json")
+                return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+            }
+
+        val clubId = request.clubId
+        val topic = request.topic?.let { TicketTopic.fromWire(it) }
+        val text = normalizeText(request.text)
+        if (clubId == null || clubId <= 0 || topic == null || text == null) {
+            logger.warn("support.ticket.create validation_error club_id={} topic={}", clubId, request.topic)
+            return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
+        }
+
+        val published = call.attributes.getOrNull(publishedClub)
+        if (published != null && published.clubId != clubId) {
+            return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.not_found)
+        }
+        if (published != null && !published.canCreate) {
+            return@post call.respondError(HttpStatusCode.ServiceUnavailable, ErrorCodes.invalid_state)
+        }
+        val userId =
+            call.userIdOrNull(userRepository)
+                ?: return@post call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
+
+        when (
+            val result =
+                call.withSupportGuestCommand(publishedCabinet != null) {
+                    supportService.createTicket(
+                        clubId = clubId,
+                        userId = userId,
+                        bookingId = null,
+                        listEntryId = null,
+                        topic = topic,
+                        text = text,
+                        attachments = request.attachments,
+                    )
+                } ?: return@post
+        ) {
+            is SupportServiceResult.Success -> {
+                val ticket = result.value.ticket
+                if (!result.value.replayed) {
+                    logger.info("support.ticket.create id={} club_id={}", ticket.id, clubId)
+                    runCatching {
+                        opsPublisher.enqueue(
+                            OpsDomainNotification(
+                                clubId = ticket.clubId,
+                                event = OpsNotificationEvent.SUPPORT_QUESTION_CREATED,
+                                subjectId = ticket.id.toString(),
+                                occurredAt = ticket.createdAt,
+                            ),
+                        )
+                    }
+                }
+                call.respond(
+                    HttpStatusCode.Created,
+                    TicketResponse(
+                        id = ticket.id,
+                        clubId = ticket.clubId,
+                        topic = ticket.topic.wire,
+                        status = ticket.status.wire,
+                        updatedAt = ticket.updatedAt.toString(),
+                    ),
+                )
+            }
+
+            is SupportServiceResult.Failure -> {
+                if (result.error == SupportServiceError.CommandConflict) {
+                    return@post call.respondError(HttpStatusCode.Conflict, ErrorCodes.idempotency_conflict)
+                }
+                if (result.error == SupportServiceError.TicketNotFound) {
+                    return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.support_ticket_not_found)
+                }
+                logger.warn("support.ticket.create internal_error club_id={}", clubId)
+                call.respondError(HttpStatusCode.InternalServerError, ErrorCodes.internal_error)
+            }
+        }
+    }
+
+    get("/tickets/my") {
+        if (!call.hasGuestAcceptance(publishedCabinet)) return@get
+        val userId =
+            call.userIdOrNull(userRepository)
+                ?: return@get call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
+        val tickets = supportService.listMyTickets(userId)
+        call.respond(HttpStatusCode.OK, tickets.map { it.toResponse() })
+    }
+
+    get("/tickets/my/{ticketId}") {
+        if (!call.hasGuestAcceptance(publishedCabinet)) return@get
+        val ticketId = call.parseGuestTicketIdOrRespond() ?: return@get
+        val userId =
+            call.userIdOrNull(userRepository)
+                ?: return@get call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
+
+        when (val result = supportService.getMyTicket(ticketId = ticketId, userId = userId)) {
+            is SupportServiceResult.Success ->
+                call.respond(HttpStatusCode.OK, result.value.toResponse())
+
+            is SupportServiceResult.Failure ->
+                when (result.error) {
+                    SupportServiceError.TicketNotFound -> {
+                        logger.info("support.ticket.my.detail not_found ticket_id={}", ticketId)
+                        call.respondError(HttpStatusCode.NotFound, ErrorCodes.support_ticket_not_found)
+                    }
+
+                    else -> {
+                        logger.warn("support.ticket.my.detail internal_error ticket_id={}", ticketId)
+                        call.respondError(HttpStatusCode.InternalServerError, ErrorCodes.internal_error)
+                    }
+                }
+        }
+    }
+
+    post("/tickets/{id}/messages") {
+        if (!call.hasGuestAcceptance(publishedCabinet)) return@post
+        val ticketId = call.parameters["id"]?.toLongOrNull()
+        if (ticketId == null || ticketId <= 0) {
+            logger.warn("support.ticket.message validation_error ticket_id={}", call.parameters["id"])
+            return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
+        }
+
+        val request =
+            receiveSupportRequestOrNull { call.receive<AddMessageRequest>() } ?: run {
+                logger.warn("support.ticket.message invalid_json ticket_id={}", ticketId)
+                return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.invalid_json)
+            }
+
+        val text = normalizeText(request.text)
+        if (text == null) {
+            logger.warn("support.ticket.message validation_error ticket_id={}", ticketId)
+            return@post call.respondError(HttpStatusCode.BadRequest, ErrorCodes.validation_error)
+        }
+
+        val userId =
+            call.userIdOrNull(userRepository)
+                ?: return@post call.respondError(HttpStatusCode.Forbidden, ErrorCodes.forbidden)
+
+        when (
+            val result =
+                call.withSupportGuestCommand(publishedCabinet != null) {
+                    supportService.addGuestMessage(
+                        ticketId = ticketId,
+                        userId = userId,
+                        text = text,
+                        attachments = request.attachments,
+                    )
+                } ?: return@post
+        ) {
+            is SupportServiceResult.Success -> {
+                val message = result.value
+                call.respond(
+                    HttpStatusCode.OK,
+                    message.toResponse(),
+                )
+            }
+
+            is SupportServiceResult.Failure -> {
+                if (publishedCabinet != null && result.error == SupportServiceError.TicketForbidden) {
+                    return@post call.respondError(HttpStatusCode.NotFound, ErrorCodes.support_ticket_not_found)
+                }
+                val (status, code) = mapSupportError(result.error)
+                call.respondError(status, code)
+            }
+        }
+    }
+}

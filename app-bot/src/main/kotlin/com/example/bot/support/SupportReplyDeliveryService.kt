@@ -46,6 +46,7 @@ class SupportReplyDeliveryServiceImpl(
     private val sendTimeout: Duration = DEFAULT_SEND_TIMEOUT,
     private val cancellationCleanupTimeout: Duration = DEFAULT_CANCELLATION_CLEANUP_TIMEOUT,
     private val publishedGuestAppUrl: String? = null,
+    private val fromClub: (suspend (String, Long, Long, String) -> Boolean?)? = null,
 ) : SupportReplyDeliveryService {
     init {
         require(sendTimeout.toMillis() > 0L)
@@ -82,6 +83,7 @@ class SupportReplyDeliveryServiceImpl(
                     failureCode = SupportReplyDeliveryFailureCode.RECIPIENT_UNAVAILABLE,
                     outcome = SupportReplyDeliveryOutcome.Failed,
                 )
+            delivery.botEntry != null -> deliverFromClub(delivery, recipientTelegramUserId)
             !telegramGateway.isConfigured ->
                 finalizeResult(
                     deliveryId = delivery.id,
@@ -90,6 +92,65 @@ class SupportReplyDeliveryServiceImpl(
                     outcome = SupportReplyDeliveryOutcome.Failed,
                 )
             else -> deliverTelegramAttempt(delivery, recipientTelegramUserId)
+        }
+    }
+
+    private suspend fun sendFromClub(
+        entry: String,
+        club: Long,
+        chat: Long,
+        text: String,
+    ): Boolean? {
+        val send = fromClub ?: return false
+        return retryClubReply { send(entry, club, chat, text) }
+    }
+
+    private suspend fun deliverFromClub(
+        delivery: ClaimedSupportReplyDelivery,
+        chat: Long,
+    ): SupportReplyDeliveryOutcome {
+        val result =
+            try {
+                sendFromClub(
+                    checkNotNull(delivery.botEntry),
+                    delivery.clubId,
+                    chat,
+                    buildSupportReplyMessage(null, delivery.persistedReplyText),
+                )
+            } catch (_: com.example.bot.telegram.managed.ClubBotRetry) {
+                return finalizeResult(
+                    delivery.id,
+                    SupportReplyDeliveryStatus.FAILED,
+                    SupportReplyDeliveryFailureCode.CLIENT_UNAVAILABLE,
+                    SupportReplyDeliveryOutcome.Failed,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+        return when (result) {
+            true ->
+                finalizeResult(
+                    delivery.id,
+                    SupportReplyDeliveryStatus.DELIVERED,
+                    null,
+                    SupportReplyDeliveryOutcome.Delivered,
+                )
+            false ->
+                finalizeResult(
+                    delivery.id,
+                    SupportReplyDeliveryStatus.FAILED,
+                    SupportReplyDeliveryFailureCode.CLIENT_UNAVAILABLE,
+                    SupportReplyDeliveryOutcome.Failed,
+                )
+            null ->
+                finalizeResult(
+                    delivery.id,
+                    SupportReplyDeliveryStatus.UNCONFIRMED,
+                    SupportReplyDeliveryFailureCode.TIMEOUT,
+                    SupportReplyDeliveryOutcome.Unconfirmed,
+                )
         }
     }
 
@@ -258,4 +319,24 @@ private fun buildSupportRatingKeyboard(ticketId: Long): InlineKeyboardMarkup? {
             InlineKeyboardButton("👎").callbackData(down),
         ),
     )
+}
+
+private const val CLUB_ATTEMPTS = 3
+
+/** The delivery has already been claimed. An unknown result must leave this loop without another send. */
+internal suspend fun retryClubReply(
+    wait: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it * 1000) },
+    send: suspend () -> Boolean?,
+): Boolean? {
+    var budget = 60L
+    repeat(CLUB_ATTEMPTS) { attempt ->
+        try {
+            return send()
+        } catch (temporary: com.example.bot.telegram.managed.ClubBotRetry) {
+            if (attempt + 1 == CLUB_ATTEMPTS || temporary.seconds !in 1..budget) throw temporary
+            budget -= temporary.seconds
+            wait(temporary.seconds)
+        }
+    }
+    error("unreachable")
 }

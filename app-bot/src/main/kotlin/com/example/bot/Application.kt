@@ -509,6 +509,29 @@ fun Application.module() {
         configuredOwnerId = config.bot.ownerId,
         botUsername = config.bot.username,
     )
+    com.example.bot.telegram.managed.installClubBots(
+        this,
+        checkNotNull(DataSourceHolder.dataSource),
+        clientConnection,
+        {
+            config.bot.token
+                .substringBefore(':')
+                .toLong()
+        },
+        appClock,
+        guestPublication,
+        guestCabinet,
+        guestAuthority,
+        guestClubNews,
+        GuestMusicRepository(
+            checkNotNull(DataSourceHolder.dataSource),
+            guestClubId,
+            guestAuthority,
+            appClock,
+            publication = guestPublication,
+        ),
+        musicAssetsRepository,
+    )
     installNightConciergeManagedPilot(
         checkNotNull(DataSourceHolder.dataSource),
         clientConnection,
@@ -675,6 +698,10 @@ fun Application.module() {
                         clubsRepository = clubsRepository,
                         telegramGateway = telegramGateway,
                         publishedGuestAppUrl = config.miniAppUrl,
+                        fromClub = { entry, club, chat, text ->
+                            val service = attributes.getOrNull(com.example.bot.routes.ClubBotDelivery)
+                            if (service == null) false else service.supportReply(entry, club, chat, text)
+                        },
                     ),
                 opsPublisher = opsNotificationService,
                 botTokenProvider = { config.bot.token },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Disc3, Heart, Play } from 'lucide-react';
-import { guestApi, guestError } from './guest-api';
+import { guestApi, guestError, guestUrl } from './guest-api';
 import { GuestMusicPlayer } from './GuestMusicPlayer';
 import './GuestMusic.css';
 
@@ -29,7 +29,7 @@ function useMusicBlob(url: string | undefined, credential: string) {
     let objectUrl: string | undefined;
     set({ key: url, credential });
     async function load(path: string) {
-      const response = await fetch(path, { headers: { 'X-Telegram-Init-Data': credential }, signal: controller.signal });
+      const response = await fetch(guestUrl(path), { headers: { 'X-Telegram-Init-Data': credential }, signal: controller.signal });
       if (!response.ok) throw new Error(String(response.status));
       const blob = await response.blob();
       if (controller.signal.aborted) return;

@@ -146,6 +146,11 @@ internal class GuestCheckout(
             minimum,
             deposit.snapshot().toString(),
         )
+        val origin = guest.session.actor.connectionKey
+        if (origin != "platform") {
+            val entry = runCatching { UUID.fromString(origin) }.getOrNull() ?: fail("not_found")
+            sql.update("INSERT INTO club_bot_booking_origins VALUES (?,?)", id, entry)
+        }
         check(sql.update("DELETE FROM booking_holds WHERE id=? AND holder_user_id=?", request.holdId, userId) == 1)
         record(receipt, id)
         guest.deadline = minOf(hold.instant("expires_at"), night.cutoffAt)

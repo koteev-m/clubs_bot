@@ -76,6 +76,7 @@ class SupportRepository(
         attachments: String?,
     ): TicketWithMessage {
         val key = currentSupportGuestKey()
+        val origin = kotlinx.coroutines.currentCoroutineContext()[SupportGuestCommand]?.botEntry
         return newSuspendedTransaction(
             context = Dispatchers.IO,
             db = db,
@@ -114,6 +115,7 @@ class SupportRepository(
             val ticketId =
                 TicketsTable.insert {
                     it[TicketsTable.clubId] = clubId
+                    if (origin != null) it[TicketsTable.botEntry] = UUID.fromString(origin)
                     it[TicketsTable.userId] = userId
                     it[TicketsTable.bookingId] = bookingId
                     it[TicketsTable.listEntryId] = listEntryId

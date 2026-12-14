@@ -301,7 +301,8 @@ export function GuestSession({
   showcase?: ShowcaseMedia;
 }) {
   const webApp = useTelegram();
-  const storageKey = `clubs.guest.${home.clubId}.${home.guestId}`;
+  const namespace = window.location.pathname.startsWith('/club-bot/') ? window.location.pathname + '.' : '';
+  const storageKey = `clubs.guest.${namespace}${home.clubId}.${home.guestId}`;
   const draftKey = storageKey + '.checkout';
   const [draft, setDraft] = useState(() => loadDraft(draftKey));
   const [route, setRoute] = useState(() => initialRoute(first, explicitRoute));
@@ -759,7 +760,7 @@ export function GuestSession({
     </section>}
     <nav className="gc-nav" aria-label="Разделы гостевого кабинета">
       <button aria-current={homeTab ? 'page' : undefined} onClick={() => go('home')}><HomeIcon />Главная</button>
-      <button aria-current={['bookings', 'b', 'confirmed'].includes(page) ? 'page' : undefined} onClick={() => go('bookings')}><CalendarDays />Мои брони</button>
+      {home.bookingShortcut !== false && <button aria-current={['bookings', 'b', 'confirmed'].includes(page) ? 'page' : undefined} onClick={() => go('bookings')}><CalendarDays />Мои брони</button>}
       <button aria-current={['music', 'm', 'playlists', 'pl'].includes(page) ? 'page' : undefined} onClick={() => go('music')}><Music2 />Музыка</button>
       <button aria-current={['profile', 'visits', 'loyalty', 'news'].includes(page) ? 'page' : undefined} onClick={() => go('profile')}><UserRound />Профиль</button>
     </nav>
