@@ -6,11 +6,13 @@ import com.example.bot.data.client.onboarding.GuestBookingDeliveryStatus.QUEUED
 import com.example.bot.data.client.onboarding.GuestBookingDeliveryStatus.SENT
 import com.example.bot.data.client.onboarding.GuestBookingDeliveryStatus.SUPERSEDED
 import com.example.bot.data.client.onboarding.GuestBookingDeliveryStatus.UNKNOWN
+import com.example.bot.data.client.onboarding.GuestBookingDispatch
 import com.example.bot.data.client.onboarding.GuestBookingNotice
 import com.example.bot.data.client.onboarding.GuestBookingNoticeDetails
 import com.example.bot.data.client.onboarding.GuestBookingNoticeKind
 import com.example.bot.data.client.onboarding.GuestBookingNoticeQueue
 import com.example.bot.data.client.onboarding.GuestPublication
+import com.example.bot.data.client.onboarding.MAX_GUEST_NOTICE_ATTEMPTS
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.engine.cio.endpoint
@@ -55,21 +57,53 @@ internal class GuestBookingNoticeDelivery(
     private val botName: String,
     private val clock: Clock,
     private val telegram: suspend (JsonObject) -> TelegramBookingReply,
+    private val branded: suspend (
+        String,
+        Long,
+        JsonObject,
+        GuestBookingDispatch,
+    ) -> TelegramBookingReply? = { _, _, _, _ -> null },
 ) {
     suspend fun runOnce(): Boolean {
         val notice = queue.claim(enabledFrom) ?: return false
-        val details = queue.details(notice)
         val outcome =
-            when {
-                details == null -> Delivery(SUPERSEDED, "BOOKING_CHANGED")
-                notice.club !in publication.clubIds ||
-                    !publication.allowsClient(details.client) ||
-                    publication.allowedTelegramIds?.contains(details.chat) == false ->
-                    Delivery(SUPERSEDED, "NOT_PUBLISHED")
-                else -> send(notice, details)
+            try {
+                deliver(notice)
+            } catch (cancelled: CancellationException) {
+                // Lease recovery can reclaim PREPARING. A stranded SENDING must remain unknown.
+                throw cancelled
+            } catch (temporary: com.example.bot.telegram.managed.ClubBotRetry) {
+                retry(notice, temporary.seconds, "BOT_CHECK_TEMPORARY")
+            } catch (_: Exception) {
+                // Only a still-owned PREPARING may spend this retry. The DB resolves ambiguous commits.
+                retry(notice, notice.attempts * RETRY_STEP_SECONDS, "PREPARATION_FAILED")
             }
-        if (outcome != null) queue.finish(notice, outcome.status, outcome.code, outcome.retryAt, outcome.messageId)
+        if (outcome != null) finish(notice, outcome)
         return true
+    }
+
+    private suspend fun finish(
+        notice: GuestBookingNotice,
+        outcome: Delivery,
+    ) {
+        // Do not reclassify a failed write of the result as a fresh attempt.
+        if (outcome.hasReply) {
+            queue.finishAfterReply(notice, outcome.status, outcome.code, outcome.retryAt, outcome.messageId)
+        } else {
+            queue.finishWithoutReply(notice, outcome.status, outcome.code, outcome.retryAt)
+        }
+    }
+
+    private suspend fun deliver(notice: GuestBookingNotice): Delivery? {
+        val details = queue.prepare(notice)
+        return when {
+            details == null -> Delivery(SUPERSEDED, "BOOKING_CHANGED")
+            notice.club !in publication.clubIds ||
+                !publication.allowsClient(details.client) ||
+                publication.allowedTelegramIds?.contains(details.chat) == false ->
+                Delivery(SUPERSEDED, "NOT_PUBLISHED")
+            else -> send(notice, details)
+        }
     }
 
     private suspend fun send(
@@ -82,20 +116,26 @@ internal class GuestBookingNoticeDelivery(
             } catch (_: DateTimeException) {
                 return Delivery(FAILED, "INVALID_BOOKING_DETAILS")
             }
-        return if (queue.begin(notice)) {
-            try {
-                val reply = telegram(request)
-                classify(notice, reply.status, Json.parseToJsonElement(reply.body) as? JsonObject)
-            } catch (cancelled: CancellationException) {
-                // The lease recovery marks this attempt UNKNOWN. A lost response is never retried blindly.
-                throw cancelled
-            } catch (_: Exception) {
-                Delivery(UNKNOWN, "NO_CONFIRMED_RESPONSE")
+        val origin = details.origin
+        return when {
+            origin != null -> {
+                val dispatch = GuestBookingDispatch(notice, details)
+                response(notice, branded(origin, notice.club, request, dispatch))
             }
-        } else {
-            null
+            queue.begin(notice, details) -> response(notice, telegram(request))
+            else -> null
         }
     }
+
+    private fun response(
+        notice: GuestBookingNotice,
+        reply: TelegramBookingReply?,
+    ): Delivery =
+        if (reply == null) {
+            Delivery(SUPERSEDED, "BOT_INACTIVE")
+        } else {
+            classify(notice, reply.status, Json.parseToJsonElement(reply.body) as? JsonObject).copy(hasReply = true)
+        }
 
     private fun classify(
         notice: GuestBookingNotice,
@@ -123,7 +163,7 @@ internal class GuestBookingNoticeDelivery(
         seconds: Long,
         outcome: String,
     ): Delivery =
-        if (notice.attempts >= MAX_ATTEMPTS || seconds > MAX_RETRY_SECONDS) {
+        if (notice.attempts >= MAX_GUEST_NOTICE_ATTEMPTS || seconds > MAX_RETRY_SECONDS) {
             Delivery(FAILED, "RETRY_LIMIT")
         } else {
             Delivery(QUEUED, outcome, retryAt = clock.instant().plusSeconds(seconds))
@@ -166,6 +206,7 @@ internal class GuestBookingNoticeDelivery(
         val code: String,
         val retryAt: Instant? = null,
         val messageId: Int? = null,
+        val hasReply: Boolean = false,
     )
 }
 
@@ -194,6 +235,9 @@ internal fun Application.installGuestBookingNoticeDelivery(
             bot,
             clock,
             telegramGuestBookingTransport(client, "https://api.telegram.org/bot$token/sendMessage"),
+            branded = { entry, club, request, dispatch ->
+                attributes.getOrNull(com.example.bot.routes.ClubBotDelivery)?.booking(entry, club, request, dispatch)
+            },
         )
     monitor.subscribe(ApplicationStarted) {
         launch {
@@ -278,7 +322,6 @@ private val WHEN = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm")
 internal val TELEGRAM_SUCCESS = 200..299
 internal val TELEGRAM_SERVER_ERRORS = 500..599
 internal const val TOO_MANY_REQUESTS = 429
-private const val MAX_ATTEMPTS = 4
 internal const val RETRY_STEP_SECONDS = 15L
 private const val MAX_RETRY_SECONDS = 86_400L
 internal const val DEFAULT_RATE_LIMIT_SECONDS = 30L

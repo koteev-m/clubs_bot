@@ -416,13 +416,13 @@ private fun replyOutcome(
         PilotTelegramResponse.Unknown -> "UNKNOWN"
     }
 
-private data class ProfileMethod(
+internal data class ProfileMethod(
     val setter: String,
     val getter: String,
     val value: String,
 )
 
-private val SETTING_METHODS =
+internal val SETTING_METHODS =
     mapOf(
         PilotField.NAME to ProfileMethod("setMyName", "getMyName", "name"),
         PilotField.SHORT_DESCRIPTION to

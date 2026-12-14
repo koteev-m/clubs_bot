@@ -86,9 +86,15 @@ open class ManagedBotPilotRoutesTest : ManagedClubBotPreviewFixture() {
             )
             assertEquals("0", source.scalar("SELECT COUNT(*) FROM managed_bot_pilot_controls"))
             assertEquals(before, tables.associateWith { source.scalar("SELECT COUNT(*) FROM $it") })
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "116"))
+            val prior = tables + listOf("managed_bot_pilot_intents", "managed_bot_pilot_controls")
+            val counts = prior.associateWith { source.scalar("SELECT COUNT(*) FROM $it") }
             assertEquals(1, migrateBookingRulesFixture(source, dialect))
+            assertEquals(counts, prior.associateWith { source.scalar("SELECT COUNT(*) FROM $it") })
+            assertEquals("0", source.scalar("SELECT COUNT(*) FROM club_bot_controls"))
+            assertEquals("0", source.scalar("SELECT COUNT(*) FROM club_bot_installations"))
             assertEquals(
-                "116",
+                "117",
                 source.scalar("SELECT version FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1"),
             )
             assertEquals(0, migrateBookingRulesFixture(source, dialect))

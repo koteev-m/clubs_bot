@@ -21,11 +21,14 @@ import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
+import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.DateTimeException
 import java.time.Instant
 import java.util.UUID
@@ -41,102 +44,7 @@ fun Application.guestCabinetRoutes(
         route(GUEST_API) {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = botTokenProvider)
-            get("/entry") {
-                call.guestReply {
-                    val network = request.queryParameters["network"]?.let(::guestId)
-                    respond(repository.entry(guestActor(), network))
-                }
-            }
-            get {
-                call.guestReply {
-                    val club = request.queryParameters["club"]?.let(::guestId)
-                    respond(repository.home(guestActor(), club))
-                }
-            }
-            route("/clubs/{club}") {
-                guestPhotoReportEndpoints(repository.photoReports)
-                get("/showcase/{scope}/{asset}/{variant}") {
-                    call.guestReply {
-                        val scope = parameters["scope"].takeUnless { it == "0" }?.let(::guestId)
-                        val image =
-                            repository.showcase.image(
-                                guestActor(),
-                                ShowcaseScope(guestClub(), scope),
-                                showcaseRouteKey(parameters["asset"]),
-                                showcaseRouteVariant(parameters["variant"]),
-                            )
-                        respondShowcaseImage(image)
-                    }
-                }
-
-                get("/visits") {
-                    call.guestReply {
-                        val before = request.queryParameters["before"]?.let(::guestId)
-                        respond(repository.visits(guestActor(), guestClub(), before))
-                    }
-                }
-                get("/loyalty") {
-                    call.guestReply { respond(repository.loyalty(guestActor(), guestClub())) }
-                }
-                get("/nights/{night}") {
-                    call.guestReply {
-                        respond(
-                            repository.floor(guestActor(), guestClub(), guestId(parameters["night"])),
-                        )
-                    }
-                }
-                get("/halls/{hall}/plan") {
-                    call.guestReply {
-                        val digest =
-                            request.queryParameters["sha256"]?.takeIf(PLAN_DIGEST::matches)
-                                ?: throw OnboardingFailure("validation_error")
-                        val plan =
-                            repository.plan(
-                                guestActor(),
-                                guestClub(),
-                                guestId(parameters["hall"]),
-                                guestId(request.queryParameters["revision"]),
-                                digest,
-                            )
-                        response.headers.append("X-Content-Type-Options", "nosniff")
-                        respondBytes(plan.bytes, ContentType.parse(plan.contentType))
-                    }
-                }
-                post("/holds") {
-                    call.guestReply {
-                        val body = guestBody<GuestHoldRequest>()
-                        respond(
-                            repository.hold(
-                                guestActor(),
-                                guestClub(),
-                                guestId(body.nightId),
-                                guestId(body.tableId),
-                                guestKey(),
-                            ),
-                        )
-                    }
-                }
-                post("/holds/{hold}/release") {
-                    call.guestReply {
-                        repository.release(guestActor(), guestClub(), guestUuid(parameters["hold"]))
-                        respond(HttpStatusCode.NoContent)
-                    }
-                }
-                get("/booking-result") {
-                    call.guestReply { respond(repository.confirmed(guestActor(), guestClub(), guestKey())) }
-                }
-                post("/bookings") {
-                    call.guestReply {
-                        val body = guestBody<GuestConfirmRequest>()
-                        respond(repository.confirm(guestActor(), guestClub(), body.toConfirmation(), guestKey()))
-                    }
-                }
-                post("/bookings/{booking}/cancel") {
-                    call.guestReply {
-                        respond(repository.cancel(guestActor(), guestClub(), guestUuid(parameters["booking"])))
-                    }
-                }
-            }
+            guestCabinetEndpoints(repository)
         }
     }
 }
@@ -146,7 +54,7 @@ internal fun ApplicationCall.guestActor(): OnboardingActor {
     val displayName = listOfNotNull(user.firstName, user.lastName).joinToString(" ").ifBlank { null }
     return OnboardingActor(
         user.id,
-        "platform",
+        attributes.getOrNull(BrandedEntry) ?: "platform",
         displayName = displayName,
         username = user.username,
         managerAuthenticatedAt = user.authenticatedAt,
@@ -221,3 +129,116 @@ private data class GuestConfirmRequest(
 private val POSITIVE_ID = Regex("[1-9][0-9]{0,18}")
 private val CANONICAL_UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private val PLAN_DIGEST = Regex("[0-9a-f]{64}")
+
+internal fun Route.guestCabinetEndpoints(repository: GuestCabinetRepository) {
+    get("/entry") {
+        call.guestReply {
+            val network = request.queryParameters["network"]?.let(::guestId)
+            val bound = attributes.getOrNull(BrandedClub)
+            respond(repository.entry(guestActor(), network, bound))
+        }
+    }
+    get {
+        call.guestReply {
+            val club = request.queryParameters["club"]?.let(::guestId)
+            val actor = guestActor()
+            val home = repository.home(actor, attributes.getOrNull(BrandedClub) ?: club)
+            val entry = attributes.getOrNull(BrandedEntry)
+            if (entry == null) {
+                respond(home)
+            } else {
+                application.attributes[ClubBotAccess].recordVisit(
+                    entry,
+                    actor.telegramUserId,
+                    request.headers["X-Club-Visit"],
+                    actor.managerAuthenticatedAt?.epochSecond,
+                )
+                respond(JsonObject(home + ("bookingShortcut" to JsonPrimitive(attributes[BrandedMenu]))))
+            }
+        }
+    }
+    route("/clubs/{club}") {
+        guestPhotoReportEndpoints(repository.photoReports)
+        get("/showcase/{scope}/{asset}/{variant}") {
+            call.guestReply {
+                val scope = parameters["scope"].takeUnless { it == "0" }?.let(::guestId)
+                val image =
+                    repository.showcase.image(
+                        guestActor(),
+                        ShowcaseScope(guestClub(), scope),
+                        showcaseRouteKey(parameters["asset"]),
+                        showcaseRouteVariant(parameters["variant"]),
+                    )
+                respondShowcaseImage(image)
+            }
+        }
+
+        get("/visits") {
+            call.guestReply {
+                val before = request.queryParameters["before"]?.let(::guestId)
+                respond(repository.visits(guestActor(), guestClub(), before))
+            }
+        }
+        get("/loyalty") {
+            call.guestReply { respond(repository.loyalty(guestActor(), guestClub())) }
+        }
+        get("/nights/{night}") {
+            call.guestReply {
+                respond(
+                    repository.floor(guestActor(), guestClub(), guestId(parameters["night"])),
+                )
+            }
+        }
+        get("/halls/{hall}/plan") {
+            call.guestReply {
+                val digest =
+                    request.queryParameters["sha256"]?.takeIf(PLAN_DIGEST::matches)
+                        ?: throw OnboardingFailure("validation_error")
+                val plan =
+                    repository.plan(
+                        guestActor(),
+                        guestClub(),
+                        guestId(parameters["hall"]),
+                        guestId(request.queryParameters["revision"]),
+                        digest,
+                    )
+                response.headers.append("X-Content-Type-Options", "nosniff")
+                respondBytes(plan.bytes, ContentType.parse(plan.contentType))
+            }
+        }
+        post("/holds") {
+            call.guestReply {
+                val body = guestBody<GuestHoldRequest>()
+                respond(
+                    repository.hold(
+                        guestActor(),
+                        guestClub(),
+                        guestId(body.nightId),
+                        guestId(body.tableId),
+                        guestKey(),
+                    ),
+                )
+            }
+        }
+        post("/holds/{hold}/release") {
+            call.guestReply {
+                repository.release(guestActor(), guestClub(), guestUuid(parameters["hold"]))
+                respond(HttpStatusCode.NoContent)
+            }
+        }
+        get("/booking-result") {
+            call.guestReply { respond(repository.confirmed(guestActor(), guestClub(), guestKey())) }
+        }
+        post("/bookings") {
+            call.guestReply {
+                val body = guestBody<GuestConfirmRequest>()
+                respond(repository.confirm(guestActor(), guestClub(), body.toConfirmation(), guestKey()))
+            }
+        }
+        post("/bookings/{booking}/cancel") {
+            call.guestReply {
+                respond(repository.cancel(guestActor(), guestClub(), guestUuid(parameters["booking"])))
+            }
+        }
+    }
+}

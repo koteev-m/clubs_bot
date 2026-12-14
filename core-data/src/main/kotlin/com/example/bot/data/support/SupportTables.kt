@@ -4,6 +4,7 @@ import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.javatime.timestampWithTimeZone
 
 object TicketsTable : Table("tickets") {
+    val botEntry = uuid("club_bot_entry").nullable()
     val id = long("id").autoIncrement()
     val clubId = long("club_id")
     val userId = long("user_id")

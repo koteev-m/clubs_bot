@@ -32,6 +32,8 @@ import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -51,11 +53,199 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-open class ManagedBotProvisioningRoutesTest : ManagedClubBotPreviewFixture() {
+internal open class ManagedBotProvisioningFixture : ManagedClubBotPreviewFixture() {
     private var pilotAuthentication: Instant? = null
 
     override fun signingInstant(): Instant = pilotAuthentication ?: super.signingInstant()
 
+    protected fun JsonObject.setting(field: String) =
+        checkNotNull(this["settings"]).jsonArray.map { it.jsonObject }.single { it.string("field") == field }
+
+    protected suspend fun ApplicationTestBuilder.uploadAvatar(
+        path: String,
+        bytes: ByteArray,
+        mime: String = "image/png",
+    ) = client.post(path) {
+        header("X-Telegram-Init-Data", signed(RECIPIENT))
+        header(
+            "Idempotency-Key",
+            java.util.UUID
+                .randomUUID()
+                .toString(),
+        )
+        setBody(
+            MultiPartFormDataContent(
+                formData {
+                    append(
+                        "file",
+                        bytes,
+                        Headers.build {
+                            append(HttpHeaders.ContentType, mime)
+                            append(HttpHeaders.ContentDisposition, "filename=avatar.png")
+                        },
+                    )
+                },
+            ),
+        )
+    }
+
+    protected suspend fun ApplicationTestBuilder.grant(
+        source: DataSource,
+        target: PilotTarget,
+        user: Long,
+        permission: String,
+        version: String,
+        enabled: Boolean = true,
+    ) {
+        val assignment =
+            source.scalar(
+                "SELECT a.id FROM client_role_assignments a JOIN users u ON u.id=a.user_id " +
+                    "WHERE u.telegram_user_id=$user AND a.club_id=${target.club}",
+            )
+        val revision = source.scalar("SELECT version FROM client_role_assignments WHERE id='$assignment'")
+        val payload =
+            confirmedBody(
+                "version" to version,
+                "assignmentId" to assignment,
+                "assignmentVersion" to revision,
+                "permission" to permission,
+            )
+        ok(
+            "${target.connection}/grants",
+            RECIPIENT,
+            JsonObject(payload + ("enabled" to JsonPrimitive(enabled))),
+            key = "grant_revision_$version",
+        )
+    }
+
+    protected fun withProvisioning(
+        source: DataSource,
+        club: String,
+        clock: PilotClock,
+        emulator: EmulatedPilot,
+        test: suspend ApplicationTestBuilder.() -> Unit,
+    ) = testApplication {
+        application {
+            install(ContentNegotiation) { json() }
+            installJsonErrorPages()
+            val platform = TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN }
+            installClientContextAuth(platform, includePlatformOnboarding = false)
+            val scope = ManagedBotPilotScope(MANAGER_BOT, PRIMARY_BOT, club.toLong(), RECIPIENT)
+            val pilot = ManagedBotPilot(source, scope, clock)
+            managedBotPilotRoutes(
+                platform,
+                pilot,
+                ManagedTelegramIdentity {
+                    "observed_clubs_bot"
+                },
+                emulator.managerSecret,
+                "pilot_manager_bot",
+            )
+            val service = ManagedBotProvisioning(source, scope, setOf(FOREIGN), clock)
+            val transport = PilotProvisioningTransport(service, emulator, emulator, "https://pilot.example.test", clock)
+            managedBotProvisioningRoutes(platform, service, transport) { PilotOwnerProof(it, clock.instant()) }
+        }
+        pilotAuthentication = clock.initial
+        try {
+            test()
+        } finally {
+            pilotAuthentication = null
+        }
+    }
+
+    protected suspend fun ApplicationTestBuilder.bind(
+        club: String,
+        clock: PilotClock,
+    ): PilotTarget {
+        val target = target(club)
+        val id = ok("${target.base}/begin", RECIPIENT, empty).string("intent")
+        manager(start(901, RECIPIENT, clock.now, id))
+        clock.advance(2)
+        manager(created(903, RECIPIENT, FIRST_BOT, clock.now))
+        manager(observed(902, RECIPIENT, FIRST_BOT))
+        val version = ok(target.base, RECIPIENT).string("version")
+        ok(
+            "${target.base}/confirm",
+            RECIPIENT,
+            confirmed(
+                obj(
+                    "intent" to id,
+                    "version" to version,
+                    "botId" to "$FIRST_BOT",
+                ),
+            ),
+        )
+        return PilotTarget(club, id, FIRST_BOT)
+    }
+
+    protected suspend fun ApplicationTestBuilder.target(club: String): PilotTarget {
+        val target = PilotTarget(club, "", FIRST_BOT)
+        return target.copy(
+            intent = ok(target.base, RECIPIENT)["intent"]?.let { (it as JsonPrimitive).content }.orEmpty(),
+        )
+    }
+
+    protected suspend fun ApplicationTestBuilder.manager(update: JsonObject) =
+        client.post("/telegram/managed-bot-pilot") {
+            header("X-Telegram-Bot-Api-Secret-Token", EmulatedPilot.MANAGER_SECRET)
+            setBody(update.toString())
+        }
+
+    protected suspend fun ApplicationTestBuilder.sendCommand(
+        target: PilotTarget,
+        action: String,
+        version: String,
+    ) = requestAs(
+        "${target.connection}/command",
+        RECIPIENT,
+        confirmedBody("action" to action, "version" to version),
+        key = "command_${action}_$version",
+    )
+
+    protected suspend fun ApplicationTestBuilder.command(
+        target: PilotTarget,
+        action: String,
+        version: String,
+    ): JsonObject {
+        val result = sendCommand(target, action, version)
+        assertEquals(HttpStatusCode.OK, result.status, result.bodyAsText())
+        return Json.parseToJsonElement(result.bodyAsText()).jsonObject
+    }
+
+    protected suspend fun ApplicationTestBuilder.guest(
+        epoch: PilotEndpoint,
+        user: Long,
+        clock: PilotClock,
+        token: String = epoch.secret.token,
+        suffix: String = "",
+    ) = client.get(epoch.guest + suffix) {
+        val data =
+            WebAppInitDataTestHelper.createInitData(
+                token,
+                mapOf(
+                    "user" to WebAppInitDataTestHelper.encodeUser(user),
+                    "auth_date" to clock.now.epochSecond.toString(),
+                ),
+            )
+        header("X-Telegram-Init-Data", data)
+    }
+
+    protected suspend fun ApplicationTestBuilder.child(
+        epoch: PilotEndpoint,
+        clock: PilotClock,
+        event: Long,
+        user: Long,
+    ) = client
+        .post(epoch.webhook) {
+            header("X-Telegram-Bot-Api-Secret-Token", epoch.secret.webhookSecret)
+            setBody(message(event, user, clock.now, true, "text", JsonPrimitive("/start")).toString())
+        }.status
+
+    protected fun confirmedBody(vararg fields: Pair<String, String>) =
+        JsonObject(obj(*fields) + ("confirmed" to JsonPrimitive(true)))
+}
+
+internal open class ManagedBotProvisioningRoutesTest : ManagedBotProvisioningFixture() {
     @Test
     fun `closed pilot reconciles a lost webhook receipt and requires signed entry and actual reply`() =
         database { source ->
@@ -330,203 +520,300 @@ open class ManagedBotProvisioningRoutesTest : ManagedClubBotPreviewFixture() {
                 assertEquals(HttpStatusCode.NotFound, child(target.epoch(1), clock, 402, FOREIGN))
             }
         }
+}
 
-    private fun JsonObject.setting(field: String) =
-        checkNotNull(this["settings"]).jsonArray.map { it.jsonObject }.single { it.string("field") == field }
+internal open class ManagedBotProvisioningHandoverTest : ManagedBotProvisioningFixture() {
+    @Test
+    fun `quiesced V116 handover blocks the old handler drains pending updates and resumes only in check`() =
+        handover(false)
 
-    private suspend fun ApplicationTestBuilder.uploadAvatar(
-        path: String,
-        bytes: ByteArray,
-        mime: String = "image/png",
-    ) = client.post(path) {
-        header("X-Telegram-Init-Data", signed(RECIPIENT))
-        header(
-            "Idempotency-Key",
-            java.util.UUID
-                .randomUUID()
-                .toString(),
-        )
-        setBody(
-            MultiPartFormDataContent(
-                formData {
-                    append(
-                        "file",
-                        bytes,
-                        Headers.build {
-                            append(HttpHeaders.ContentType, mime)
-                            append(HttpHeaders.ContentDisposition, "filename=avatar.png")
-                        },
+    @Test
+    fun `same V116 bot observed before binding preserves its exact webhook through recovery`() = handover(true)
+
+    @Test
+    fun `first transfer racing the legacy bind cannot leave the former owner preparing`() =
+        handover(rediscovered = false, conflict = true)
+
+    private fun handover(
+        rediscovered: Boolean,
+        conflict: Boolean = false,
+    ) = databaseAt("116") { source ->
+        val club = prepare(source).club
+        val clock = PilotClock()
+        val pilot = EmulatedPilot(MANAGER_BOT, RECIPIENT, FOREIGN)
+        lateinit var old: PilotTarget
+        withProvisioning(source, club, clock, pilot) {
+            old = bind(club, clock)
+            val epoch = old.epoch(1)
+            command(old, "START", "0")
+            clock.advance(2)
+            ok("${old.connection}/webhook", RECIPIENT, empty)
+            assertEquals(HttpStatusCode.OK, guest(epoch, FOREIGN, clock).status)
+            pilot.loseReply = true
+            child(epoch, clock, 300, FOREIGN)
+            pilot.loseReply = false
+            child(epoch, clock, 301, FOREIGN)
+            command(old, "FINISH", "1")
+            assertEquals("CONNECTED", ok(old.connection, RECIPIENT).string("status"))
+            grant(source, old, SECOND_MANAGER, "LINK", "2")
+        }
+        // The first Ktor host is stopped before migration. No old worker can claim another message.
+        val tables =
+            listOf(
+                "client_role_assignments",
+                "client_business_owners",
+                "managed_bot_pilot_intents",
+                "managed_bot_pilot_updates",
+                "managed_bot_pilot_connections",
+                "managed_bot_pilot_delivery",
+                "managed_bot_pilot_controls",
+            )
+
+        fun snapshot() = tables.associateWith { source.scalar("SELECT COUNT(*) FROM $it") }
+        val before = snapshot()
+        val dialect =
+            if (source.connection.use { it.metaData.databaseProductName } ==
+                "PostgreSQL"
+            ) {
+                "postgresql"
+            } else {
+                "h2"
+            }
+        assertEquals(1, migrateBookingRulesFixture(source, dialect))
+        assertEquals(0, migrateBookingRulesFixture(source, dialect))
+        assertEquals(before, snapshot())
+        val endpoint = old.epoch(1)
+        val hook = pilot.installedHook()
+        assertEquals("https://pilot.example.test" + endpoint.webhook, hook)
+        ClubBotHttpFixture(clock).use { http ->
+            http.manager = MANAGER_BOT
+            http.managerPath = "/telegram/managed-bot-pilot"
+            http.origin = "https://pilot.example.test"
+            http.hooks[FIRST_BOT] = hook
+            val path = "/api/client/clubs/$club/telegram-bot"
+
+            suspend fun ApplicationTestBuilder.state() = ok(path, RECIPIENT)
+
+            suspend fun ApplicationTestBuilder.next(
+                action: String,
+                args: JsonObject = empty,
+            ) {
+                val command =
+                    obj(
+                        "action" to action,
+                        "commandId" to
+                            java.util.UUID
+                                .randomUUID()
+                                .toString(),
+                        "version" to state().string("version"),
                     )
-                },
-            ),
-        )
-    }
+                ok("$path/commands", RECIPIENT, JsonObject(command + args))
+            }
 
-    private suspend fun ApplicationTestBuilder.grant(
-        source: DataSource,
-        target: PilotTarget,
-        user: Long,
-        permission: String,
-        version: String,
-        enabled: Boolean = true,
-    ) {
-        val assignment =
-            source.scalar(
-                "SELECT a.id FROM client_role_assignments a JOIN users u ON u.id=a.user_id " +
-                    "WHERE u.telegram_user_id=$user AND a.club_id=${target.club}",
-            )
-        val revision = source.scalar("SELECT version FROM client_role_assignments WHERE id='$assignment'")
-        val payload =
-            confirmedBody(
-                "version" to version,
-                "assignmentId" to assignment,
-                "assignmentVersion" to revision,
-                "permission" to permission,
-            )
-        ok(
-            "${target.connection}/grants",
-            RECIPIENT,
-            JsonObject(payload + ("enabled" to JsonPrimitive(enabled))),
-            key = "grant_revision_$version",
-        )
-    }
+            suspend fun ApplicationTestBuilder.tick() {
+                ok("$path/sync", RECIPIENT, obj("version" to state().string("version")))
+            }
 
-    private fun withProvisioning(
-        source: DataSource,
-        club: String,
-        clock: PilotClock,
-        emulator: EmulatedPilot,
-        test: suspend ApplicationTestBuilder.() -> Unit,
-    ) = testApplication {
-        application {
-            install(ContentNegotiation) { json() }
-            installJsonErrorPages()
-            val platform = TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN }
-            installClientContextAuth(platform, includePlatformOnboarding = false)
-            val scope = ManagedBotPilotScope(MANAGER_BOT, PRIMARY_BOT, club.toLong(), RECIPIENT)
-            val pilot = ManagedBotPilot(source, scope, clock)
-            managedBotPilotRoutes(
-                platform,
-                pilot,
-                ManagedTelegramIdentity {
-                    "observed_clubs_bot"
-                },
-                emulator.managerSecret,
-                "pilot_manager_bot",
-            )
-            val service = ManagedBotProvisioning(source, scope, setOf(FOREIGN), clock)
-            val transport = PilotProvisioningTransport(service, emulator, emulator, "https://pilot.example.test", clock)
-            managedBotProvisioningRoutes(platform, service, transport) { PilotOwnerProof(it, clock.instant()) }
+            fun host(block: suspend ApplicationTestBuilder.() -> Unit) =
+                testApplication {
+                    application {
+                        install(ContentNegotiation) { json() }
+                        installJsonErrorPages()
+                        val platform = TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN }
+                        installClientContextAuth(platform, includePlatformOnboarding = false)
+                        http.install(this, source, platform, setOf(club.toLong()))
+                    }
+                    block()
+                }
+            host {
+                assertEquals(HttpStatusCode.NotFound, manager(observed(902, RECIPIENT, FIRST_BOT)).status)
+                assertEquals(HttpStatusCode.NotFound, child(endpoint, clock, 300, FOREIGN))
+                assertEquals(HttpStatusCode.NotFound, guest(endpoint, FOREIGN, clock).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs(path, SECOND_MANAGER).status)
+                next(
+                    "REQUEST",
+                    buildJsonObject {
+                        put("settings", obj("NAME" to "Test club", "WELCOME" to "Hi"))
+                        put("username", "SuggestedBot")
+                    },
+                )
+                if (rediscovered) {
+                    repeat(2) {
+                        assertEquals(
+                            HttpStatusCode.OK,
+                            client
+                                .post("/telegram/club-manager") {
+                                    header("X-Telegram-Bot-Api-Secret-Token", http.webhook)
+                                    setBody(observed(913, RECIPIENT, FIRST_BOT).toString())
+                                }.status,
+                        )
+                    }
+                }
+                val candidate =
+                    state()
+                        .getValue("candidates")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                if (conflict) {
+                    val bind =
+                        obj(
+                            "action" to " BIND ",
+                            "candidate" to candidate.string("key"),
+                            "commandId" to
+                                java.util.UUID
+                                    .randomUUID()
+                                    .toString(),
+                            "version" to state().string("version"),
+                        )
+                    val result =
+                        coroutineScope {
+                            val bindResult = async { requestAs("$path/commands", RECIPIENT, bind).status }
+                            http.service.store.observe(918, FOREIGN, FIRST_BOT, "TransferredBot")
+                            bindResult.await()
+                        }
+                    when (result) {
+                        HttpStatusCode.Conflict -> assertEquals("REQUEST", state().string("status"))
+                        HttpStatusCode.OK -> assertEquals("PAUSED", state().string("status"))
+                        else -> error("unexpected bind result $result")
+                    }
+                    assertEquals(hook, http.hooks[FIRST_BOT])
+                    assertFalse("setWebhook" in http.calls)
+                    assertEquals(before, snapshot())
+                    return@host
+                }
+                next("BIND", obj("candidate" to candidate.string("key")))
+                tick()
+                assertEquals("PAUSED", state().string("status"))
+                assertEquals(hook, http.hooks[FIRST_BOT])
+                assertFalse("setWebhook" in http.calls)
+            }
+            if (conflict) return@use
+            http.managerPath = "/telegram/club-manager"
+            http.backlog = 2
+            host {
+                next("RECHECK")
+                tick()
+                assertFalse("setWebhook" in http.calls)
+                assertEquals("PREPARING", state().string("status"))
+
+                suspend fun push(update: JsonObject) {
+                    val result =
+                        client.post(http.managerPath) {
+                            header("X-Telegram-Bot-Api-Secret-Token", http.webhook)
+                            setBody(update.toString())
+                        }
+                    assertEquals(HttpStatusCode.OK, result.status)
+                }
+                push(observed(902, RECIPIENT, FIRST_BOT))
+                repeat(2) { push(observed(910, FOREIGN, FIRST_BOT + 1)) }
+                assertEquals(if (rediscovered) "2" else "1", source.scalar("SELECT COUNT(*) FROM club_bot_events"))
+                http.backlog = 0
+                clock.advance(31)
+                if (rediscovered) {
+                    http.hooks[FIRST_BOT] = hook + "0"
+                    tick()
+                    assertEquals("PAUSED", state().string("status"))
+                    assertFalse("setWebhook" in http.calls)
+                    http.hooks[FIRST_BOT] = hook
+                    next("RECHECK")
+                }
+                http.loseReply = "setWebhook"
+                tick()
+                assertEquals("CHECK", state().string("status"))
+                assertFalse("link" in state())
+                assertEquals(HttpStatusCode.NotFound, requestAs(path, SECOND_MANAGER).status)
+            }
+            host {
+                val check = state()
+                val entry = http.entry(FIRST_BOT)
+                val payload = check.string("preview").substringAfter("start=")
+                clock.advance(2)
+
+                suspend fun deliver(id: Long) =
+                    client
+                        .post("/telegram/club-bot/$entry") {
+                            header("X-Telegram-Bot-Api-Secret-Token", http.secrets.getValue(FIRST_BOT))
+                            setBody(
+                                message(
+                                    id,
+                                    RECIPIENT,
+                                    clock.now,
+                                    true,
+                                    "text",
+                                    JsonPrimitive("/start $payload"),
+                                ).toString(),
+                            )
+                        }.bodyAsText()
+                        .contains("sendMessage")
+                assertFalse(deliver(300))
+                assertFalse(deliver(301))
+                assertTrue(deliver(302))
+                assertFalse(deliver(302))
+                assertEquals(1, http.calls.count { it == "setWebhook" })
+                assertEquals(listOf(FIRST_BOT, FIRST_BOT), pilot.senders)
+                assertTrue(http.sent.isEmpty())
+                assertEquals(
+                    "UNKNOWN",
+                    source.scalar("SELECT status FROM managed_bot_pilot_delivery WHERE update_id=300"),
+                )
+                assertEquals(
+                    "SENT",
+                    source.scalar("SELECT status FROM managed_bot_pilot_delivery WHERE update_id=301"),
+                )
+                assertEquals(before, snapshot())
+            }
         }
-        pilotAuthentication = clock.initial
-        try {
-            test()
-        } finally {
-            pilotAuthentication = null
-        }
     }
 
-    private suspend fun ApplicationTestBuilder.bind(
-        club: String,
-        clock: PilotClock,
-    ): PilotTarget {
-        val target = target(club)
-        val id = ok("${target.base}/begin", RECIPIENT, empty).string("intent")
-        manager(start(901, RECIPIENT, clock.now, id))
-        clock.advance(2)
-        manager(created(903, RECIPIENT, FIRST_BOT, clock.now))
-        manager(observed(902, RECIPIENT, FIRST_BOT))
-        val version = ok(target.base, RECIPIENT).string("version")
-        ok(
-            "${target.base}/confirm",
-            RECIPIENT,
-            confirmed(
-                obj(
-                    "intent" to id,
-                    "version" to version,
-                    "botId" to "$FIRST_BOT",
+    @Test
+    fun `an unfinished V116 intent survives without activation and a duplicate start is not a binding`() =
+        databaseAt("116") { source ->
+            val club = prepare(source).club
+            val clock = PilotClock()
+            withProvisioning(source, club, clock, EmulatedPilot(MANAGER_BOT, RECIPIENT, FOREIGN)) {
+                val id = ok("${target(club).base}/begin", RECIPIENT, empty).string("intent")
+                assertEquals(HttpStatusCode.OK, manager(start(901, RECIPIENT, clock.now, id)).status)
+            }
+            val dialect =
+                if (source.connection.use { it.metaData.databaseProductName } ==
+                    "PostgreSQL"
+                ) {
+                    "postgresql"
+                } else {
+                    "h2"
+                }
+            assertEquals(1, migrateBookingRulesFixture(source, dialect))
+            assertEquals(0, migrateBookingRulesFixture(source, dialect))
+            assertEquals(
+                "1",
+                source.scalar(
+                    "SELECT COUNT(*) FROM managed_bot_pilot_intents " +
+                        "WHERE armed_at IS NOT NULL AND confirmed_at IS NULL",
                 ),
-            ),
-        )
-        return PilotTarget(club, id, FIRST_BOT)
-    }
-
-    private suspend fun ApplicationTestBuilder.target(club: String): PilotTarget {
-        val target = PilotTarget(club, "", FIRST_BOT)
-        return target.copy(
-            intent = ok(target.base, RECIPIENT)["intent"]?.let { (it as JsonPrimitive).content }.orEmpty(),
-        )
-    }
-
-    private suspend fun ApplicationTestBuilder.manager(update: JsonObject) =
-        client.post("/telegram/managed-bot-pilot") {
-            header("X-Telegram-Bot-Api-Secret-Token", EmulatedPilot.MANAGER_SECRET)
-            setBody(update.toString())
-        }
-
-    private suspend fun ApplicationTestBuilder.sendCommand(
-        target: PilotTarget,
-        action: String,
-        version: String,
-    ) = requestAs(
-        "${target.connection}/command",
-        RECIPIENT,
-        confirmedBody("action" to action, "version" to version),
-        key = "command_${action}_$version",
-    )
-
-    private suspend fun ApplicationTestBuilder.command(
-        target: PilotTarget,
-        action: String,
-        version: String,
-    ): JsonObject {
-        val result = sendCommand(target, action, version)
-        assertEquals(HttpStatusCode.OK, result.status, result.bodyAsText())
-        return Json.parseToJsonElement(result.bodyAsText()).jsonObject
-    }
-
-    private suspend fun ApplicationTestBuilder.guest(
-        epoch: PilotEndpoint,
-        user: Long,
-        clock: PilotClock,
-        token: String = epoch.secret.token,
-        suffix: String = "",
-    ) = client.get(epoch.guest + suffix) {
-        val data =
-            WebAppInitDataTestHelper.createInitData(
-                token,
-                mapOf(
-                    "user" to WebAppInitDataTestHelper.encodeUser(user),
-                    "auth_date" to clock.now.epochSecond.toString(),
-                ),
             )
-        header("X-Telegram-Init-Data", data)
-    }
-
-    private suspend fun ApplicationTestBuilder.child(
-        epoch: PilotEndpoint,
-        clock: PilotClock,
-        event: Long,
-        user: Long,
-    ) = client
-        .post(epoch.webhook) {
-            header("X-Telegram-Bot-Api-Secret-Token", epoch.secret.webhookSecret)
-            setBody(message(event, user, clock.now, true, "text", JsonPrimitive("/start")).toString())
-        }.status
-
-    private fun confirmedBody(vararg fields: Pair<String, String>) =
-        JsonObject(obj(*fields) + ("confirmed" to JsonPrimitive(true)))
+            assertEquals("0", source.scalar("SELECT COUNT(*) FROM club_bot_installations"))
+            assertEquals("0", source.scalar("SELECT COUNT(*) FROM club_bot_observations"))
+        }
 }
 
 @Tag("it")
-class ManagedBotProvisioningPostgresIT : ManagedBotProvisioningRoutesTest() {
+internal class ManagedBotProvisioningHandoverPostgresIT : ManagedBotProvisioningHandoverTest() {
     override fun databaseAt(
         target: String?,
         block: (DataSource) -> Unit,
     ) = withClientManagerPostgres(target, block)
 }
 
-private data class PilotTarget(
+@Tag("it")
+internal class ManagedBotProvisioningPostgresIT : ManagedBotProvisioningRoutesTest() {
+    override fun databaseAt(
+        target: String?,
+        block: (DataSource) -> Unit,
+    ) = withClientManagerPostgres(target, block)
+}
+
+internal data class PilotTarget(
     val club: String,
     val intent: String,
     val bot: Long,
@@ -537,7 +824,7 @@ private data class PilotTarget(
     fun epoch(value: Long) = PilotEndpoint(intent, value, childFixtureSecret(bot, value))
 }
 
-private data class PilotEndpoint(
+internal data class PilotEndpoint(
     val id: String,
     val epoch: Long,
     val secret: PilotSecret,
@@ -566,6 +853,9 @@ internal class EmulatedPilot(
     var deferProfile = false
     var rejectDescription = false
     val senders = mutableListOf<Long>()
+
+    fun installedHook() = webhooks.values.single().content
+
     private val webhooks = mutableMapOf<String, JsonPrimitive>()
     private var pendingName: JsonPrimitive? = null
     private var name = JsonPrimitive("")

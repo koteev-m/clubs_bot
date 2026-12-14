@@ -54,6 +54,22 @@ internal class PilotHttpWire(
         body: JsonObject,
     ): PilotTelegramResponse = toReply(request(secret.token, method, JSON, body.toString().toByteArray()))
 
+    suspend fun detailed(
+        secret: PilotSecret,
+        method: String,
+        body: JsonObject,
+    ): Pair<PilotTelegramResponse, Long> {
+        val response = request(secret.token, method, JSON, body.toString().toByteArray())
+        val delay =
+            if (response?.status == RATE_LIMIT_CODE) {
+                val data = parseEnvelope(response.bytes)?.get("parameters") as? JsonObject
+                (data?.get("retry_after") as? JsonPrimitive)?.intOrNull?.coerceAtLeast(1)?.toLong() ?: 60L
+            } else {
+                0L
+            }
+        return toReply(response) to delay
+    }
+
     override suspend fun multipart(
         secret: PilotSecret,
         method: String,
@@ -73,6 +89,17 @@ internal class PilotHttpWire(
         val path = fileId.takeIf(FILE_ID::matches)?.let { verifiedPhotoPath(secret, it) } ?: return null
         val downloaded = exchange("file/bot${secret.token}/$path", JSON, null, PHOTO_LIMIT)
         return downloaded?.bytes?.takeIf { downloaded.status == HTTP_OK && downloaded.mediaType in IMAGE_TYPES }
+    }
+
+    internal suspend fun bookingMessage(
+        secret: PilotSecret,
+        data: JsonObject,
+    ): com.example.bot.workers.TelegramBookingReply {
+        val response = request(secret.token, "sendMessage", JSON, data.toString().toByteArray())
+        return com.example.bot.workers.TelegramBookingReply(
+            response?.status ?: 0,
+            response?.takeIf { it.mediaType == JSON }?.bytes?.decodeToString() ?: "{}",
+        )
     }
 
     private suspend fun verifiedPhotoPath(
@@ -196,6 +223,8 @@ private val METHODS =
         "getMe",
         "getManagedBotAccessSettings",
         "getManagedBotToken",
+        "setManagedBotAccessSettings",
+        "replaceManagedBotToken",
         "getWebhookInfo",
         "setWebhook",
         "sendMessage",
@@ -211,3 +240,5 @@ private val METHODS =
         "setChatMenuButton",
         "getChatMenuButton",
     )
+
+private const val RATE_LIMIT_CODE = 429

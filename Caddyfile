@@ -17,9 +17,16 @@ nightconcierge.help {
   encode zstd gzip
 
   @deny_methods {
-    method DELETE PUT TRACE TRACK
+    method DELETE TRACE TRACK
   }
   respond @deny_methods 405
+
+  # Full URI matching also rejects encoded separators, rewritten dot segments and extra components.
+  @deny_put {
+    method PUT
+    not expression `{http.request.orig_uri}.matches('^/api/(branded/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/)?(guest-club-news/clubs/[1-9][0-9]*|guest-club-music/[1-9][0-9]*/[1-9][0-9]*/favourite)([?].*)?$')`
+  }
+  respond @deny_put 405
 
   # Only exact client configuration paths accept PATCH; identity and grants remain server-side.
   @deny_patch {

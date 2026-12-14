@@ -44,6 +44,7 @@ export interface Club {
   permissions?: string[];
 }
 export interface ClubProfile {
+  clubBotService?: boolean;
   managedBotAccess?: boolean;
   staffNoticeCategories?: ('BOOKINGS' | 'SUPPORT')[];
   staffTaskPendingCount?: number;

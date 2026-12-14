@@ -96,7 +96,7 @@ fun Application.guestInvitationRoutes(
     }
 }
 
-private fun Route.invitationGuestEndpoints(
+internal fun Route.invitationGuestEndpoints(
     repository: GuestInvitationRepository,
     guestCabinet: GuestCabinetRepository,
 ) {

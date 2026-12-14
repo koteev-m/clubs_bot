@@ -248,6 +248,45 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
         }
 
     @Test
+    fun `platform sender retries the booking lock but cannot retry a failure after sending starts`() =
+        database { source ->
+            val fixture = prepare(source, currentNight = true)
+            withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
+                val booking =
+                    ok("${guestRoot(fixture)}/bookings", CABINET_GUEST, confirmation(fixture, hold(fixture), 2))
+                val clock = DeskClock()
+                var calls = 0
+                val delivery =
+                    worker(withShortLockTimeout(source), fixture, clock) {
+                        calls++
+                        throw java.sql.SQLException("lost after send", "55P03")
+                    }
+                source.connection.use { other ->
+                    other.autoCommit = false
+                    try {
+                        other.prepareStatement("SELECT id FROM bookings WHERE id=? FOR UPDATE").use {
+                            it.setObject(1, UUID.fromString(booking.string("id")))
+                            it.executeQuery().use { rows -> assertTrue(rows.next()) }
+                        }
+                        assertTrue(delivery.runOnce())
+                        assertEquals("QUEUED", source.status("CONFIRMED"))
+                        assertEquals(0, calls)
+                    } finally {
+                        other.rollback()
+                    }
+                }
+                assertFalse(delivery.runOnce())
+                clock.time = clock.time.plusSeconds(90)
+                assertTrue(delivery.runOnce())
+                assertEquals(1, calls)
+                assertEquals("UNKNOWN", source.status("CONFIRMED"))
+                clock.time = clock.time.plusSeconds(90)
+                assertFalse(delivery.runOnce())
+                assertEquals(1, calls)
+            }
+        }
+
+    @Test
     fun `temporary Telegram errors stop at the retry budget`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)

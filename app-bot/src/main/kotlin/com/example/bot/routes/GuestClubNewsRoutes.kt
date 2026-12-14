@@ -15,6 +15,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
@@ -32,10 +33,7 @@ internal fun Application.guestClubNewsRoutes(
         route("$NEWS/clubs/{club}") {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = token)
-            get { call.guestReply { respond(news.preferences(guestActor(), guestClub())) } }
-            put {
-                call.guestReply { respond(news.save(guestActor(), guestClub(), guestBody<PreferenceBody>().input())) }
-            }
+            guestNewsEndpoints(news)
         }
         route("/api/client/clubs/{club}/news") {
             intercept(ApplicationCallPipeline.Setup) {
@@ -110,3 +108,10 @@ private data class ConfirmBody(
 )
 
 private const val NEWS = "/api/guest-club-news"
+
+internal fun Route.guestNewsEndpoints(news: GuestClubNews) {
+    get { call.guestReply { respond(news.preferences(guestActor(), guestClub())) } }
+    put {
+        call.guestReply { respond(news.save(guestActor(), guestClub(), guestBody<PreferenceBody>().input())) }
+    }
+}

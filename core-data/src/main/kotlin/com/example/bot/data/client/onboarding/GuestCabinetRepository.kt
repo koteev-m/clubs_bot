@@ -38,15 +38,28 @@ class GuestCabinetRepository(
     suspend fun entry(
         actor: OnboardingActor,
         network: Long?,
+        bound: Long? = null,
     ): JsonObject {
         requireGuestAccess(actor)
         if (network != null && !publication.allowsClient(network)) fail("not_found")
+        val scope =
+            if (bound == null) {
+                publication
+            } else {
+                publication.copy(
+                    publishedClubIds = publication.clubIds.intersect(setOf(bound)),
+                )
+            }
         val clubs =
             withContext(dispatcher) {
-                dataSource.connection.use { OnboardingSql(it).publishedGuestClubs(publication, network) }
+                dataSource.connection.use { OnboardingSql(it).publishedGuestClubs(scope, network) }
             }
         return buildJsonObject {
-            put("canBrowseCatalogue", publication.clientId == null)
+            if (bound != null) {
+                if (clubs.singleOrNull()?.long("id") != bound) fail("not_found")
+                put("managedClubId", bound.toString())
+            }
+            put("canBrowseCatalogue", bound == null && publication.clientId == null)
             put(
                 "clubs",
                 JsonArray(
@@ -219,6 +232,9 @@ class GuestCabinetRepository(
                             sql.updateLock(),
                         clientId,
                     ) ?: fail("not_found")
+                    if (!staff && actor.connectionKey != "platform") {
+                        sql.checkGuestInstallation(actor, clubId, clientId, clock)
+                    }
                     if (!sql.lockBookingAdmission(clubId)) fail("not_found")
                     val club =
                         sql.row(
@@ -234,6 +250,12 @@ class GuestCabinetRepository(
                     scope.deadline?.let { if (clock.instant() >= it) fail("hold_expired") }
                     connection.commit()
                     result
+                } catch (expired: ProofBoundary) {
+                    // Roll back provisioning and the guest operation before committing the fence alone.
+                    connection.rollback()
+                    expired.persist(sql, clock)
+                    connection.commit()
+                    fail("not_found")
                 } finally {
                     // On a failed command this cancels all writes, including receipt and identity provisioning.
                     connection.rollback()

@@ -216,7 +216,7 @@ private val PROOF_TTL = Duration.ofMinutes(15)
 
 private val PILOT_GENERATION = Regex("[A-Za-z0-9_-]{8,80}")
 
-private fun macTag(
+internal fun macTag(
     key: String,
     data: String,
 ): String {

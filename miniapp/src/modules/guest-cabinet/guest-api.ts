@@ -63,6 +63,7 @@ export interface Booking {
 }
 
 export interface Home {
+  bookingShortcut?: boolean;
   clubId: string;
   name: string;
   description?: string | null;
@@ -125,6 +126,23 @@ export interface Hold {
 }
 
 const transport = axios.create({ timeout: 12000 });
+const launchPath = typeof window === 'undefined' ? '' : window.location.pathname;
+
+export function guestUrl(url: string) {
+  if (!launchPath.startsWith('/club-bot/')) return url;
+  const entry = launchPath.match(/^\/club-bot\/([0-9a-f-]{36})$/)?.[1];
+  if (!entry || !url.startsWith('/api/guest-') || url.includes('..') || url.includes('\\')) throw Error('Invalid club entry');
+  return '/api/branded/' + entry + url.slice(4);
+}
+// Only the post-Start button carries this one-time visit marker. Never append it to an API URL.
+const visit = launchPath.startsWith('/club-bot/') ? new URLSearchParams(window.location.hash.slice(1)).get('visit') : null;
+transport.interceptors.request.use(config => {
+  if (visit && /^[0-9a-f-]{36}$/.test(visit) && config.url?.split('?')[0] === '/api/guest-cabinet') {
+    config.headers.set('X-Club-Visit', visit);
+  }
+  config.url = guestUrl(config.url ?? '');
+  return config;
+});
 export function guestApi(credential: string) {
   return async function request<T>(
     url: string,
@@ -177,7 +195,7 @@ export async function loadShowcaseImage(access: GuestImageAccess, path: string, 
     !path.startsWith(prefix) || !showcaseVariant.test(path.slice(prefix.length))) {
     throw new Error('Invalid guest image reference');
   }
-  const response = await fetch(path, {
+  const response = await fetch(guestUrl(path), {
     signal,
     mode: 'same-origin',
     credentials: 'omit',

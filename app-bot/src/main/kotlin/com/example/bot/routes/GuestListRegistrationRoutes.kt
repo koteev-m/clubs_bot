@@ -12,6 +12,7 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
@@ -54,28 +55,7 @@ fun Application.guestListRegistrationRoutes(
         route(REGISTRATION_API) {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = tokenProvider)
-            route("/clubs/{club}") {
-                post("/preview") {
-                    call.guestReply {
-                        val actor = guestActor()
-                        val club = registrationId("club")
-                        val payload = registrationBody()
-                        payload.exact(setOf("token"))
-                        guestCabinet.requirePublishedClub(actor, club)
-                        respond(repository.preview(actor, club, payload.field("token")))
-                    }
-                }
-                post("/confirm") {
-                    call.guestReply {
-                        val actor = guestActor()
-                        val club = registrationId("club")
-                        val payload = registrationBody()
-                        payload.exact(setOf("token", "name"))
-                        guestCabinet.requirePublishedClub(actor, club)
-                        respond(repository.confirm(actor, club, payload.field("token"), payload.field("name")))
-                    }
-                }
-            }
+            guestRegistrationEndpoints(repository, guestCabinet)
         }
     }
 }
@@ -147,3 +127,31 @@ private fun JsonObject.exact(expected: Set<String>) {
 
 private fun JsonObject.field(name: String): String =
     (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw OnboardingFailure("validation_error")
+
+internal fun Route.guestRegistrationEndpoints(
+    repository: GuestListRegistrationRepository,
+    guestCabinet: GuestCabinetRepository,
+) {
+    route("/clubs/{club}") {
+        post("/preview") {
+            call.guestReply {
+                val actor = guestActor()
+                val club = registrationId("club")
+                val payload = registrationBody()
+                payload.exact(setOf("token"))
+                guestCabinet.requirePublishedClub(actor, club)
+                respond(repository.preview(actor, club, payload.field("token")))
+            }
+        }
+        post("/confirm") {
+            call.guestReply {
+                val actor = guestActor()
+                val club = registrationId("club")
+                val payload = registrationBody()
+                payload.exact(setOf("token", "name"))
+                guestCabinet.requirePublishedClub(actor, club)
+                respond(repository.confirm(actor, club, payload.field("token"), payload.field("name")))
+            }
+        }
+    }
+}
