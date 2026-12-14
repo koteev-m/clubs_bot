@@ -81,6 +81,17 @@ internal class ClubBotHttpFixture(
 
     fun handle(bot: Long) = "River${bot}Bot"
 
+    fun observation(
+        update: Long,
+        user: Long,
+        bot: Long,
+    ): JsonObject {
+        val raw = observed(update, user, bot)
+        val signal = raw.getValue("managed_bot").jsonObject
+        val actor = JsonObject(signal.getValue("bot").jsonObject + ("username" to JsonPrimitive(handle(bot))))
+        return JsonObject(raw + ("managed_bot" to JsonObject(signal + ("bot" to actor))))
+    }
+
     fun entry(bot: Long) = hooks.getValue(bot).substringAfterLast('/')
 
     fun install(
@@ -88,6 +99,7 @@ internal class ClubBotHttpFixture(
         source: DataSource,
         platform: TrustedBotConnection,
         clubs: Set<Long>,
+        publicationApproved: Boolean = true,
     ): ClubBotTelegram {
         val publication = GuestPublication(clubs)
         val authority = GuestProgramAuthority(source, clock)
@@ -100,7 +112,7 @@ internal class ClubBotHttpFixture(
                 publication,
                 clock,
                 proofSeconds = 3600,
-                publicationApproved = true,
+                publicationApproved = publicationApproved,
             )
         val config =
             checkNotNull(
