@@ -1,16 +1,22 @@
 package com.example.bot.routes
 
 import com.example.bot.data.client.ClientAudience
+import com.example.bot.data.client.onboarding.GuestCabinetRepository
+import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.ManagedBotPilot
 import com.example.bot.data.client.onboarding.ManagedBotPilotScope
 import com.example.bot.data.client.onboarding.ManagedBotPilotSignal
 import com.example.bot.data.client.onboarding.OnboardingFailure
+import com.example.bot.data.privacy.PhoneCipher
 import com.example.bot.plugins.TrustedBotConnection
 import com.example.bot.plugins.installClientContextAuth
 import com.example.bot.plugins.installJsonErrorPages
 import com.example.bot.webapp.TEST_BOT_TOKEN
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
@@ -20,6 +26,7 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -74,6 +81,7 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
         private val test: Fixture,
         val http: ClubBotHttpFixture,
     ) {
+        val other = test.other.toLong()
         val path = root(test.club)
         val club = test.club.toLong()
         val store get() = http.service.store
@@ -85,7 +93,17 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
                     installJsonErrorPages()
                     val platform = TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN }
                     installClientContextAuth(platform)
-                    http.install(this, db, platform, setOf(club, test.other.toLong()), publicationApproved = false)
+                    val clubs = setOf(club, other)
+                    val platformCabinet =
+                        GuestCabinetRepository(
+                            db,
+                            null,
+                            clock,
+                            PhoneCipher("disposable test key"),
+                            publication = GuestPublication(clubs),
+                        )
+                    guestCabinetRoutes(platformCabinet) { TEST_BOT_TOKEN }
+                    http.install(this, db, platform, clubs, publicationApproved = false)
                 }
                 startApplication()
                 block()
@@ -163,6 +181,112 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
             header("X-Telegram-Init-Data", signature)
             header("X-Club-Visit", visit)
         }.status
+
+    @Test
+    fun `closed V116 bot opens entry and home alongside platform bookings`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry))
+                clock.advance(5)
+                val raw = http.sign(bot, RECIPIENT)
+                val url = "/api/branded/$entry/guest-cabinet/entry"
+                val response = client.get(url) { header("X-Telegram-Init-Data", raw) }
+                assertEquals(HttpStatusCode.OK, response.status)
+                val directory = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                assertEquals(club.toString(), directory.string("managedClubId"))
+                assertEquals("false", directory.string("canBrowseCatalogue"))
+                val visibleClubs = directory.getValue("clubs").jsonArray
+                assertEquals(club.toString(), visibleClubs.single().jsonObject.string("id"))
+                assertFalse(store.current(entry).visited)
+                assertEquals(HttpStatusCode.OK, home(entry, club, raw, visit))
+                assertTrue(store.current(entry).visited)
+                // Mapped clubs are fenced even before platform authentication or layout lookup.
+                assertEquals(HttpStatusCode.NotFound, client.get("/api/clubs/$club/layout").status)
+                assertEquals(HttpStatusCode.Unauthorized, client.get("/api/clubs/999999/layout").status)
+                for (platform in listOf("/api/me/bookings", "/api/guest-cabinet/entry")) {
+                    assertEquals(HttpStatusCode.OK, requestAs(platform, RECIPIENT).status)
+                    val rejected = client.get(platform) { header("X-Telegram-Init-Data", raw) }
+                    assertEquals(HttpStatusCode.Unauthorized, rejected.status)
+                }
+            }
+        }
+
+    @Test
+    fun `branded guest routes use the child proof and reject foreign clubs and platform credentials`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                start(http, entry)
+                clock.advance(2)
+                val raw = http.sign(bot, RECIPIENT)
+                val base = "/api/branded/$entry"
+                val paths =
+                    listOf(
+                        "guest-cabinet/clubs/$club/visits",
+                        "guest-cabinet-invitations/clubs/$club",
+                        "guest-club-support/$club/tickets/my",
+                        "guest-club-news/clubs/$club",
+                        "guest-club-music/$club",
+                        "guest-club-music/$club/favourites",
+                    )
+                for (path in paths) {
+                    val url = "$base/$path"
+                    val response = client.get(url) { header("X-Telegram-Init-Data", raw) }
+                    assertEquals(HttpStatusCode.OK, response.status, path)
+                    assertEquals(HttpStatusCode.NotFound, requestAs(url, RECIPIENT).status, path)
+                    val otherUrl = "$base/" + path.replace("/$club", "/$other")
+                    val foreign = client.get(otherUrl) { header("X-Telegram-Init-Data", raw) }
+                    assertEquals(HttpStatusCode.NotFound, foreign.status, path)
+                }
+                // Only an authenticated request for this club reaches the registration payload validator.
+                val preview = "$base/guest-list-registration/clubs/$club/preview"
+                val invalid =
+                    client.post(preview) {
+                        header("X-Telegram-Init-Data", raw)
+                        setBody("{}")
+                    }
+                assertEquals(HttpStatusCode.BadRequest, invalid.status)
+                assertTrue(invalid.bodyAsText().contains("validation_error"))
+                assertEquals(HttpStatusCode.NotFound, requestAs(preview, RECIPIENT, obj()).status)
+            }
+        }
+
+    @Test
+    fun `entry has no fallback for missing foreign expired or tampered signatures`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                start(http, entry)
+                clock.advance(2)
+                val url = "/api/branded/$entry/guest-cabinet/entry"
+                val raw = http.sign(bot, RECIPIENT)
+
+                suspend fun status(proof: String) = client.get(url) { header("X-Telegram-Init-Data", proof) }.status
+
+                assertEquals(HttpStatusCode.Unauthorized, client.get(url).status)
+                assertEquals(HttpStatusCode.NotFound, status(signed(RECIPIENT)))
+                assertEquals(HttpStatusCode.NotFound, status(http.sign(bot + 1, RECIPIENT)))
+                assertEquals(HttpStatusCode.NotFound, status(http.sign(bot, FOREIGN)))
+                assertEquals(HttpStatusCode.NotFound, status(http.sign(bot, RECIPIENT, hmacOnly = true)))
+                // The HMAC is valid for this bot, but the Telegram signature is for another bot.
+                val foreignProof = http.sign(bot, RECIPIENT, proofBot = bot + 1)
+                assertEquals(HttpStatusCode.NotFound, status(foreignProof))
+                val tampered = raw.dropLast(1) + if (raw.last() == '0') '1' else '0'
+                assertEquals(HttpStatusCode.NotFound, status(tampered))
+                assertEquals(HttpStatusCode.NotFound, home(entry, other, raw))
+                val forbidden = client.get("$url?initData=forbidden") { header("X-Telegram-Init-Data", raw) }
+                assertEquals(HttpStatusCode.Unauthorized, forbidden.status)
+                for (query in listOf("entry=other", "clubId=$other", "clientId=2")) {
+                    val response = client.get("$url?$query") { header("X-Telegram-Init-Data", raw) }
+                    assertEquals(HttpStatusCode.NotFound, response.status, query.substringBefore('='))
+                }
+                assertEquals(HttpStatusCode.OK, status(raw))
+                clock.advance(301)
+                assertEquals(HttpStatusCode.NotFound, status(raw))
+                assertEquals(HttpStatusCode.OK, status(http.sign(bot, RECIPIENT)))
+            }
+        }
 
     @Test
     fun `V116 confirmation without webhook survives two pauses and owner rechecks across restarts`() = resume(false)
