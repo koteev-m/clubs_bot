@@ -83,6 +83,10 @@ private fun ApplicationCall.legacyPathReferences(): List<LegacyReference> {
             segments.take(RESOURCE_PREFIX_SIZE) == listOf("api", "platform", "onboarding") -> emptyList()
         // These APIs enforce publication or current scoped staff rights in their own routes.
         segments.firstOrNull() == "api" && segments.getOrNull(1) in canonicalGuestCabinetRoots -> emptyList()
+        // The same guest APIs under a connection UUID enforce club scope in requireClubBot.
+        segments.take(2) == listOf("api", "branded") &&
+            segments.getOrNull(2)?.matches(UUID_ID) == true &&
+            segments.getOrNull(RESOURCE_PREFIX_SIZE) in brandedGuestRoots -> emptyList()
         segments.take(staffGuestProgramPath.size) == staffGuestProgramPath -> emptyList()
         segments.take(2) == listOf("assets", "layouts") ->
             segments.getOrNull(2)?.let { listOf(LegacyReference(LegacyResource.CLUB, it)) }.orEmpty()
@@ -142,15 +146,17 @@ private fun ApplicationCall.apiReferences(segments: List<String>): List<LegacyRe
 
 private const val RESOURCE_PREFIX_SIZE = 3
 
-private val canonicalGuestCabinetRoots =
+private val sharedGuestRoots =
     setOf(
         "guest-cabinet",
         "guest-cabinet-invitations",
         "guest-club-news",
-        "guest-cabinet-support",
         "guest-club-support",
         "guest-list-registration",
     )
+
+private val canonicalGuestCabinetRoots = sharedGuestRoots + "guest-cabinet-support"
+private val brandedGuestRoots = sharedGuestRoots + "guest-club-music"
 
 private val staffGuestProgramPath = listOf("api", "guest-program", "staff", "clubs")
 

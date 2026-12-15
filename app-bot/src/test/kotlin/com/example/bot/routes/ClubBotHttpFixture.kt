@@ -1,5 +1,8 @@
 package com.example.bot.routes
 
+import com.example.bot.booking.a3.BookingState
+import com.example.bot.clubs.InMemoryClubsRepository
+import com.example.bot.clubs.InMemoryEventsRepository
 import com.example.bot.data.client.onboarding.ClubBotStore
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestClubNews
@@ -7,8 +10,11 @@ import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestListRegistrationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
 import com.example.bot.data.client.onboarding.GuestPublication
+import com.example.bot.data.privacy.JdbcLegacyClubAccess
 import com.example.bot.data.privacy.PhoneCipher
+import com.example.bot.layout.InMemoryLayoutRepository
 import com.example.bot.plugins.TrustedBotConnection
+import com.example.bot.plugins.installPrivateClubContainment
 import com.example.bot.telegram.managed.ClubBotTelegram
 import com.example.bot.telegram.managed.PilotHttpWire
 import com.example.bot.telegram.managed.PilotSecrets
@@ -18,6 +24,8 @@ import com.example.bot.webapp.WebAppInitDataTestHelper
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopped
+import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -35,6 +43,21 @@ import java.time.Clock
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
+
+// Keep the same /api ancestors as Application.module, including all five platform auth registrations.
+private fun Application.installPlatformBookingRoutes(source: DataSource) {
+    val layout = InMemoryLayoutRepository(emptyList())
+    val events = InMemoryEventsRepository(emptyList())
+    val clubs = InMemoryClubsRepository(emptyList())
+    val bookings = BookingState(layout, events)
+    monitor.subscribe(ApplicationStopped) { bookings.close() }
+    installPrivateClubContainment(JdbcLegacyClubAccess(source), bookings::bookingClubId)
+    bookingA3Routes(bookings)
+    meBookingsRoutes(bookings, events, clubs)
+    clubsRoutes(clubs, events)
+    layoutRoutes(layout, mockk())
+    hallPlanRoutes(mockk())
+}
 
 internal class ClubBotHttpFixture(
     val clock: Clock = Clock.systemUTC(),
@@ -171,6 +194,7 @@ internal class ClubBotHttpFixture(
             music,
             assets,
         )
+        app.installPlatformBookingRoutes(source)
         for (club in clubs) {
             val repo =
                 com.example.bot.data.support
@@ -192,13 +216,14 @@ internal class ClubBotHttpFixture(
         bot: Long,
         user: Long,
         hmacOnly: Boolean = false,
+        proofBot: Long = bot,
     ): String {
         val fields =
             sortedMapOf(
                 "auth_date" to clock.instant().epochSecond.toString(),
                 "user" to WebAppInitDataTestHelper.encodeUser(user),
             )
-        val message = "$bot:WebAppData\n" + fields.entries.joinToString("\n") { "${it.key}=${it.value}" }
+        val message = "$proofBot:WebAppData\n" + fields.entries.joinToString("\n") { "${it.key}=${it.value}" }
         val signature =
             Signature.getInstance("Ed25519").run {
                 initSign(signer.private)

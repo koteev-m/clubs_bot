@@ -59,6 +59,7 @@ internal class MiniAppAuthAbort : RuntimeException() {
 
 private class MiniAppAuthConfig {
     lateinit var botTokenProvider: () -> String
+    var clubBotVerifier: (suspend (ApplicationCall) -> TelegramMiniUser)? = null
 
     // Если true — отсутствие initData не считается ошибкой (например, на публичных маршрутах).
     var allowMissingInitData: Boolean = false
@@ -72,6 +73,11 @@ private class MiniAppAuthConfig {
 
 private val MiniAppAuth =
     createRouteScopedPlugin("MiniAppAuth", ::MiniAppAuthConfig) {
+        val verifyClubBot = pluginConfig.clubBotVerifier
+        if (verifyClubBot != null) {
+            onCall { call -> call.attributes.put(MiniAppUserKey, verifyClubBot(call)) }
+            return@createRouteScopedPlugin
+        }
         val tokenProvider = pluginConfig.botTokenProvider
 
         onCall { call ->
@@ -108,6 +114,12 @@ private val MiniAppAuth =
             call.attributes.put(MiniAppUserKey, user)
         }
     }
+
+// Ktor selects the nearest installation of the same plugin. A separate interceptor
+// would also run the inherited /api verifier with the platform bot's token.
+internal fun Route.withClubBotAuth(verify: suspend (ApplicationCall) -> TelegramMiniUser) {
+    install(MiniAppAuth) { clubBotVerifier = verify }
+}
 
 // -------- идемпотентность установки --------
 

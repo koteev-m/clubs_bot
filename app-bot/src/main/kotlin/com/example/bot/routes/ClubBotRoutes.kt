@@ -11,10 +11,13 @@ import com.example.bot.data.client.onboarding.prepareManagedPilotAvatar
 import com.example.bot.data.music.GuestMusicRepository
 import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.music.MusicAssetRepository
-import com.example.bot.plugins.MiniAppUserKey
+import com.example.bot.plugins.MiniAppAuthAbort
+import com.example.bot.plugins.TelegramMiniUser
 import com.example.bot.plugins.TrustedBotConnection
 import com.example.bot.plugins.hasForbiddenInitDataQuery
+import com.example.bot.plugins.rejectMiniAppInitDataQuery
 import com.example.bot.plugins.withClientContextAuth
+import com.example.bot.plugins.withClubBotAuth
 import com.example.bot.telegram.managed.ClubBotTelegram
 import com.example.bot.telegram.managed.parseManagedBotPilotUpdate
 import com.example.bot.telegram.managed.pilotAvatarDigest
@@ -72,6 +75,7 @@ internal fun Application.clubBotRoutes(
     val loader = environment.classLoader
     attributes.put(ClubBotAccess, store)
     attributes.put(ClubBotDelivery, telegram)
+    rejectMiniAppInitDataQuery("/api/branded")
     routing {
         post("/telegram/club-manager") {
             call.safeOnboarding {
@@ -172,9 +176,9 @@ internal fun io.ktor.server.routing.Route.requireClubBot(
     telegram: ClubBotTelegram,
     expectedClub: Long? = null,
 ) {
-    intercept(ApplicationCallPipeline.Plugins) {
+    withClubBotAuth { call ->
         call.ensureMiniAppNoStoreHeaders()
-        var admitted = false
+        var admitted: TelegramMiniUser? = null
         call.onboardingResponse {
             val entry = call.parameters["entry"] ?: invalidPilotCommand()
             val query = call.request.queryParameters
@@ -190,12 +194,11 @@ internal fun io.ktor.server.routing.Route.requireClubBot(
                 unknownClubBot()
             }
             if (expectedClub != null && expectedClub != state.club) unknownClubBot()
-            call.attributes.put(MiniAppUserKey, user)
             call.attributes.put(BrandedEntry, entry)
             call.attributes.put(BrandedMenu, state.desired["GUEST_MENU"] == "CLUB_AND_BOOKINGS")
             call.attributes.put(BrandedClub, state.club)
-            admitted = true
+            admitted = user
         }
-        if (!admitted) finish()
+        admitted ?: throw MiniAppAuthAbort()
     }
 }
