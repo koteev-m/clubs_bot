@@ -121,7 +121,7 @@ def verified_codex_config(env: dict[str, str]) -> set[str]:
             continue
         require(len(helpers) == 2 and helpers[0] == '', reason)  # Reset inherited helpers first.
         # Match literal shell words, never interpret the command or trust a path from the environment.
-        command = rf"""!exec[ \t]+(['"]?){re.escape(str(CODEX_CLI))}\1[ \t]+git-credential"""
+        command = rf"""!exec[ \t]+(['"]?){re.escape(str(CODEX_CLI))}\1[ \t]+(?:-c features\.secret_auth_storage=true )?git-credential"""
         require(re.fullmatch(command, helpers[1]) is not None, reason)
         require(CODEX_CLI.resolve() == CODEX_CLI and CODEX_CLI.is_file() and os.access(CODEX_CLI, os.X_OK), reason)
         require(settings.pop(f'credential.{scope}.useHttpPath', []) == ['true'], reason)
