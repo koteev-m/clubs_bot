@@ -202,6 +202,40 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(env == before)
         self.assertFalse((self.base / 'codex.called').exists())
 
+    def test_fixed_secret_auth_storage_helper_preserves_identity_and_environment(self):
+        env = self.codex_env()
+        helper = f'!exec {guard.CODEX_CLI} -c features.secret_auth_storage=true git-credential'
+        for key in ('GIT_CONFIG_VALUE_1', 'GIT_CONFIG_VALUE_6'):
+            env[key] = helper
+            before = env.copy()
+            self.assert_ok(self.check(cwd=self.worktree, env=env, expected_head=self.head))
+            self.assert_stop(self.check(env=env, expected_head='0' * 40), 'expected_head_mismatch')
+            self.assertTrue(env == before)
+        self.assertFalse((self.base / 'codex.called').exists())
+
+    def test_secret_auth_storage_near_misses_stop_before_git(self):
+        env = self.codex_env()
+        flag = '-c features.secret_auth_storage=true'
+        invalid = (
+            '-c features.secret_auth_storage=false', '-c features.secret_auth_storage=1',
+            '-c featuresXsecret_auth_storage=true', '-c features.other=true',
+            '-c features.secret_auth_storage=true.extra', '-c features.secret_auth_storage=True',
+            f'{flag} {flag}', f'{flag} -c other=true', f'{flag}; :', f'{flag}\n',
+            '-c "features.secret_auth_storage=true"', '--config features.secret_auth_storage=true',
+        )
+        with mock.patch.object(guard, 'git') as invoke:
+            for key in ('GIT_CONFIG_VALUE_1', 'GIT_CONFIG_VALUE_6'):
+                for arg in invalid:
+                    with self.subTest(key=key, arg=arg):
+                        value = f'!exec {guard.CODEX_CLI} {arg} git-credential'
+                        self.assert_stop(self.check(env={**env, key: value}), 'unmodelled_git_override')
+                for value in (f'!exec /untrusted/codex {flag} git-credential',
+                              f'!exec {guard.CODEX_CLI} git-credential {flag}',
+                              f'!exec {guard.CODEX_CLI} {flag} git-credential --extra'):
+                    self.assert_stop(self.check(env={**env, key: value}), 'unmodelled_git_override')
+            invoke.assert_not_called()
+        self.assertFalse((self.base / 'codex.called').exists())
+
     def test_independent_hosts_settings_and_literal_helper_spelling(self):
         env = self.codex_env()
         env['GIT_CONFIG_VALUE_1'] = f"!exec\t'{guard.CODEX_CLI}' git-credential"
