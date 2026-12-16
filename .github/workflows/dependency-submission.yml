@@ -38,8 +38,18 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Gradle cache & setup
+        uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+        with:
+          cache-provider: basic
+          cache-disabled: false
+          gradle-version: wrapper
+          cache-read-only: true
+          validate-wrappers: true
+
       - name: Verify resolved production dependency graph (blocking)
         run: >-
+          ./scripts/retry-command.sh --maven-429
           ./gradlew verifyResolvedProductionDependencyGraph
           --dependency-verification=strict
           --no-configuration-cache
