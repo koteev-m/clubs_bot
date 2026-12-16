@@ -3,6 +3,7 @@ package com.example.bot.routes
 import com.example.bot.booking.a3.BookingState
 import com.example.bot.clubs.InMemoryClubsRepository
 import com.example.bot.clubs.InMemoryEventsRepository
+import com.example.bot.data.client.onboarding.ClubBotRelease
 import com.example.bot.data.client.onboarding.ClubBotStore
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestClubNews
@@ -82,9 +83,15 @@ internal class ClubBotHttpFixture(
     val photos = ConcurrentHashMap<Long, ByteArray>()
     var failNext = ""
     var loseReply = ""
+    var failMenuReadback = false
     var limit = ""
     var transform = false
     var rotate = 0
+    var subscriptions = true
+    var messages = true
+    var childBacklog = 0
+    var childError = 0L
+    var syncError = 0L
     var managerError = 0L
     var backlog = 0
 
@@ -123,6 +130,7 @@ internal class ClubBotHttpFixture(
         platform: TrustedBotConnection,
         clubs: Set<Long>,
         publicationApproved: Boolean = true,
+        releases: Set<ClubBotRelease> = emptySet(),
     ): ClubBotTelegram {
         val publication = GuestPublication(clubs)
         val authority = GuestProgramAuthority(source, clock)
@@ -135,7 +143,8 @@ internal class ClubBotHttpFixture(
                 publication,
                 clock,
                 proofSeconds = 3600,
-                publicationApproved = publicationApproved,
+                publicationApproved = publicationApproved && releases.isEmpty(),
+                releases = releases,
             )
         val config =
             checkNotNull(
@@ -298,7 +307,15 @@ internal class ClubBotHttpFixture(
                     "getWebhookInfo" ->
                         buildJsonObject {
                             put("url", if (id == manager) "$origin$managerPath" else hooks[id].orEmpty())
-                            put("pending_update_count", if (id == manager) backlog else 0)
+                            put("pending_update_count", if (id == manager) backlog else childBacklog)
+                            if (id != manager && childError > 0) put("last_error_date", childError)
+                            if (id == manager && subscriptions) {
+                                put("allowed_updates", JsonArray(listOf(JsonPrimitive("managed_bot"))))
+                            }
+                            if (id != manager && messages) {
+                                put("allowed_updates", JsonArray(listOf(JsonPrimitive("message"))))
+                            }
+                            if (syncError > 0 && id == manager) put("last_synchronization_error_date", syncError)
                             if (managerError > 0 && id == manager) put("last_error_date", managerError)
                         }
                     "setWebhook" -> {
@@ -338,6 +355,10 @@ internal class ClubBotHttpFixture(
                         }
                     "setChatMenuButton", "setMyName", "setMyDescription", "setMyShortDescription" -> {
                         data.putAll(body)
+                        if (method == "setChatMenuButton" && failMenuReadback) {
+                            failMenuReadback = false
+                            failNext = "getChatMenuButton"
+                        }
                         JsonPrimitive(true)
                     }
                     "getMyName", "getMyDescription", "getMyShortDescription" ->

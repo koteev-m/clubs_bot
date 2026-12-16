@@ -1,6 +1,7 @@
 package com.example.bot.routes
 
 import com.example.bot.data.client.ClientAudience
+import com.example.bot.data.client.onboarding.ClubBotRelease
 import com.example.bot.data.client.onboarding.ClubBotStore
 import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.OnboardingActor
@@ -127,22 +128,32 @@ internal open class ClubBotSelfServiceFixture : GuestCabinetRoutesFixture() {
         setBody(event.toString())
     }
 
-    protected fun fixture(block: suspend ApplicationTestBuilder.(DataSource, Fixture, ClubBotHttpFixture) -> Unit) =
-        database { db ->
-            val test = prepare(db)
-            ClubBotHttpFixture(clock).use { http ->
-                testApplication {
-                    application {
-                        install(ContentNegotiation) { json() }
-                        installJsonErrorPages()
-                        val platform = TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN }
-                        installClientContextAuth(platform, includePlatformOnboarding = false)
-                        http.install(this, db, platform, setOf(test.club.toLong(), test.other.toLong()))
-                    }
-                    block(db, test, http)
+    protected fun fixture(
+        continuous: Boolean = false,
+        block: suspend ApplicationTestBuilder.(DataSource, Fixture, ClubBotHttpFixture) -> Unit,
+    ) = database { db ->
+        val test = prepare(db)
+        ClubBotHttpFixture(clock).use { http ->
+            testApplication {
+                application {
+                    install(ContentNegotiation) { json() }
+                    installJsonErrorPages()
+                    val platform = TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN }
+                    installClientContextAuth(platform, includePlatformOnboarding = false)
+                    val club = test.club.toLong()
+                    val targets =
+                        if (continuous) {
+                            val ownerClient = db.scalar("SELECT client_id FROM client_clubs WHERE club_id=$club")
+                            setOf(ClubBotRelease(http.manager, ownerClient.toLong(), club, bot))
+                        } else {
+                            emptySet()
+                        }
+                    http.install(this, db, platform, setOf(club, test.other.toLong()), releases = targets)
                 }
+                block(db, test, http)
             }
         }
+    }
 }
 
 internal open class ClubBotSelfServiceTest : ClubBotSelfServiceFixture() {

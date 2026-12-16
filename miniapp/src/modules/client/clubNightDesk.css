@@ -229,6 +229,16 @@
   color: var(--ob-muted);
 }
 
+.night-desk-bookings .night-booking-status:is([data-status='BOOKED'], [data-status='CONFIRMED']) {
+  color: var(--nc-success);
+  font-weight: 650;
+}
+
+.night-desk-bookings .night-booking-status[data-status='CANCELLED'] {
+  color: var(--nc-danger);
+  font-weight: 650;
+}
+
 .night-work-booking-summary {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

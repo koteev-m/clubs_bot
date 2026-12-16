@@ -60,10 +60,12 @@ data class ClubBotRecord(
     val started: Boolean = false,
     val visited: Boolean = false,
     val previousHook: String = "",
+    val continuity: ClubBotContinuity? = null,
 ) {
     fun fenced(reason: String) =
         copy(
             phase = "PAUSED",
+            continuity = null,
             entry = UUID.randomUUID().toString(),
             issue = reason,
             pending = "",
@@ -79,6 +81,12 @@ data class ClubBotRecord(
             proofUntil = 0,
             retryAt = 0,
         )
+
+    // A background observation does not change the editor revision or authorize another action.
+    fun sameRevision(other: ClubBotRecord): Boolean {
+        val seen = other.continuity?.monitoredAt ?: return this == other
+        return copy(continuity = continuity?.copy(monitoredAt = seen)) == other
+    }
 
     fun publicStart() = "club_" + digest(entry).take(PUBLIC_TAG_SIZE)
 
@@ -207,11 +215,61 @@ class ClubBotStore(
     private val clock: Clock,
     private val proofSeconds: Long = CLOSED_PROOF_SECONDS,
     private val publicationApproved: Boolean = false,
+    private val releases: Set<ClubBotRelease> = emptySet(),
     private val dispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
 ) {
+    val control = Control()
+
+    inner class Control internal constructor() {
+        fun monitors(record: ClubBotRecord) =
+            publication.allowedTelegramIds == null &&
+                publication.allowsClient(record.client) &&
+                record.club in publication.clubIds &&
+                releases.any { it.matches(record) }
+
+        // A concurrent settings edit cannot undo a loss of control. Never cross an entry boundary.
+        suspend fun fence(
+            expected: ClubBotRecord,
+            visibilityMismatch: Boolean = false,
+        ) {
+            tx { sql ->
+                val current = sql.live(expected.entry)
+                // A concurrent owner publication legitimately changes restricted access to open.
+                val opening = current.phase == "PUBLIC" || current.phase == "PUBLISHING" && current.pending == "OPEN"
+                if (visibilityMismatch && expected.phase != "PUBLIC" && opening) return@tx
+                if (current.bot == expected.bot) sql.save(current.fenced("CONTROL_CHANGED"), "FENCE")
+            }
+        }
+
+        // Only the supervisor advances this timestamp, after a complete check. Do not invalidate
+        // a user's editor or grow the command journal each minute. The row is locked by live().
+        suspend fun monitored(
+            expected: ClubBotRecord,
+            at: Long,
+        ) {
+            tx { sql ->
+                val current = sql.live(expected.entry)
+                val proof = current.continuity ?: fail("not_found")
+                if (current != expected || at <= proof.monitoredAt) return@tx
+                val next = current.copy(continuity = proof.copy(monitoredAt = at))
+                if (!next.controlValid(clock.instant().epochSecond)) fail("not_found")
+                check(
+                    sql.update(
+                        "UPDATE club_bot_installations SET document=? WHERE entry_id=? AND revision=?",
+                        Json.encodeToString(next),
+                        key(current.entry),
+                        current.version,
+                    ) == 1,
+                )
+            }
+        }
+    }
+
     init {
         require(proofSeconds in 1..CLOSED_PROOF_SECONDS)
         require(manager > 0 && primary > 0 && primary != manager && clubs.isNotEmpty())
+        require(!publicationApproved || releases.isEmpty())
+        require(releases.all { it.manager == manager && it.club in clubs && it.bot != primary })
         // Before exposing routes, persist a shorter policy even for idle connections.
         for (club in clubs.sorted()) {
             source.onboardingTransaction(readOnly = false) { sql ->
@@ -259,9 +317,18 @@ class ClubBotStore(
 
     private fun bounded(r: ClubBotRecord): ClubBotRecord {
         val now = clock.instant().epochSecond
-        val blocked = r.phase in setOf("PUBLIC", "PUBLISHING") && (!publicationApproved || !r.started)
+        val publishing = r.phase in setOf("PUBLIC", "PUBLISHING")
+        val observed = r.continuity != null
+        val eligible = control.monitors(r)
+        // Historical synthetic rows have no explicit continuous publication. Never upgrade them.
+        val blocked = publishing && ((!publicationApproved && r.continuity == null) || !r.started)
         val permit = r.rotation
         return when {
+            observed && !eligible -> r.fenced("CONTROL_CHANGED")
+            observed && !r.controlValid(now) -> r.fenced("MONITOR_GAP")
+            observed && r.phase == "PUBLIC" -> r
+            // Pre-release closed visits lack the subscription and monitoring history.
+            !observed && r.phase == "CHECK" && r.started && eligible -> r.fenced("RECHECK")
             blocked || r.started && !r.fresh(now, proofSeconds) -> r.fenced("PROOF_EXPIRED")
             r.phase == "ROTATING" && permit != null -> {
                 val end = minOf(permit.until, permit.proofAt + proofSeconds)
@@ -478,6 +545,9 @@ class ClubBotStore(
         session.lockActiveClient(client)
         val current = read(club) ?: fail("not_found")
         val inactive = current.entry != entry || current.client != client || current.bot == null
+        if (current.continuity != null && !available(current)) {
+            throw ProofBoundary(current.entry, current.fenced("CLUB_UNAVAILABLE"))
+        }
         if (inactive ||
             session.businessOwnerRef(client, club, current.owner) != current.ownership ||
             user(current.telegram)?.long("id") != current.owner
@@ -514,9 +584,20 @@ class ClubBotStore(
         action: String,
     ): ClubBotRecord =
         tx { sql ->
-            if (sql.live(expected.entry) != expected) fail("version_conflict")
+            val current = sql.live(expected.entry)
+            if (!current.sameRevision(expected)) fail("version_conflict")
             require(expected.club == next.club && expected.bot == next.bot && expected.owner == next.owner)
-            sql.save(next, action)
+            val result =
+                if (current.phase in activePhases && next.phase == current.phase) {
+                    next.copy(continuity = current.continuity)
+                } else {
+                    next
+                }
+            if (current.phase == "PUBLISHING" && result.phase == "PUBLIC" && current.continuity != null) {
+                val now = clock.instant().epochSecond
+                if (!current.fresh(now, proofSeconds) || !result.controlValid(now)) fail("version_conflict")
+            }
+            sql.save(result, action)
         }
 
     suspend fun forSync(
@@ -538,7 +619,7 @@ class ClubBotStore(
 
     suspend fun image(state: ClubBotRecord): ByteArray =
         tx { sql ->
-            if (sql.live(state.entry) != state) fail("version_conflict")
+            if (!sql.live(state.entry).sameRevision(state)) fail("version_conflict")
             val queryText = "SELECT image FROM club_bot_images WHERE club_id=? AND digest=?"
             sql.connection.prepareStatement(queryText).use { query ->
                 query.setLong(1, state.club)
@@ -560,7 +641,9 @@ class ClubBotStore(
     ): Boolean =
         tx { sql ->
             val current = sql.live(expected.entry)
-            if (current != expected || current.phase !in activePhases) fail("not_found")
+            if (!current.sameRevision(expected) || current.phase !in activePhases) {
+                fail("not_found")
+            }
             val accepted = clock.instant().epochSecond
             val tooLate = !current.started && accepted - sentAt >= proofSeconds
             if (sentAt !in current.since..accepted || accepted - sentAt > START_WINDOW || tooLate) {
@@ -586,6 +669,7 @@ class ClubBotStore(
                     current.copy(
                         started = true,
                         proofAt = sentAt,
+                        continuity = if (control.monitors(current)) ClubBotContinuity(accepted) else null,
                         acceptedAt = accepted,
                         visitKey = visitKey,
                         visitIssuedAt = accepted,
@@ -836,8 +920,12 @@ class ClubBotStore(
                 }
                 if (owner) {
                     if (phase == "RECOVERY") put("recovery", digest(record.ownership))
-                    put("publicationApproved", publicationApproved)
-                    if (record.started) put("proofUntil", minOf(record.proofUntil, record.proofAt + proofSeconds))
+                    put("publicationApproved", publicationApproved || control.monitors(record))
+                    if (phase == "PUBLIC" && record.continuity != null) {
+                        put("continuous", true)
+                    } else if (record.started) {
+                        put("proofUntil", minOf(record.proofUntil, record.proofAt + proofSeconds))
+                    }
                     put("suggestion", record.username.ifBlank { suggest(settings.getValue("NAME")) })
                     put("available", sql.available(record))
                     put("retryAt", record.retryAt)
@@ -1028,14 +1116,21 @@ class ClubBotStore(
                 "PUBLISH" -> {
                     expect("CHECK")
                     val checked = r.visited && r.started && r.pending.isEmpty()
-                    if (!publicationApproved) fail("version_conflict")
+                    val continuous = control.monitors(r)
+                    if (!publicationApproved && !continuous) fail("version_conflict")
                     if (!checked ||
                         !sql.available(r) ||
                         r.desired != r.verified
                     ) {
                         fail("version_conflict")
                     }
-                    r.copy(phase = "PUBLISHING", issue = "")
+                    val at = now.epochSecond
+                    if (!r.fresh(at, proofSeconds) || r.issue.isNotEmpty()) fail("version_conflict")
+                    r.copy(
+                        phase = "PUBLISHING",
+                        issue = "",
+                        continuity = r.continuity?.copy(requestedAt = at),
+                    )
                 }
                 "PAUSE" -> {
                     expect("CHECK", "PUBLIC", "PREPARING", "PUBLISHING")
@@ -1071,6 +1166,7 @@ class ClubBotStore(
                 "ROTATE" -> {
                     expect("CHECK", "PUBLIC")
                     val at = now.epochSecond
+                    if (r.phase == "PUBLIC" && r.continuity != null) fail("version_conflict")
                     val currentProof = r.started && r.fresh(at, proofSeconds)
                     if (!currentProof || r.pending.isNotEmpty() || r.tokenTag.isEmpty()) {
                         fail("version_conflict")
@@ -1108,7 +1204,10 @@ class ClubBotStore(
                     expect("CHECK", "PUBLIC", "PREPARING", "PUBLISHING", "ROTATING")
                     if (r.phase == "ROTATING" && r.pending.isNotEmpty()) fail("version_conflict")
                     if (now.epochSecond < r.retryAt || r.issue.isEmpty()) fail("version_conflict")
-                    r.copy(issue = "", retryAt = 0, pending = "")
+                    // A background menu write may precede every other field. Keep its claim until readback.
+                    val reconcile =
+                        r.pending == PilotField.OPEN_BUTTON.name || (r.continuity != null && r.pending == "OPEN")
+                    r.copy(issue = "", retryAt = 0, pending = if (reconcile) r.pending else "")
                 }
                 else -> fail("validation_error")
             }
@@ -1185,7 +1284,12 @@ internal fun OnboardingSql.checkGuestInstallation(
         ) ?: fail("not_found")
     val state = Json.decodeFromString<ClubBotRecord>(checkNotNull(row["document"]))
     val session = OnboardingSession(this, actor, null, null, clock)
-    if (state.started && !state.fresh(clock.instant().epochSecond, CLOSED_PROOF_SECONDS)) {
+    val now = clock.instant().epochSecond
+    if (state.continuity != null && !state.controlValid(now)) {
+        throw ProofBoundary(state.entry, state.fenced("MONITOR_GAP"))
+    }
+    val closed = state.continuity == null || state.phase != "PUBLIC"
+    if (closed && state.started && !state.fresh(now, CLOSED_PROOF_SECONDS)) {
         throw ProofBoundary(state.entry, state.fenced("PROOF_EXPIRED"))
     }
     if (!state.canEnter(actor.telegramUserId) ||

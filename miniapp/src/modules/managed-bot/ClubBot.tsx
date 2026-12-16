@@ -28,13 +28,13 @@ type Person = { id: string; role: string; name?: string; version: string; permis
 type State = { editorScope: string; mode: string; version: string; manager: string; owner: boolean; status?: keyof typeof titles;
   permissions: Right[]; username?: string; suggestion?: string; settings: Settings; team?: Person[];
   candidates?: { key: string; username: string }[]; link?: string; preview?: string; issue?: string;
-  recovery?: string; publicationApproved?: boolean; proofUntil?: number;
+  recovery?: string; publicationApproved?: boolean; continuous?: boolean; proofUntil?: number;
   retryAt?: number; applied: string[]; visited?: boolean; started?: boolean; ready?: boolean; available?: boolean; pending?: string };
 type Props = { credential: string; club: ClubProfile; back: () => void; reportPending: (pending: boolean) => void };
 const handle = /^[a-z][a-z0-9_]{1,28}bot$/i;
 const sensitive = {
   RELEASE: ['Завершить прежнее подключение', 'История сохранится. Прежний бот и права сотрудников не перейдут к вам. Для своего бота потребуется новая проверка.'],
-  PAUSE: ['Приостановить бота', 'Гостевой кабинет закроется. После проверки доступы сотрудников нужно будет выдать заново.'],
+  PAUSE: ['Приостановить бота', 'Вход гостей и отправка сообщений остановятся. Права сотрудникам нужно будет выдать снова.'],
   ROTATE: ['Обновить защиту', 'Прежнее подключение перестанет работать. Потребуется снова проверить бота и выдать доступы.'],
   DISCONNECT: ['Отключить бота', 'Вход и права сотрудников закроются. Сам бот останется у вас в Telegram, данные клуба сохранятся.'],
   CANCEL: ['Отменить заявку', 'Если вы уже создали бота, он останется у вас. Его можно будет выбрать при следующем подключении.'],
@@ -49,6 +49,7 @@ export function creationLink(manager: string, username: string, name: string) {
 
 export function matchesReceipt(before: string, receipt: { version: string; replay: boolean }, after: State, body: Record<string, unknown>) {
   if (receipt.replay || after.version !== receipt.version || BigInt(receipt.version) !== BigInt(before) + 1n) return false;
+  if (body.action === 'PUBLISH') return after.owner && after.status === 'PUBLISHING' && !after.link;
   if (body.action === 'SAVE') {
     const key = body.field as Key;
     return typeof body.value === 'string' && after.settings[key] === body.value.trim();
@@ -65,6 +66,7 @@ function check(data: State) {
   if (data.mode !== 'self-service' || !/^[a-f0-9]{64}$/.test(data.editorScope ?? '') || !/^\d+$/.test(data.version) || !Array.isArray(data.permissions) ||
     !Array.isArray(data.applied) || !data.settings || typeof data.owner !== 'boolean' ||
     (data.status && !Object.hasOwn(titles, data.status)) || (data.owner && !data.status) ||
+    (data.continuous !== undefined && (data.continuous !== true || !data.owner || data.status !== 'PUBLIC' || data.proofUntil !== undefined)) ||
     (data.preview && (!data.owner || data.status !== 'CHECK' || !/^https:\/\/t\.me\/\w+\?start=[\w-]{43}$/.test(data.preview))) ||
     (data.link && (!data.permissions.includes('LINK') || !/^https:\/\/t\.me\/\w+\?start=club_[0-9a-f]{20}$/.test(data.link)))) throw Error();
   return data;
@@ -108,7 +110,7 @@ export default function ClubBot({ credential, club, back, reportPending }: Props
   const open = (url: string) => {
     try { telegram.openTelegramLink(url); } catch { notify('Не получилось открыть Telegram. Попробуйте ещё раз с телефона.'); }
   };
-  const run = useCallback(async (operation?: Record<string, unknown>, avatar?: File) => {
+  const run = useCallback(async (operation?: Record<string, unknown>, avatar?: File, manualRefresh = false) => {
     if (lock.current) return;
     const request = ++sequence.current.value;
     const controller = new AbortController();
@@ -170,7 +172,11 @@ export default function ClubBot({ credential, club, back, reportPending }: Props
         ['PREPARING', 'PUBLISHING', 'ROTATING'].includes(next.status ?? '') ||
         (next.started && !next.ready && ['CHECK', 'PUBLIC'].includes(next.status ?? ''))
       );
-      if (continuing || (operation?.action === 'SAVE' && (avatar || !next.applied.includes(String(operation.field)))) ||
+      // A passive focus event must not retry an unresolved operation.
+      const checkMenu = manualRefresh && next.owner && next.started && state?.editorScope === next.editorScope &&
+        (next.status === 'CHECK' || next.status === 'PUBLIC') && next.issue && next.pending === 'OPEN_BUTTON' &&
+        (next.retryAt ?? 0) <= Math.floor(Date.now() / 1000);
+      if (continuing || checkMenu || (operation?.action === 'SAVE' && (avatar || !next.applied.includes(String(operation.field)))) ||
           operation?.action === 'RETRY') {
         set(next);
         endpoint = path + '/sync';
@@ -236,6 +242,9 @@ export default function ClubBot({ credential, club, back, reportPending }: Props
     return () => clearTimeout(id);
   }, [state?.proofUntil]);
   const phase = state?.status;
+  const resume = state?.publicationApproved === true
+    ? 'После проверки опубликуйте бота, чтобы открыть доступ гостям.'
+    : 'Пройдите закрытую проверку заново. Публикация пока недоступна.';
   const creating = !!phase && initial.includes(phase);
   const active = (phase === 'CHECK' && state?.started) || phase === 'PUBLIC' || state && !state.owner;
   const changed = dirty && base !== state?.version && pane !== 'settings';
@@ -317,19 +326,24 @@ export default function ClubBot({ credential, club, back, reportPending }: Props
             <button className="cb-text" onClick={() => ask('CANCEL')}>Отменить заявку</button>
           </>}
           {phase === 'PREPARING' && <p>Настраиваем защищённый вход. Оформление применим после вашей проверки.</p>}
-          {phase === 'PAUSED' && <>{state.issue === 'PROOF_EXPIRED' && <p>Срок проверки закончился. Вход гостей и отправка сообщений остановлены.</p>}<p>Проверьте, что бот по-прежнему ваш. Затем заново откройте его для проверки.</p>
+          {phase === 'PAUSED' && <>
+            {state.issue === 'PROOF_EXPIRED' && <p>Срок проверки закончился.</p>}
+            {state.issue === 'MONITOR_GAP' && <p>Не удалось вовремя проверить связь с Telegram.</p>}
+            {state.issue === 'CONTROL_CHANGED' && <p>Настройки или права управления ботом изменились.</p>}
+            <p>Вход гостей и отправка сообщений остановлены. Убедитесь, что бот по-прежнему ваш. {resume}</p>
             <button className="ob-button po-primary" onClick={() => send('RECHECK')}>Проверить подключение</button></>}
           {phase === 'CHECK' && state.owner && <>
             {!state.available ? <p>Сначала откройте гостевой доступ к самому заведению в кабинете.</p> :
               <><p>{!state.publicationApproved ? (state.visited ? 'Кабинет проверен.' : 'Откройте бота, нажмите «Запустить» и откройте клуб. Доступ пока только у вас.') :
-                state.visited ? 'Кабинет проверен. После публикации гости смогут пользоваться ботом.' :
+                state.visited ? 'Кабинет проверен. После публикации любой гость сможет открыть его через бота.' :
                 'Откройте бота, нажмите «Запустить» и откройте клуб. Затем вернитесь сюда для публикации.'}</p>
               {state.visited && !state.publicationApproved && <p>Публикация пока недоступна.</p>}
               {state.publicationApproved && state.visited && state.ready && !state.issue && <button className="ob-button po-primary" onClick={() => send('PUBLISH')}>Опубликовать бота</button>}
               {state.preview && <button className={'ob-button' + (!state.visited ? ' po-primary' : '')}
                 onClick={() => open(state.preview!)}>Открыть своего бота <ArrowUpRight size={18}/></button>}</>}
           </>}
-          {state.owner && state.proofUntil && <small>Доступ подтверждён до {new Date(state.proofUntil * 1000).toLocaleString('ru-RU')}.</small>}
+          {state.continuous && <p>Гостевой кабинет открыт. Продлевать доступ не нужно.</p>}
+          {state.owner && state.proofUntil && <small>Закрытая проверка действует до {new Date(state.proofUntil * 1000).toLocaleString('ru-RU')}.</small>}
           {state.link && <BotLink url={state.link} open={open} />}
           {!phase && !state.link && state.permissions.length === 1 && state.permissions[0] === 'LINK' &&
             <p>Ссылка появится после публикации.</p>}
@@ -339,10 +353,14 @@ export default function ClubBot({ credential, club, back, reportPending }: Props
           <p>{state.issue === 'WAIT' ? 'Telegram попросил немного подождать.' : state.pending === 'AVATAR' ?
             'Фотография может отличаться после обработки Telegram. Применение не подтверждено.' :
             'Не удалось подтвердить результат в Telegram. Сначала обновите состояние.'}</p>
+          {state.owner && state.pending === 'OPEN_BUTTON' && <details>
+            <summary>Если кнопка не появилась</summary>
+            <p>Сначала обновите состояние. Если настройки кнопки по-прежнему не совпадают, приостановите бота и проверьте подключение заново. Права сотрудникам придётся выдать снова.</p>
+          </details>}
           {state.owner && state.pending === 'AVATAR' &&
             <button className="ob-button" onClick={() => send('SKIP_AVATAR')}>Оставить текущее фото в Telegram</button>}
           {state.owner && <button className="ob-button" disabled={waiting > 0}
-            onClick={() => send('RETRY')}>{waiting ? 'Повтор через ' + waiting + ' с' : 'Повторить настройку'}</button>}
+            onClick={() => send('RETRY')}>{waiting ? 'Повтор через ' + waiting + ' с' : state.pending === 'OPEN' ? 'Проверить публикацию' : 'Повторить настройку'}</button>}
         </section>}
         {active && pane === 'home' && <div className="ob-card cb-stack">
           {Object.keys(state.settings).length > 0 && <button className="cb-row" onClick={() => go('settings')}>
@@ -391,15 +409,16 @@ export default function ClubBot({ credential, club, back, reportPending }: Props
         </section>}
         {state.owner && pane === 'home' && !creating && phase !== 'REQUEST' && phase !== 'RECOVERY' && <details className="ob-card">
           <summary>Безопасность и отключение</summary>
-          {active && <><button className="cb-text" onClick={() => ask('PAUSE')}>Приостановить</button>
-            <button className="cb-text" onClick={() => ask('ROTATE')}>Обновить защиту</button></>}
+          {(active || phase === 'PUBLISHING') && <button className="cb-text" onClick={() => ask('PAUSE')}>Приостановить</button>}
+          {active && !state.continuous && <button className="cb-text" onClick={() => ask('ROTATE')}>Обновить защиту</button>}
           <button className="cb-text" onClick={() => ask('DISCONNECT')}>Отключить бота</button>
         </details>}
         {critical && <section className="ob-card cb-stack" role="alert"><h2>{sensitive[critical][0]}?</h2><p>{sensitive[critical][1]}</p>
+          {critical === 'PAUSE' && <p>{resume}</p>}
           <button className="ob-button" onClick={() => send(critical, critical === 'RELEASE' ? { recovery: state.recovery } : {})}>{sensitive[critical][0]}</button>
           <button className="cb-text" onClick={() => ask(undefined)}>Оставить как есть</button></section>}
       </fieldset>}
-      <button className="cb-text" disabled={busy} onClick={() => void run()}>Обновить состояние</button>
+      <button className="cb-text" disabled={busy} onClick={() => void run(undefined, undefined, true)}>Обновить состояние</button>
     </div>
   </Shell>;
 }

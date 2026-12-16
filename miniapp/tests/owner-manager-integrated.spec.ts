@@ -1299,8 +1299,24 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     await nav.getByRole('button', { name: 'Брони' }).click();
     await desk.getByRole('searchbox', { name: 'Поиск брони' }).fill('Алексей');
     await expect(desk.getByRole('button', { name: /Алексей/ })).toBeVisible();
+    const checkBookingStatus = async (label: 'Подтверждена' | 'Отменена', part: 'list' | 'card') => {
+      const area = part === 'list' ? desk.getByRole('button', { name: /Алексей/ }) :
+        desk.getByRole('region', { name: 'Карточка брони' });
+      const badge = area.getByText(label, { exact: true });
+      await expect(badge).toBeVisible();
+      const confirmed = label === 'Подтверждена';
+      for (const scheme of ['light', 'dark'] as const) {
+        await telegramTheme(page, scheme);
+        const rgb = await badge.evaluate((node) => getComputedStyle(node).color.match(/\d+/g)!.map(Number));
+        expect(confirmed ? rgb[1] : rgb[0]).toBeGreaterThan(Math.max(rgb[2], confirmed ? rgb[0] : rgb[1]));
+        expect(await contrast(badge)).toBeGreaterThanOrEqual(4.5);
+        await shot(page, `floor-${confirmed ? 'confirmed' : 'cancelled'}-${part}-${scheme}.png`, false, badge);
+      }
+    };
+    await checkBookingStatus('Подтверждена', 'list');
     await shot(page, 'floor-shift.png');
     await desk.getByRole('button', { name: /Алексей/ }).click();
+    await checkBookingStatus('Подтверждена', 'card');
     await expect(desk.getByRole('button', { name: 'Посадить по брони' })).toBeVisible();
     const bookingCard = desk.getByRole('region', { name: 'Карточка брони' });
     const moveBox = (await bookingCard.getByRole('button', { name: 'Перенести бронь' }).boundingBox())!;
@@ -1329,6 +1345,12 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
     await expect(seat.getByText('Стол 2', { exact: false })).toBeVisible();
 
     await seat.getByRole('button', { name: 'Закрыть форму' }).click();
+    await desk.getByRole('button', { name: 'Брони', exact: true }).click();
+    await desk.getByRole('searchbox', { name: 'Поиск брони' }).fill('Алексей');
+    await checkBookingStatus('Отменена', 'list');
+    await desk.getByRole('button', { name: /Алексей/ }).click();
+    await checkBookingStatus('Отменена', 'card');
+    await desk.getByRole('region', { name: 'Карточка брони' }).getByRole('button', { name: 'Назад' }).click();
     const managementPage = await browser.newPage(mobile);
     try {
       await open(managementPage, clubManager, '/app?mode=cabinet');
@@ -1432,15 +1454,39 @@ test('mobile manager opens the floor desk after ordinary setup and records mixed
       assignmentId: secondAssignment.id, expectedAssignmentVersion: secondAssignment.version,
       reason: 'Проверка завершена',
     });
-    const team = await api(request, clubManager, roster);
-    const floorAssignment = team.assignments.find((entry: { role: string }) => entry.role === 'FLOOR_MANAGER');
-    expect(floorAssignment).toBeDefined();
     // After another party takes the same table, history still addresses the original seating.
     const originalSession = released.halls[0].tables[0].lastSessionId;
     await api(request, floor, operations, {
       action: 'seat', nightId, tableId: table.id, mode: 'CLUB', expectedLastSessionId: originalSession,
     });
-    expect((await request.post('/fixture/close-shift/' + club.id + '/' + nightId)).status()).toBe(204);
+    // Client shifts reject the legacy fixture closer. Exercise the current scoped finance API.
+    const finance = await identity(request, 'staff');
+    const financeInvite = await invite(clubManager, 'FINANCE_MANAGER');
+    const financePreview = await api(request, finance, '/api/client/manager-invitations/resolve', {
+      token: financeInvite.token,
+    });
+    await api(request, finance, '/api/client/manager-invitations/' + financePreview.id + '/claim', {
+      token: financeInvite.token, expectedVersion: financePreview.version,
+    });
+    const financePath = clubApi + '/finance/shifts';
+    const report = await api(request, finance, financePath + '/' + nightId);
+    expect(report.status).toBe('DRAFT');
+    const counts = (fields: { id: string; editable: boolean }[], zero: number | string) =>
+      Object.fromEntries(fields.filter((item) => item.editable).map(({ id }) => [id, zero]));
+    await api(request, finance, financePath, {
+      action: 'submit', nightId, revision: report.revision,
+      people: { women: 0, men: 0, rejected: 0 },
+      bracelets: counts(report.bracelets, 0), articles: counts(report.articles, '0'),
+    });
+    const submitted = await api(request, finance, financePath + '/' + nightId);
+    expect(submitted.closeProblems).toEqual([]);
+    const closed = await api(request, finance, financePath, {
+      action: 'close', nightId, revision: submitted.revision, confirmed: true,
+    });
+    expect(closed.status).toBe('CLOSED');
+    const team = await api(request, clubManager, roster);
+    const floorAssignment = team.assignments.find((entry: { role: string }) => entry.role === 'FLOOR_MANAGER');
+    expect(floorAssignment).toBeDefined();
     await open(page, floor, '/app?mode=client&screen=club&resource=' + club.id + '&night=' + nightId);
     await desk.getByRole('button', { name: 'Финансы', exact: true }).click();
     const history = desk.getByRole('region', { name: 'История посадок' });

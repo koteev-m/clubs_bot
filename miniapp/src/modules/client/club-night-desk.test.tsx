@@ -307,6 +307,27 @@ it('offers an independent card top-up with all money in the main category', asyn
   );
 });
 
+it.each([
+  ['BOOKED', 'Подтверждена'],
+  ['CONFIRMED', 'Подтверждена'],
+  ['CANCELLED', 'Отменена'],
+  ['NO_SHOW', 'Не пришли'],
+])('shows the textual booking status %s separately in list and details', async (status, label) => {
+  const current = view();
+  current.bookings = [{
+    id: 'book', tableId: '1', guestName: 'Гость', guests: 3, status,
+    updatedAt: '2026-11-27T18:20:30Z',
+  }];
+  useServer(() => current, vi.fn());
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Брони' }));
+  const row = screen.getByRole('button', { name: /Гость.*гостей: 3/ });
+  expect(within(row).getByText(label).getAttribute('data-status')).toBe(status);
+  fireEvent.click(row);
+  const card = screen.getByRole('region', { name: 'Карточка брони' });
+  expect(within(card).getByText(label).getAttribute('data-status')).toBe(status);
+});
+
 it('seats an existing booking using a recorded deposit without duplicating money or planned attendance', async () => {
   const current = view();
   current.halls[0].tables[0] = {
