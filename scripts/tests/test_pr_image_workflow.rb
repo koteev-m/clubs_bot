@@ -109,6 +109,15 @@ class PrImageWorkflowTest < Minitest::Test
     end
   end
 
+  %w[login passwd].each do |package|
+    define_method("test_#{package.tr('-', '_')}_fixed_version_required") do
+      step("Verify runtime image")["run"].sub!(
+        " #{package})\" = '1:4.13+dfsg1-4ubuntu3.4'", " #{package})\" = '1:4.13+dfsg1-4ubuntu3.2'",
+      )
+      rejects
+    end
+  end
+
   def test_aggregate_cannot_accept_failure
     @workflow["jobs"]["build-and-push"]["steps"][0]["run"] = "true"
     rejects

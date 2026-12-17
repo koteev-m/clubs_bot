@@ -2489,6 +2489,8 @@ module WorkflowCapabilityPolicy
       'test "$(dpkg-query -W -f=\'${Version}\' libc6)" = \'2.39-0ubuntu8.13\'',
       'test "$(dpkg-query -W -f=\'${Version}\' libc-bin)" = \'2.39-0ubuntu8.13\'',
       'test "$(dpkg-query -W -f=\'${Version}\' locales)" = \'2.39-0ubuntu8.13\'',
+      'test "$(dpkg-query -W -f=\'${Version}\' login)" = \'1:4.13+dfsg1-4ubuntu3.4\'',
+      'test "$(dpkg-query -W -f=\'${Version}\' passwd)" = \'1:4.13+dfsg1-4ubuntu3.4\'',
     ]
     reject("#{context}: runtime package/user assertion missing") unless
       required_runtime.all? { |line| runtime.fetch("run").lines.map(&:strip).include?(line) }
