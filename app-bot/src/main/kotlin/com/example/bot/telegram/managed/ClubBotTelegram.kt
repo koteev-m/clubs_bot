@@ -50,7 +50,9 @@ internal class ClubBotRetry(
     val seconds: Long,
 ) : Exception()
 
-private class Fenced : Exception()
+private class Fenced(
+    val visibilityMismatch: Boolean = false,
+) : Exception()
 
 private fun lostControl(): Nothing = throw Fenced()
 
@@ -183,10 +185,15 @@ internal class ClubBotTelegram(
         confirmedName: ((String) -> Unit)? = null,
     ): PilotSecret {
         val managerInfo = read(manager, "getWebhookInfo") as? JsonObject ?: unavailable()
-        val lastError = (managerInfo["last_error_date"] as? JsonPrimitive)?.longOrNull ?: 0
-        val missed = r.checkedAt > 0 && now - r.checkedAt >= MAX_GAP
+
+        val checked = r.continuity?.monitoredAt?.takeIf { it > 0 } ?: r.checkedAt
+        val missed = checked > 0 && now - checked >= MAX_GAP
+        if (store.control.monitors(r)) {
+            checkSubscription(managerInfo, "managed_bot")
+            if (deliveryError(managerInfo, "last_synchronization_error_date") >= r.since) lostControl()
+        }
         if (managerInfo["url"].textValue() != "$origin/telegram/club-manager" ||
-            lastError >= r.since ||
+            deliveryError(managerInfo, "last_error_date") >= r.since ||
             missed
         ) {
             lostControl()
@@ -224,28 +231,62 @@ internal class ClubBotTelegram(
         return result["is_access_restricted"] == JsonPrimitive(restricted) && users == JsonArray(emptyList())
     }
 
-    private suspend fun hookUrl(secret: PilotSecret): String {
+    private fun deliveryError(
+        info: JsonObject,
+        field: String,
+    ): Long {
+        val value = info[field] ?: return 0
+        return (value as? JsonPrimitive)?.longOrNull ?: lostControl()
+    }
+
+    private fun checkSubscription(
+        info: JsonObject,
+        required: String,
+    ) {
+        val subscriptions = info["allowed_updates"] as? JsonArray ?: lostControl()
+        if (JsonPrimitive(required) !in subscriptions) lostControl()
+    }
+
+    private suspend fun hookUrl(
+        secret: PilotSecret,
+        active: ClubBotRecord? = null,
+        receivingStart: Boolean = false,
+    ): String {
         val current = read(secret, "getWebhookInfo") as? JsonObject ?: unavailable()
-        return current["url"].textValue() ?: unavailable()
+        val url = current["url"].textValue() ?: unavailable()
+        if (active != null && store.control.monitors(active)) {
+            if (url != hook(active)) lostControl()
+            checkSubscription(current, "message")
+            // Only the manager receives ownership signals. Don't prevent Telegram from
+            // redelivering a child's Start because of the outstanding Start itself.
+            val delayed = current["pending_update_count"] != JsonPrimitive(0)
+            if (delayed && !receivingStart) unavailable(reason = "CHILD_QUEUE")
+        }
+        return url
     }
 
     // No success cache. Share only concurrent reads of precisely the same connection revision.
-    private suspend fun liveCheck(r: ClubBotRecord): PilotSecret {
+    private suspend fun liveCheck(
+        r: ClubBotRecord,
+        receivingStart: Boolean,
+    ): PilotSecret {
         val remaining = (cooldowns[r.entry] ?: 0) - now
         if (remaining > 0) unavailable(remaining)
-        val id = "${r.entry}:${r.version}"
+        val id = "${r.entry}:${r.version}:$receivingStart"
         val result = kotlinx.coroutines.CompletableDeferred<PilotSecret>()
         val other = checks.putIfAbsent(id, result)
         if (other != null) return other.await()
         try {
+            if (store.control.monitors(r)) verifyManager()
             val secret = child(r)
-            if (!access(r, r.phase != "PUBLIC") || hookUrl(secret) != hook(r)) lostControl()
+            if (hookUrl(secret, r, receivingStart) != hook(r)) lostControl()
+            if (!access(r, r.phase != "PUBLIC")) throw Fenced(visibilityMismatch = true)
             result.complete(secret)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             result.completeExceptionally(Unavailable())
             throw cancelled
         } catch (temporary: Unavailable) {
-            cooldowns[r.entry] = now + temporary.delay.coerceAtLeast(2)
+            if (temporary.reason != "CHILD_QUEUE") cooldowns[r.entry] = now + temporary.delay.coerceAtLeast(2)
             result.completeExceptionally(temporary)
         } catch (failure: Exception) {
             result.completeExceptionally(failure)
@@ -258,12 +299,13 @@ internal class ClubBotTelegram(
     private suspend fun verify(
         r: ClubBotRecord,
         outbound: Boolean = false,
+        receivingStart: Boolean = false,
     ): PilotSecret {
         if (r.phase !in setOf("PUBLIC", "CHECK")) denied()
         return try {
-            liveCheck(r)
-        } catch (_: Fenced) {
-            store.change(r, r.fenced("CONTROL_CHANGED"), "FENCE")
+            liveCheck(r, receivingStart)
+        } catch (failure: Fenced) {
+            store.control.fence(r, failure.visibilityMismatch)
             denied()
         } catch (failure: Unavailable) {
             val reason =
@@ -289,7 +331,8 @@ internal class ClubBotTelegram(
             )
                 ?: denied()
         // Telegram signs whole seconds. A tie cannot prove that this launch followed Start.
-        if (identity.authenticatedAt.epochSecond <= maxOf(r.since, r.acceptedAt)) denied()
+        val since = maxOf(r.since, r.acceptedAt, r.continuity?.openedAt ?: 0L)
+        if (identity.authenticatedAt.epochSecond <= since) denied()
         val user = identity.user
         store.enter(r, user.id)
         return r to TelegramMiniUser(user.id, user.firstName, user.lastName, user.username, identity.authenticatedAt)
@@ -315,7 +358,7 @@ internal class ClubBotTelegram(
         val text = message?.get("text").textValue().orEmpty()
         val direct = chat?.get("id") == JsonPrimitive(user) && chat["type"].textValue() == "private"
         val sender = user > 0 && from?.get("is_bot") == JsonPrimitive(false)
-        val fresh = date in r.since..now && now - date <= START_LIFETIME
+        val fresh = date in maxOf(r.since, r.continuity?.openedAt ?: 0L)..now && now - date <= START_LIFETIME
         val valid =
             when (r.phase) {
                 "CHECK" -> r.telegram == user && text == "/start ${r.challenge}"
@@ -334,7 +377,7 @@ internal class ClubBotTelegram(
         val ignored = buildJsonObject { put("ok", true) }
         val r = store.current(entry)
         val command = parseStart(update, r) ?: return ignored
-        verify(r)
+        verify(r, receivingStart = true)
         val user = command.user
         val visit =
             if (!r.visited && r.visitKey.isEmpty()) {
@@ -435,7 +478,7 @@ internal class ClubBotTelegram(
         return prepared?.let { (secret, request) -> wire.bookingMessage(secret, request) }
     }
 
-    /** One shared supervisor, no external writes during routine checks. */
+    /** Health checks are read-only in Telegram. Finish the closed menu once per verified visit. */
     suspend fun supervise() {
         if (nextCleanup <= now) {
             cooldowns.entries.removeIf { it.value <= now }
@@ -444,14 +487,39 @@ internal class ClubBotTelegram(
         }
         for (entry in store.installations()) {
             try {
-                val current = store.current(entry)
-                if (current.phase in setOf("CHECK", "PUBLIC") && now - current.checkedAt >= HEARTBEAT) {
-                    verify(current)
-                    store.change(current, current.copy(checkedAt = now), "HEALTH")
-                }
+                supervise(store.current(entry))
             } catch (_: OnboardingFailure) {
                 // Lost access and stale entries are isolated. Transient failure never extends the last proof.
             }
+        }
+    }
+
+    private suspend fun supervise(current: ClubBotRecord) {
+        if (current.phase !in setOf("CHECK", "PUBLIC")) return
+        val button = PilotField.OPEN_BUTTON.name
+        // The owner may stay in the guest app and never return to the editor's /sync.
+        // Only bootstrap this generation. Leave edits, other settings and failures to explicit sync.
+        val needsMenu =
+            current.phase == "CHECK" &&
+                current.started &&
+                current.visited &&
+                button in current.desired &&
+                button !in current.verified &&
+                current.issue.isEmpty() &&
+                (current.pending.isEmpty() || current.pending == button) &&
+                current.retryAt <= now
+        val observedAt = now
+        if (!needsMenu && current.continuity == null && observedAt - current.checkedAt < HEARTBEAT) return
+        val secret = verify(current)
+        if (current.continuity != null) store.control.monitored(current, observedAt)
+        if (needsMenu) {
+            store.enter(current, current.telegram)
+            Process(current, null).guarded {
+                if (!store.control.monitors(current)) verifyManager()
+                applyField(button, current.desired.getValue(button), secret)
+            }
+        } else if (current.continuity == null) {
+            store.change(current, current.copy(checkedAt = observedAt), "HEALTH")
         }
     }
 
@@ -460,20 +528,23 @@ internal class ClubBotTelegram(
         actor: OnboardingActor? = null,
     ) {
         if (initial.phase !in mutableStates || initial.retryAt > now) return
-        val run = Process(initial, actor)
-        try {
-            run.advance()
-        } catch (_: Fenced) {
-            run.fence()
-        } catch (e: Unavailable) {
-            run.stop(e)
-        }
+        Process(initial, actor).guarded { advance() }
     }
 
     private inner class Process(
         var r: ClubBotRecord,
         val actor: OnboardingActor?,
     ) {
+        suspend fun guarded(operation: suspend Process.() -> Unit) {
+            try {
+                operation()
+            } catch (failure: Fenced) {
+                fence(failure.visibilityMismatch)
+            } catch (e: Unavailable) {
+                stop(e)
+            }
+        }
+
         private suspend fun advance(
             next: ClubBotRecord,
             action: String,
@@ -481,9 +552,9 @@ internal class ClubBotTelegram(
             r = store.change(r, next, action)
         }
 
-        suspend fun fence() = advance(r.fenced("CONTROL_CHANGED"), "FENCE")
+        private suspend fun fence(visibilityMismatch: Boolean) = store.control.fence(r, visibilityMismatch)
 
-        suspend fun stop(error: Unavailable) {
+        private suspend fun stop(error: Unavailable) {
             val issue = if (error.delay > 0) "WAIT" else error.reason
             val pending = if (error.reason == "REJECTED") "" else r.pending
             advance(r.copy(issue = issue, retryAt = now + error.delay, pending = pending), "INCOMPLETE")
@@ -498,7 +569,7 @@ internal class ClubBotTelegram(
             var handle = r.username
             val secret = if (r.phase == "PREPARING") child(r) { handle = it } else child(r)
             if (handle != r.username) advance(r.copy(username = handle), "HANDLE_REFRESHED")
-            val url = hookUrl(secret)
+            val url = hookUrl(secret, r.takeIf { it.phase in setOf("CHECK", "PUBLIC", "PUBLISHING") })
             val base = "$origin/telegram/club-bot/"
             val owned =
                 url.isEmpty() ||
@@ -545,11 +616,10 @@ internal class ClubBotTelegram(
             }
             if (r.phase == "PUBLISHING") {
                 if (!r.visited || !r.started || r.verified != r.desired) lostControl()
-                visibility(false)
-                advance(r.copy(phase = "PUBLIC", issue = "", checkedAt = now), "PUBLISHED")
+                publish()
                 return
             }
-            if (!access(r, r.phase != "PUBLIC")) lostControl()
+            if (!access(r, r.phase != "PUBLIC")) throw Fenced(visibilityMismatch = true)
             if (r.started) applyProfile(secret)
             val phase = if (r.phase == "PREPARING") "CHECK" else r.phase
             if (phase != r.phase || r.issue != "" || now - r.checkedAt > HEARTBEAT) {
@@ -560,12 +630,23 @@ internal class ClubBotTelegram(
 
         // The Telegram creator fact is not a live ownership assertion. Require a private owner-only Start.
         private suspend fun applyProfile(secret: PilotSecret) {
+            // A background menu write can precede NAME. Reconcile its claim before any other effect.
+            val button = PilotField.OPEN_BUTTON.name
+            if (r.pending == button) applyField(button, r.desired.getValue(button), secret)
             for ((key, value) in r.desired) {
                 if (r.verified[key] == value) continue
-                val field = PilotField.valueOf(key)
-                if (field.remote) setting(field, value, secret)
-                advance(r.copy(verified = r.verified + (key to value)), "APPLIED_$key")
+                applyField(key, value, secret)
             }
+        }
+
+        suspend fun applyField(
+            key: String,
+            value: String,
+            secret: PilotSecret,
+        ) {
+            val field = PilotField.valueOf(key)
+            if (field.remote) setting(field, value, secret)
+            advance(r.copy(verified = r.verified + (key to value)), "APPLIED_$key")
         }
 
         private suspend fun rotate(url: String) {
@@ -582,18 +663,63 @@ internal class ClubBotTelegram(
             advance(r.fenced("RECHECK"), "ROTATION_CHECK_REQUIRED")
         }
 
+        private suspend fun checkPublisher(owner: OnboardingActor) {
+            if (!trusted()) lostControl()
+            if (store.forSync(owner, r.club) != r) denied()
+        }
+
+        private suspend fun publish() {
+            val proof = r.continuity
+            if (proof == null) {
+                visibility(false)
+                advance(r.copy(phase = "PUBLIC", issue = "", checkedAt = now), "PUBLISHED")
+                return
+            }
+            val owner = actor ?: lostControl()
+            if (r.pending.isEmpty()) {
+                // Never adopt a bot that was opened outside this owner's publication.
+                if (!access(r, true)) throw Fenced(visibilityMismatch = true)
+                advance(r.copy(pending = "OPEN"), "CLAIM_OPEN")
+                checkPublisher(owner)
+                setVisibility(false)
+            } else if (r.pending != "OPEN") {
+                lostControl()
+            }
+            // Even after a crash or a lost reply, only read back the claimed effect.
+            val checked = now
+            verifyManager()
+            if (hookUrl(child(r), r) != hook(r)) lostControl()
+            if (!access(r, false)) unavailable(reason = "UNCERTAIN")
+            checkPublisher(owner)
+            advance(
+                r.copy(
+                    phase = "PUBLIC",
+                    issue = "",
+                    pending = "",
+                    checkedAt = checked,
+                    retryAt = 0,
+                    continuity = proof.copy(monitoredAt = checked, openedAt = now),
+                ),
+                "PUBLISHED",
+            )
+        }
+
         private suspend fun visibility(restricted: Boolean) {
             effect(if (restricted) "CLOSE" else "OPEN", { access(r, restricted) }) {
-                write(
-                    manager,
-                    "setManagedBotAccessSettings",
-                    buildJsonObject {
-                        put("user_id", r.bot)
-                        put("is_access_restricted", restricted)
-                        put("added_user_ids", JsonArray(emptyList()))
-                    },
-                )
+                setVisibility(restricted)
             }
+        }
+
+        private suspend fun setVisibility(restricted: Boolean) {
+            write(
+                manager,
+                "setManagedBotAccessSettings",
+                buildJsonObject {
+                    put("user_id", r.bot)
+                    put("is_access_restricted", restricted)
+                    put("added_user_ids", JsonArray(emptyList()))
+                },
+            )
         }
 
         private suspend fun write(
@@ -616,7 +742,8 @@ internal class ClubBotTelegram(
             }
             if (r.pending.isNotEmpty()) unavailable(reason = "UNCERTAIN")
             advance(r.copy(pending = name), "CLAIM_$name")
-            if (!trusted() || store.current(r.entry) != r) lostControl()
+            if (!trusted()) lostControl()
+            if (!store.current(r.entry).sameRevision(r)) denied()
             send()
             if (!matches()) unavailable(reason = "UNCERTAIN")
             advance(r.copy(pending = "", issue = ""), "VERIFIED_$name")

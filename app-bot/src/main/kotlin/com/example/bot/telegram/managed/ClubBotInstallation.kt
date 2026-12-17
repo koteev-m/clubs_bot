@@ -1,5 +1,6 @@
 package com.example.bot.telegram.managed
 
+import com.example.bot.data.client.onboarding.ClubBotRelease
 import com.example.bot.data.client.onboarding.ClubBotStore
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestClubNews
@@ -20,6 +21,26 @@ import java.time.Clock
 import javax.sql.DataSource
 
 private const val DEFAULT_PROOF_SECONDS = 3600L
+
+private val publicScope = Regex("(stage|prod):([1-9][0-9]*):([1-9][0-9]*):([1-9][0-9]*):([1-9][0-9]*)")
+
+// Absent in existing deployments. No wildcard, username, client-supplied parameter or default club.
+internal fun publicBotTarget(
+    value: String?,
+    environment: String,
+): Set<ClubBotRelease> {
+    if (value.isNullOrEmpty()) return emptySet()
+    val target = requireNotNull(publicScope.matchEntire(value)).groupValues.drop(1).iterator()
+    require(target.next() == environment)
+    val release =
+        ClubBotRelease(
+            manager = target.next().toLong(),
+            client = target.next().toLong(),
+            club = target.next().toLong(),
+            bot = target.next().toLong(),
+        )
+    return setOf(release)
+}
 
 internal fun installClubBots(
     app: Application,
@@ -47,8 +68,18 @@ internal fun installClubBots(
     require(enabled.all { it > 0 })
     val manager = checkNotNull(System.getenv("CLB_BOTS_MANAGER_ID")).toLong()
     val lifetime = System.getenv("CLB_BOTS_PROOF_SECONDS")?.toLong() ?: DEFAULT_PROOF_SECONDS
-    // Public operation is not approved. Only synthetic test hosts can opt into publication.
-    val store = ClubBotStore(source, manager, primary(), enabled, publication, clock, proofSeconds = lifetime)
+    val targets = publicBotTarget(System.getenv("CLB_BOTS_PUBLIC_TARGET"), checkNotNull(env))
+    val store =
+        ClubBotStore(
+            source,
+            manager,
+            primary(),
+            enabled,
+            publication,
+            clock,
+            proofSeconds = lifetime,
+            releases = targets,
+        )
     val service =
         ClubBotTelegram(
             store,

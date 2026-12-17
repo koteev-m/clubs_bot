@@ -1,6 +1,7 @@
 package com.example.bot.routes
 
 import com.example.bot.data.client.ClientAudience
+import com.example.bot.data.client.onboarding.ClubBotRelease
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.ManagedBotPilot
@@ -86,28 +87,37 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
         val club = test.club.toLong()
         val store get() = http.service.store
 
-        fun host(block: suspend ApplicationTestBuilder.() -> Unit) =
-            testApplication {
-                application {
-                    install(ContentNegotiation) { json() }
-                    installJsonErrorPages()
-                    val platform = TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN }
-                    installClientContextAuth(platform)
-                    val clubs = setOf(club, other)
-                    val platformCabinet =
-                        GuestCabinetRepository(
-                            db,
-                            null,
-                            clock,
-                            PhoneCipher("disposable test key"),
-                            publication = GuestPublication(clubs),
-                        )
-                    guestCabinetRoutes(platformCabinet) { TEST_BOT_TOKEN }
-                    http.install(this, db, platform, clubs, publicationApproved = false)
-                }
-                startApplication()
-                block()
+        fun host(
+            allowPublic: Boolean = false,
+            block: suspend ApplicationTestBuilder.() -> Unit,
+        ) = testApplication {
+            application {
+                install(ContentNegotiation) { json() }
+                installJsonErrorPages()
+                val platform = TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN }
+                installClientContextAuth(platform)
+                val clubs = setOf(club, other)
+                val platformCabinet =
+                    GuestCabinetRepository(
+                        db,
+                        null,
+                        clock,
+                        PhoneCipher("disposable test key"),
+                        publication = GuestPublication(clubs),
+                    )
+                guestCabinetRoutes(platformCabinet) { TEST_BOT_TOKEN }
+                val targets =
+                    if (allowPublic) {
+                        val clientId = db.scalar("SELECT client_id FROM client_clubs WHERE club_id=$club")
+                        setOf(ClubBotRelease(http.manager, clientId.toLong(), club, bot))
+                    } else {
+                        emptySet()
+                    }
+                http.install(this, db, platform, clubs, publicationApproved = false, releases = targets)
             }
+            startApplication()
+            block()
+        }
 
         suspend fun bind(app: ApplicationTestBuilder) =
             with(app) {
@@ -181,6 +191,191 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
             header("X-Telegram-Init-Data", signature)
             header("X-Club-Visit", visit)
         }.status
+
+    @Test
+    fun `an existing MIX binding needs a fresh monitored Start and explicit publication after enabling the target`() =
+        handover {
+            val oldEntry = http.entry(bot)
+            host {
+                val visit = visitKey(start(http, oldEntry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(oldEntry, club, http.sign(bot, RECIPIENT), visit))
+                assertEquals("true", state().string("visited"))
+            }
+            host(allowPublic = true) {
+                assertEquals("PAUSED", state().string("status"))
+                recheck(this, false)
+                val entry = http.entry(bot)
+                assertNotEquals(oldEntry, entry)
+                val visit = visitKey(start(http, entry, 44))
+                clock.advance(2)
+                sync()
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                assertEquals("CHECK", state().string("status"))
+                assertFalse("link" in state())
+                store.command(owner(), club, command(state(), "PUBLISH"))
+                sync()
+                assertEquals("PUBLIC", state().string("status"))
+                clock.advance(2)
+                val guest = http.sign(bot, FOREIGN)
+                assertEquals(HttpStatusCode.OK, home(entry, club, guest))
+                assertEquals(HttpStatusCode.NotFound, home(oldEntry, club, guest))
+                assertEquals(HttpStatusCode.NotFound, home(entry, other, guest))
+                assertEquals("1", db.scalar("SELECT COUNT(*) FROM club_bot_installations WHERE active_bot=$bot"))
+            }
+        }
+
+    @Test
+    fun `closed owner visit provisions a permanent menu after restart without editor sync`() =
+        handover {
+            val entry = http.entry(bot)
+            host {
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.NotFound, home(entry, club, http.sign(bot, FOREIGN), visit))
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT)))
+                http.service.supervise()
+                assertFalse("setChatMenuButton" in http.calls)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+            }
+            host {
+                val before = store.current(entry)
+                http.loseReply = "setChatMenuButton"
+                http.service.supervise()
+                val button =
+                    http.fields
+                        .getValue(bot)
+                        .getValue("menu_button")
+                        .jsonObject
+                assertEquals("web_app", button.string("type"))
+                assertEquals(before.desired["OPEN_BUTTON"], button.string("text"))
+                assertEquals("${http.origin}/club-bot/$entry", button.getValue("web_app").jsonObject.string("url"))
+                val after = store.current(entry)
+                assertEquals(mapOf("OPEN_BUTTON" to button.string("text")), after.verified)
+                assertEquals(before.proofUntil, after.proofUntil)
+                assertEquals("CHECK", after.phase)
+                assertTrue(after.pending.isEmpty())
+                assertEquals("false", state().string("ready"))
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT)))
+                assertEquals(HttpStatusCode.NotFound, home(entry, club, http.sign(bot, FOREIGN)))
+                http.service.supervise()
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                assertEquals(2, http.calls.count { it == "getChatMenuButton" })
+                assertFalse(http.calls.any { it.startsWith("setMy") })
+            }
+        }
+
+    @Test
+    fun `menu provisioning stops on transient failure and never restarts an expired admission`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.failNext = "getManagedBotToken"
+                http.service.supervise()
+                assertFalse("setChatMenuButton" in http.calls)
+                clock.advance(3601)
+                http.service.supervise()
+                assertEquals("PAUSED", state().string("status"))
+                assertFalse("setChatMenuButton" in http.calls)
+                assertEquals(HttpStatusCode.NotFound, home(entry, club, http.sign(bot, RECIPIENT)))
+            }
+        }
+
+    @Test
+    fun `editor sync reconciles the menu before any unapplied profile field after a failed readback`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.failMenuReadback = true
+                http.service.supervise()
+                val waiting = store.current(entry)
+                assertEquals("OPEN_BUTTON", waiting.pending)
+                assertEquals("UNAVAILABLE", waiting.issue)
+                assertTrue(waiting.verified.isEmpty())
+                assertFalse("name" in http.fields.getValue(bot))
+                assertTrue("menu_button" in http.fields.getValue(bot))
+                val offset = http.calls.size
+                sync()
+                val reads = http.calls.drop(offset)
+                assertTrue(reads.indexOf("getChatMenuButton") in 0 until reads.indexOf("setMyName"))
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                val applied = store.current(entry)
+                assertTrue(applied.pending.isEmpty() && applied.issue.isEmpty())
+                assertEquals(waiting.desired, applied.verified)
+                assertEquals(waiting.proofUntil, applied.proofUntil)
+            }
+        }
+
+    @Test
+    fun `owner retry retains the menu claim until sync reads the accepted button`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.failMenuReadback = true
+                http.service.supervise()
+                val failed = ok(path, RECIPIENT)
+                val retry = command(failed, "RETRY")
+                assertEquals("OPEN_BUTTON", failed.string("pending"))
+                assertEquals(HttpStatusCode.NotFound, requestAs("$path/commands", FOREIGN, retry).status)
+                val offset = http.calls.size
+                val receipt = ok("$path/commands", RECIPIENT, retry)
+                val next = ok(path, RECIPIENT)
+                assertEquals(receipt.string("version"), next.string("version"))
+                assertEquals("true", ok("$path/commands", RECIPIENT, retry).string("replay"))
+                assertEquals("OPEN_BUTTON", next.string("pending"))
+                val stale = obj("version" to failed.string("version"))
+                assertEquals(HttpStatusCode.Conflict, requestAs("$path/sync", RECIPIENT, stale).status)
+                val syncBody = obj("version" to next.string("version"))
+                assertEquals(HttpStatusCode.NotFound, requestAs("$path/sync", FOREIGN, syncBody).status)
+                assertEquals(offset, http.calls.size)
+                ok("$path/sync", RECIPIENT, syncBody)
+                val calls = http.calls.drop(offset)
+                assertTrue(calls.indexOf("getChatMenuButton") in 0 until calls.indexOf("getMyName"))
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                val after = ok(path, RECIPIENT)
+                assertEquals("", after.string("pending"))
+                assertEquals("", after.string("issue"))
+                assertEquals("true", after.string("ready"))
+                assertEquals(failed["proofUntil"], after["proofUntil"])
+            }
+        }
+
+    @Test
+    fun `unknown menu write cannot trigger a blind resend or survive a pause`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.failNext = "setChatMenuButton"
+                http.service.supervise()
+                assertEquals("OPEN_BUTTON", store.current(entry).pending)
+                assertEquals("UNCERTAIN", store.current(entry).issue)
+                assertFalse("OPEN_BUTTON" in store.current(entry).verified)
+                http.service.supervise()
+                sync()
+                ok("$path/commands", RECIPIENT, command(ok(path, RECIPIENT), "RETRY"))
+                ok("$path/sync", RECIPIENT, obj("version" to ok(path, RECIPIENT).string("version")))
+                assertEquals("OPEN_BUTTON", store.current(entry).pending)
+                assertEquals("UNCERTAIN", store.current(entry).issue)
+                assertFalse(http.calls.any { it.startsWith("setMy") })
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                store.command(owner(), club, command(state(), "PAUSE"))
+                http.service.supervise()
+                assertEquals(HttpStatusCode.NotFound, home(entry, club, http.sign(bot, RECIPIENT)))
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+            }
+        }
 
     @Test
     fun `closed V116 bot opens entry and home alongside platform bookings`() =
@@ -333,6 +528,14 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
                     }
                     assertEquals(HttpStatusCode.NotFound, home(entry, club, http.sign(bot, FOREIGN), visit))
                     assertEquals(HttpStatusCode.OK, home(entry, club, signed, visit))
+                    http.service.supervise()
+                    val menu =
+                        http.fields
+                            .getValue(bot)
+                            .getValue("menu_button")
+                            .jsonObject
+                    assertEquals("${http.origin}/club-bot/$entry", menu.getValue("web_app").jsonObject.string("url"))
+                    assertEquals(cycle + 1, http.calls.count { it == "setChatMenuButton" })
                     sync()
                     assertTrue(store.current(entry).visited)
                     assertEquals("true", state().string("ready"))

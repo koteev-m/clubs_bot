@@ -30,6 +30,14 @@ const bookingStatuses: Record<string, string> = {
   CANCELLED: 'Отменена',
   EXPIRED: 'Истекла',
 };
+function BookingStatus({ status }: { status: Booking['status'] }) {
+  return (
+    <span className="night-booking-status" data-status={status}>
+      {bookingStatuses[status] ?? status}
+    </span>
+  );
+}
+
 const entryStatuses: Record<string, string> = {
   ARRIVED: 'Вход зарегистрирован',
   LATE: 'Вход зарегистрирован с опозданием',
@@ -228,7 +236,7 @@ export function BookingsList({
                 {tables.find((table) => table.id === booking.tableId)?.label && ' · ' + tableName(tables.find((table) => table.id === booking.tableId)!)}
               </strong>
               <span>
-                {bookingStatuses[booking.status] ?? booking.status}
+                <BookingStatus status={booking.status} />
                 {booking.guests != null && ` · гостей: ${booking.guests}`}
               </span>
             </button>
@@ -306,7 +314,7 @@ function BookingCard({
       <button type="button" className="po-back" onClick={close}>Назад</button>
       <div className="night-work-form-heading night-work-booking-title">
         <h3>{booking.guestName ?? 'Гость без имени'}</h3>
-        <span>{bookingStatuses[booking.status] ?? booking.status}</span>
+        <BookingStatus status={booking.status} />
       </div>
       <p className="night-work-booking-location">
         {table ? [hall?.name, tableName(table)].filter(Boolean).join(' · ') : 'Стол не найден'}

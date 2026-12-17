@@ -6,6 +6,14 @@ describe('Club bot confirmation', () => {
     applied: [], mode: 'self-service', manager: 'DemoManagerBot' } satisfies Parameters<typeof matchesReceipt>[2];
   const receipt = { version: '3', replay: false };
   const command = { action: 'SAVE', field: 'WELCOME', value: ' Привет ' };
+  it('requires an owner publication receipt followed by the intermediate state without a guest link', () => {
+    const next = { ...state, owner: true, status: 'PUBLISHING' as const };
+    const publish = { action: 'PUBLISH' };
+    expect(matchesReceipt('2', receipt, next, publish)).toBe(true);
+    expect(matchesReceipt('2', receipt, { ...next, owner: false }, publish)).toBe(false);
+    expect(matchesReceipt('2', receipt, { ...next, status: 'CHECK' }, publish)).toBe(false);
+    expect(matchesReceipt('2', receipt, { ...next, link: 'old' }, publish)).toBe(false);
+  });
   it('only sends the suggested name and handle to Telegram', () => {
     const link = new URL(creationLink('DemoManagerBot', 'ClubGuestBot', 'Микс & Ко'));
     expect(link.pathname).toBe('/newbot/DemoManagerBot/ClubGuestBot');

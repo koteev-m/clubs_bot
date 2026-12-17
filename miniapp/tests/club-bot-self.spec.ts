@@ -14,6 +14,11 @@ async function photo(page: Page, step: string) {
     await page.setViewportSize({ width, height: 844 });
     await telegramTheme(page, theme, page.locator(step === 'guest' ? '.gc-shell' : '.client-cabinet'));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (step === 'closed-pause' || step === 'menu-retry') {
+      const alert = page.getByRole('alert').filter({ hasText: step === 'closed-pause' ? 'Приостановить бота?' : 'Требуется проверка' });
+      await alert.scrollIntoViewIfNeeded();
+      await expect(alert).toBeInViewport({ ratio: 0.9 });
+    }
     if (process.env.CLB_BOT_SHOTS) await page.screenshot({
       path: join(process.env.CLB_BOT_SHOTS, test.info().project.name + '-' + step + '-' + width + '.png'), fullPage: true,
     });
@@ -79,10 +84,53 @@ test('create, connect, private owner visit, publish, scoped guest and disconnect
   expect(href.hash).toMatch(/^#visit=[0-9a-f-]{36}$/);
   await guest.goto(href.pathname + href.hash + '&' + signed((await identity('owner')).initData).slice(1));
   await expect(guest.locator('.gc-shell')).toContainText('First');
+
+  // The supervisor installs the menu while the owner is away. Telegram accepts it but readback fails.
+  const calls = async (): Promise<string[]> => (await request.get('/fixture/club-menu/calls')).json();
+  const beforeMenu = (await calls()).length;
+  expect((await request.post('/fixture/club-menu/readback')).status()).toBe(204);
+  const failed = await get();
+  expect(failed.pending).toBe('OPEN_BUTTON');
+  expect(failed.issue).toBe('UNAVAILABLE');
+  const recovery: string[] = [];
+  page.on('request', req => {
+    if (req.url().endsWith(api + '/commands')) recovery.push(req.postDataJSON().action);
+    if (req.url().endsWith(api + '/sync')) recovery.push('sync');
+  });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const retry = page.getByRole('button', { name: 'Повторить настройку' });
+  await expect(retry).toBeEnabled();
+  expect(recovery).toEqual([]);
+  await page.getByRole('button', { name: 'Обновить состояние' }).click();
+  await expect(retry).toBeEnabled();
+  expect((await get()).pending).toBe('OPEN_BUTTON');
+  await page.getByText('Если кнопка не появилась').click();
+  await expect(page.getByText(/Права сотрудникам придётся выдать снова/)).toBeVisible();
+  await photo(page, 'menu-retry');
+  await retry.click();
+  await expect(page.getByRole('button', { name: 'Обновить состояние' })).toBeEnabled();
+  const menuCalls = (await calls()).slice(beforeMenu).filter(name =>
+    ['getChatMenuButton', 'setChatMenuButton', 'getMyName', 'setMyName'].includes(name));
+  expect(recovery).toEqual(['sync', 'RETRY', 'sync']);
+  expect(menuCalls).toEqual([
+    'getChatMenuButton', 'setChatMenuButton', 'getChatMenuButton',
+    'getChatMenuButton', 'getChatMenuButton', 'getMyName', 'setMyName', 'getMyName',
+  ]);
+  const restored = await get();
+  expect(restored.proofUntil).toBe(failed.proofUntil);
+  expect(restored.ready).toBe(true);
+  expect(restored.issue).toBe('');
+  expect(restored.pending).toBe('');
   await page.getByRole('button', { name: 'Опубликовать бота' }).click();
   await expect(page.getByText('Бот опубликован')).toBeVisible();
+  await expect(page.getByText(/Продлевать доступ не нужно/)).toBeVisible();
+  await expect(page.getByText(/Закрытая проверка действует/)).toHaveCount(0);
   await photo(page,'published');
+  await page.getByText('Безопасность и отключение').click();
+  await page.getByRole('button', { name: 'Приостановить', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('После проверки опубликуйте бота');
+  await page.getByRole('button', { name: 'Оставить как есть' }).click();
+  await page.getByText('Безопасность и отключение').click();
   const guestLink = new URL(await page.getByLabel('Гостевая ссылка').inputValue());
   expect(guestLink.origin + guestLink.pathname).toBe('https://t.me/River' + bot + 'Bot');
   expect(guestLink.search).toMatch(/^\?start=club_[a-f0-9]{20}$/);
@@ -95,9 +143,21 @@ test('create, connect, private owner visit, publish, scoped guest and disconnect
     await qr.saveAs(join(process.env.CLB_BOT_SHOTS, engine + '-qr.png'));
     console.log('synthetic QR expected', engine, guestLink.href);
   }
+  const published = Math.floor(Date.now() / 1000);
+  await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(published);
   const guestA = await identity('guest-a');
+  const publicStart = await request.post('/telegram/club-bot/' + verifier.entry, {
+    headers: hook(verifier.webhook), data: { update_id: 2, message: {
+      chat: { id: guestA.user, type: 'private' }, from: { id: guestA.user, is_bot: false },
+      date: Math.floor(Date.now() / 1000), text: '/start ' + guestLink.searchParams.get('start'),
+    } },
+  });
+  const welcome = await publicStart.json();
+  expect(welcome.chat_id).toBe(guestA.user);
+  const opened = new URL(welcome.reply_markup.inline_keyboard[0][0].web_app.url);
+  expect(opened.href).toBe(href.origin + href.pathname);
   await guest.goto("about:blank");
-  await guest.goto(href.pathname + signed(guestA.initData));
+  await guest.goto(opened.pathname + signed(guestA.initData));
   await expect(guest.locator('.gc-shell')).toContainText('First');
   await photo(guest,'guest');
   const branded = '/api/branded/' + verifier.entry + '/guest-cabinet';
@@ -215,6 +275,8 @@ test('create, connect, private owner visit, publish, scoped guest and disconnect
   await expect(page.getByLabel('Гостевая ссылка')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Скачать QR' })).toHaveCount(0);
   expect((await request.get(branded + '/entry', { headers: actor(guestA.initData) })).status()).toBe(404);
+  expect((await get()).publicationApproved).toBe(true);
+  await expect(page.getByText(/После проверки опубликуйте бота/)).toBeVisible();
   await photo(page, 'paused');
   await page.getByRole('button', { name: 'Проверить подключение' }).click();
   await expect(page.getByText('Готов к проверке')).toBeVisible();
@@ -285,10 +347,23 @@ test('create, connect, private owner visit, publish, scoped guest and disconnect
   }
   console.log('editor keeps draft on refresh, discards draft and photo on rebind and replacement');
   await page.getByText('Безопасность и отключение').click();
+  expect((await get()).publicationApproved).toBe(false);
+  await page.getByRole('button', { name: 'Приостановить', exact: true }).click();
+  const pause = page.getByRole('alert').filter({ hasText: 'Приостановить бота?' });
+  await expect(pause).toBeVisible();
+  await expect(pause).not.toContainText(/опубликуйте/i);
+  await expect(pause).toContainText('Публикация пока недоступна');
+  await photo(page, 'closed-pause');
+  await pause.getByRole('button', { name: 'Оставить как есть' }).click();
   await page.getByRole('button', { name: 'Обновить защиту' }).click();
   await page.getByRole('alert').getByRole('button', { name: 'Обновить защиту' }).click();
   await expect(page.getByText('Доступ приостановлен')).toBeVisible();
   await expect(page.getByText('Повторить настройку')).toHaveCount(0);
   expect((await get()).started).toBe(false);
+  expect((await get()).publicationApproved).toBe(false);
+  await expect(page.getByText(/опубликуйте/i)).toHaveCount(0);
+  await expect(page.getByText(/Пройдите закрытую проверку заново/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Проверить подключение' })).toBeVisible();
+  await photo(page, 'closed-paused');
   await external('DISCONNECT');
 });

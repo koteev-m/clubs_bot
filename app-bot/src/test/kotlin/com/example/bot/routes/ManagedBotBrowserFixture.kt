@@ -2,6 +2,7 @@ package com.example.bot.routes
 
 import com.example.bot.data.client.ClientAudience
 import com.example.bot.data.client.JdbcClientContextRepository
+import com.example.bot.data.client.onboarding.ClubBotRelease
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
@@ -83,8 +84,24 @@ object ManagedBotBrowserFixture {
             if (pilotClub != null && pilotClock != null) installPilotFixture(platform, fixture, pilotClub, pilotClock)
             if (System.getenv("CLB_SELF_SERVICE_FIXTURE") == "synthetic") {
                 val http = ClubBotHttpFixture()
-                http.install(this, fixture.source, platform, fixture.clubs.map { it.id }.toSet())
+                val targets =
+                    fixture.clubs.filter { it.persona == "owner" && it.scenario in setOf("chromium", "webkit") }.map {
+                        val bot = if (it.scenario == "chromium") 803001L else 803002L
+                        ClubBotRelease(http.manager, it.client.toLong(), it.id, bot)
+                    }
+                val clubs = fixture.clubs.map { it.id }.toSet()
+                http.install(this, fixture.source, platform, clubs, releases = targets.toSet())
                 routing {
+                    post("/fixture/club-menu/readback") {
+                        // Accept the write, lose readback, then fail the owner's first manual check.
+                        http.failMenuReadback = true
+                        http.service.supervise()
+                        http.failNext = "getChatMenuButton"
+                        call.respond(HttpStatusCode.NoContent)
+                    }
+                    get("/fixture/club-menu/calls") {
+                        call.respond(JsonArray(http.calls.map { JsonPrimitive(it) }))
+                    }
                     get("/fixture/club-bot/{bot}/{persona}") {
                         call.safeOnboarding {
                             val bot = call.positiveId("bot")
