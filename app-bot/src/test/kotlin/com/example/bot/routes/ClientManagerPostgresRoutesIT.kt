@@ -26,20 +26,45 @@ internal fun withClientManagerPostgres(
         localDatabase(local, target, block)
         return
     }
-    PostgreSQLContainer<Nothing>("postgres:16-alpine").use { postgres ->
-        postgres.start()
+    // Only the disposable server is shared. Never create or drop databases on a supplied URL.
+    val postgres = routePostgres
+    val database = "route_" + UUID.randomUUID().toString().replace("-", "")
+    withRouteDatabase(postgres, database) {
         val config =
             HikariConfig().apply {
-                jdbcUrl = postgres.jdbcUrl
+                jdbcUrl = postgres.jdbcUrl.substringBeforeLast('/') + "/$database"
                 username = postgres.username
                 password = postgres.password
                 maximumPoolSize = 4
             }
         HikariDataSource(config).use { source ->
+            source.connection.use {
+                check(it.catalog == database && it.metaData.databaseProductName == "PostgreSQL")
+            }
             migrateBookingRulesFixture(source, "postgresql", target)
-            check(source.connection.use { it.metaData.databaseProductName == "PostgreSQL" })
             block(source)
         }
+    }
+}
+
+private fun withRouteDatabase(
+    postgres: PostgreSQLContainer<*>,
+    database: String,
+    block: () -> Unit,
+) {
+    postgres.createConnection("").use { admin ->
+        admin.createStatement().use { statement ->
+            statement.execute("CREATE DATABASE $database TEMPLATE template0")
+            AutoCloseable { statement.execute("DROP DATABASE $database") }.use { block() }
+        }
+    }
+}
+
+// Per test JVM, never reused across runners. Testcontainers also reaps the server on abnormal exit.
+private val routePostgres by lazy {
+    PostgreSQLContainer<Nothing>("postgres:16-alpine").apply {
+        start()
+        Runtime.getRuntime().addShutdownHook(Thread { stop() })
     }
 }
 

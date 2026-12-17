@@ -86,7 +86,9 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' libc6)" = '2.39-0ubuntu8.13'
           test "$(dpkg-query -W -f='${Version}' libc-bin)" = '2.39-0ubuntu8.13'
           test "$(dpkg-query -W -f='${Version}' locales)" = '2.39-0ubuntu8.13'
-          dpkg-query -W apt libapt-pkg6.0t64 libbrotli1 libssl3t64 openssl libc6 libc-bin locales
+          test "$(dpkg-query -W -f='${Version}' login)" = '1:4.13+dfsg1-4ubuntu3.4'
+          test "$(dpkg-query -W -f='${Version}' passwd)" = '1:4.13+dfsg1-4ubuntu3.4'
+          dpkg-query -W apt libapt-pkg6.0t64 libbrotli1 libssl3t64 openssl libc6 libc-bin locales login passwd
           java -version 2>&1 | grep 'version "21\.'
           for launcher in app-bot app-bot-migrate app-bot-migrate-java app-bot-validate-schema; do
             test -x "/opt/app/bin/$launcher"

@@ -24,6 +24,7 @@ WORKDIR /opt/app
 
 USER root
 # Ubuntu noble fixes for CVE-2026-84782, CVE-2026-111497, CVE-2026-109518 and CVE-2026-136270.
+# USN-9867-1 (CVE-2026-150246) fixes both shadow utilities.
 # Exact versions also change the apt-layer cache key on security updates.
 # Disable retries while the vulnerable APT client installs its own security update.
 RUN apt-get -o Acquire::Retries=0 update \
@@ -32,6 +33,7 @@ RUN apt-get -o Acquire::Retries=0 update \
     libssl3t64=3.0.13-0ubuntu3.18 openssl=3.0.13-0ubuntu3.18 \
     libbrotli1=1.1.0-2ubuntu0.1 \
     libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13 \
+    login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 \
  && test "$(dpkg-query -W -f='${Version}' apt)" = '2.8.4ubuntu0.1' \
  && test "$(dpkg-query -W -f='${Version}' libapt-pkg6.0t64)" = '2.8.4ubuntu0.1' \
  && test "$(dpkg-query -W -f='${Version}' libssl3t64)" = '3.0.13-0ubuntu3.18' \
@@ -40,6 +42,8 @@ RUN apt-get -o Acquire::Retries=0 update \
  && test "$(dpkg-query -W -f='${Version}' libc6)" = '2.39-0ubuntu8.13' \
  && test "$(dpkg-query -W -f='${Version}' libc-bin)" = '2.39-0ubuntu8.13' \
  && test "$(dpkg-query -W -f='${Version}' locales)" = '2.39-0ubuntu8.13' \
+ && test "$(dpkg-query -W -f='${Version}' login)" = '1:4.13+dfsg1-4ubuntu3.4' \
+ && test "$(dpkg-query -W -f='${Version}' passwd)" = '1:4.13+dfsg1-4ubuntu3.4' \
  && rm -rf /var/lib/apt/lists/* \
  && addgroup --system --gid 10001 app \
  && adduser --system --uid 10001 --ingroup app --no-create-home app

@@ -213,7 +213,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [application, data-client, data-other]
+        shard: [application, application-club, data-client, data-other]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -265,10 +265,17 @@ jobs:
           case "$PG_SHARD" in
             application)
               # Keep the alternate Flyway profile for app-bot and include all other/new JVM modules.
-              tasks=(test --rerun -x :core-data:test)
+              tasks=(test --rerun -x :core-data:test "-PciApplicationShard=$PG_SHARD")
               module=app-bot
               suite=com.example.bot.tools.BootstrapValidatePostgresIT
               cases=('PostgreSQL 16 validation preserves full dump on positive and negative evidence')
+              ;;
+            application-club)
+              tasks=(:app-bot:test --rerun "-PciApplicationShard=$PG_SHARD")
+              module=app-bot
+              check_xml=--verify-junit-case
+              suite=com.example.bot.routes.BusinessOwnershipPostgresRoutesIT
+              cases=('existing prepared reads survive ownership and manager migrations on the same connection')
               ;;
             data-client)
               check_xml=--verify-junit-case

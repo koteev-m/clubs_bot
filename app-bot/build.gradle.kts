@@ -51,6 +51,26 @@ tasks.withType<Test>().configureEach {
     }
 }
 
+tasks.test {
+    providers.gradleProperty("ciApplicationShard").orNull?.let { shard ->
+        require(providers.gradleProperty("runIT").orNull == "true") { "Application shards require -PrunIT=true" }
+        require(!providers.gradleProperty("ciPostgresShard").isPresent) { "Do not mix app-bot and core-data shards" }
+        // One partition, including nested classes. New packages automatically run in the complement.
+        val clubClasses =
+            listOf(
+                "com/example/bot/routes/Business*.class",
+                "com/example/bot/routes/Client*.class",
+                "com/example/bot/routes/Club*.class",
+                "com/example/bot/plugins/target/**",
+            )
+        when (shard) {
+            "application-club" -> include(clubClasses)
+            "application" -> exclude(clubClasses)
+            else -> error("Unknown PostgreSQL application shard: $shard")
+        }
+    }
+}
+
 dependencies {
     // Ktor
     implementation(platform(libs.netty.bom))
