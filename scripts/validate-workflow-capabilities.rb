@@ -44,6 +44,7 @@ module WorkflowCapabilityPolicy
   ).freeze
   CHECKOUT_ACTION = "actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332"
   SETUP_JAVA_ACTION = "actions/setup-java@b36c23c0d998641eff861008f374ee103c25ac73"
+  SETUP_GRADLE_ACTION = "gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92"
   DEPENDENCY_SUBMISSION_ACTION =
     "gradle/actions/dependency-submission@3f131e8634966bd73d06cc69884922b02e6faf92"
   SSH_AGENT_ACTION = "webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555"
@@ -1345,9 +1346,20 @@ module WorkflowCapabilityPolicy
           },
         },
         {
+          "name" => "Gradle cache & setup",
+          "uses" => SETUP_GRADLE_ACTION,
+          "with" => {
+            "cache-provider" => "basic",
+            "cache-disabled" => false,
+            "gradle-version" => "wrapper",
+            "cache-read-only" => true,
+            "validate-wrappers" => true,
+          },
+        },
+        {
           "name" => "Verify resolved production dependency graph (blocking)",
           "run" =>
-            "./gradlew verifyResolvedProductionDependencyGraph " \
+            "./scripts/retry-command.sh --maven-429 ./gradlew verifyResolvedProductionDependencyGraph " \
             "--dependency-verification=strict --no-configuration-cache --console=plain",
         },
         {

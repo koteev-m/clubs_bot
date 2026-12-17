@@ -56,6 +56,8 @@ matches_gradle_invocation() {
   local -a expected
   if [[ ${2:-} == help ]]; then
     expected=(./gradlew help --dependency-verification=strict --no-configuration-cache --no-build-cache --console=plain)
+  elif [[ ${2:-} == verifyResolvedProductionDependencyGraph ]]; then
+    expected=(./gradlew verifyResolvedProductionDependencyGraph --dependency-verification=strict --no-configuration-cache --console=plain)
   else
     expected=(./gradlew --no-daemon :app-bot:installDist -x test --dependency-verification=strict --no-configuration-cache --console=plain)
   fi

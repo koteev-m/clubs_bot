@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Docker dependency retry at the boundary where PR #574 failed."""
+"""Exercise the Gradle cache policy and the narrowly scoped pre-task Maven 429 retry."""
 import json
 import os
 from pathlib import Path
@@ -9,6 +9,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RETRY = ROOT / "scripts/retry-command.sh"
+VERIFY = ("./gradlew verifyResolvedProductionDependencyGraph --dependency-verification=strict "
+          "--no-configuration-cache --console=plain").split()
 INSTALL = ("./gradlew --no-daemon :app-bot:installDist -x test --dependency-verification=strict "
            "--no-configuration-cache --console=plain").split()
 RATE_LIMIT = ("Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/"
@@ -67,11 +69,31 @@ class GradleCacheTest(unittest.TestCase):
                             self.assertIs(inputs["cache-read-only"], True)
                         if action == "gradle/actions/setup-gradle":
                             self.assertIs(inputs["cache-disabled"], False)
-                            self.assertLessEqual(set(inputs), {"cache-provider", "gradle-version",
-                                                              "cache-disabled", "cache-read-only"})
+                            allowed = {"cache-provider", "gradle-version", "cache-disabled", "cache-read-only"}
+                            if path.stem == "dependency-submission":
+                                self.assertIs(inputs["validate-wrappers"], True)
+                                allowed.add("validate-wrappers")
+                            self.assertLessEqual(set(inputs), allowed)
         self.assertEqual(checked, {"build-static", "dependency-drift", "dependency-submission",
                                    "lint", "sca", "security-scan", "static-check", "tests"})
         self.assertEqual(writer_jobs, ["unit-tests"])
+
+    def test_submission_restores_before_retrying_only_verification(self):
+        path = ROOT / ".github/workflows/dependency-submission.yml"
+        loader = "puts JSON.generate(YAML.safe_load(File.read(ARGV[0]), aliases: true))"
+        workflow = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", loader, path], text=True))
+        steps = workflow["jobs"]["submit"]["steps"]
+        self.assertEqual([step.get("uses", "").split("@")[0] for step in steps], [
+            "actions/checkout", "actions/setup-java", "gradle/actions/setup-gradle",
+            "", "gradle/actions/dependency-submission",
+        ])
+        self.assertEqual(steps[3]["run"].split(), ["./scripts/retry-command.sh", "--maven-429", *VERIFY])
+        self.assertEqual(steps[4]["with"]["dependency-graph"], "generate-and-submit")
+        self.assertIs(steps[4]["with"]["dependency-graph-continue-on-failure"], False)
+        self.assertIn("--dependency-verification=strict", steps[4]["with"]["additional-arguments"].split())
+        for step in steps:
+            self.assertNotIn("continue-on-error", step)
+            self.assertNotIn("if", step)
 
     def test_docker_runs_exact_guarded_distribution_build(self):
         source = (ROOT / "Dockerfile").read_text()
@@ -116,6 +138,31 @@ class GradleCacheTest(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 self.assertEqual(self.run_fixture(message), (39, 1))
+
+    def test_submission_retries_only_pure_pre_task_429(self):
+        # Both #616 attempts included a nested BOM failure after the first Central 429.
+        nested = FAILURE.replace("> There are", f"""   > Could not resolve org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.20.
+      > Could not parse POM https://plugins.gradle.org/m2/plugin.pom
+         > Could not resolve org.jetbrains.kotlin:kotlin-gradle-plugins-bom:2.2.20.
+            > {RATE_LIMIT.replace("kotlin-stdlib", "kotlin-gradle-plugins-bom")}
+> There are""")
+        self.assertEqual(self.run_fixture(nested, VERIFY, failures=0), (0, 1))
+        self.assertEqual(self.run_fixture(nested, VERIFY), (0, 2))
+        self.assertEqual(self.run_fixture(nested.replace("GET", "HEAD"), VERIFY, failures=2), (0, 3))
+        self.assertEqual(self.run_fixture(nested, VERIFY, failures=3), (39, 3))
+        for diagnostic in (
+            nested.replace("429 from server", "403 from server", 1),
+            FAILURE.replace("repo.maven.apache.org/", "other.example/"),
+            "> Task :verifyResolvedProductionDependencyGraph FAILED\n" + FAILURE,
+            FAILURE.replace("* Try:", "> Dependency verification failed for configuration 'classpath'.\n\n* Try:"),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.assertEqual(self.run_fixture(diagnostic, VERIFY), (39, 1))
+        for args in (VERIFY + ["ForceDependencyResolutionPlugin_resolveAllDependencies"],
+                     VERIFY + ["--refresh-dependencies"], VERIFY[:2] + VERIFY[3:],
+                     [*VERIFY[:2], "--dependency-verification=off", *VERIFY[3:]]):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_fixture(FAILURE, args), (2, 0))
 
     def test_rejects_other_invocations_and_unbounded_attempts(self):
         for args in (["./gradlew", "test"], ["./gradlew", "help", "test"], INSTALL + ["build"],
