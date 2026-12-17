@@ -2123,6 +2123,7 @@ expect(dependency.jobs(), ["changes", "submit"], "dependency workflow jobs")
 submission_steps = [
     "Checkout",
     "Set up JDK 21",
+    "Gradle cache & setup",
     "Verify resolved production dependency graph (blocking)",
     "Submit resolved dependency graph (blocking)",
 ]
@@ -2154,11 +2155,27 @@ expect(
     "JDK 21 contract",
 )
 expect(
+    dependency.step_scalar("submit", "Gradle cache & setup", "uses"),
+    SETUP_GRADLE_USES,
+    "dependency submission Gradle setup pin",
+)
+expect(
+    dependency.step_mapping("submit", "Gradle cache & setup", "with"),
+    {
+        "cache-provider": "basic",
+        "cache-disabled": "false",
+        "gradle-version": "wrapper",
+        "cache-read-only": "true",
+        "validate-wrappers": "true",
+    },
+    "read-only dependency submission cache and wrapper validation",
+)
+expect(
     dependency.step_scalar(
         "submit", "Verify resolved production dependency graph (blocking)", "run"
     ),
     (
-        "./gradlew verifyResolvedProductionDependencyGraph "
+        "./scripts/retry-command.sh --maven-429 ./gradlew verifyResolvedProductionDependencyGraph "
         "--dependency-verification=strict --no-configuration-cache --console=plain"
     ),
     "pre-submission resolved graph verification",
@@ -8451,6 +8468,18 @@ when "canonical-trivy-mutable-image-ref"
     '          image-ref: ${{ needs.assemble-index.outputs.image-ref }}',
     '          image-ref: ${{ env.IMAGE_NAME }}:latest'
   )
+when "dependency-submission-cache-writable"
+  replace_once(
+    workflows.join("dependency-submission.yml"),
+    "          cache-read-only: true\n          validate-wrappers: true",
+    "          cache-read-only: false\n          validate-wrappers: true"
+  )
+when "dependency-submission-unrestricted-retry"
+  replace_once(
+    workflows.join("dependency-submission.yml"),
+    "./scripts/retry-command.sh --maven-429",
+    "./scripts/retry-command.sh --any-error"
+  )
 when "dependency-submission-strict-removed"
   replace_once(
     workflows.join("dependency-submission.yml"),
@@ -8932,6 +8961,8 @@ for capability_fixture in \
   canonical-trivy-severity-medium-high-critical \
   canonical-trivy-exit-zero \
   canonical-trivy-mutable-image-ref \
+  dependency-submission-cache-writable \
+  dependency-submission-unrestricted-retry \
   dependency-submission-strict-removed \
   dependency-submission-extra-step \
   interpreter-packages-write \
