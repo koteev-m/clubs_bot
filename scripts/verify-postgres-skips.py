@@ -29,13 +29,15 @@ ALLOWED_SKIPS = {
 
 
 def verify(shard, started_ns):
-    if shard not in {"application", "data-client", "data-other"}:
+    if shard not in {"application", "application-club", "data-client", "data-other"}:
         raise SystemExit("unknown PostgreSQL shard")
     reports = 0
     skips = 0
     for path in Path(".").glob("**/build/test-results/test/TEST-*.xml"):
         module = path.parents[3].as_posix()
-        if (module == "core-data") != (shard != "application"):
+        if (module == "core-data") != (shard in {"data-client", "data-other"}):
+            continue
+        if shard == "application-club" and module != "app-bot":
             continue
         if path.is_symlink() or not path.is_file() or path.stat().st_mtime_ns <= started_ns:
             raise SystemExit(f"invalid or stale JUnit report: {path}")

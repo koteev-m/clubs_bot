@@ -11,10 +11,17 @@ module TestsWorkflow
     case "$PG_SHARD" in
       application)
         # Keep the alternate Flyway profile for app-bot and include all other/new JVM modules.
-        tasks=(test --rerun -x :core-data:test)
+        tasks=(test --rerun -x :core-data:test "-PciApplicationShard=$PG_SHARD")
         module=app-bot
         suite=com.example.bot.tools.BootstrapValidatePostgresIT
         cases=('PostgreSQL 16 validation preserves full dump on positive and negative evidence')
+        ;;
+      application-club)
+        tasks=(:app-bot:test --rerun "-PciApplicationShard=$PG_SHARD")
+        module=app-bot
+        check_xml=--verify-junit-case
+        suite=com.example.bot.routes.BusinessOwnershipPostgresRoutesIT
+        cases=('existing prepared reads survive ownership and manager migrations on the same connection')
         ;;
       data-client)
         check_xml=--verify-junit-case
@@ -81,7 +88,7 @@ module TestsWorkflow
       "with" => {"min-wrapper-count" => "1", "allow-snapshots" => "false"},
     }, "#{PATH}: pinned fail-closed wrapper validation")
     policy.validate_exact_value(jobs["integration-tests"]["strategy"], {
-      "fail-fast" => false, "matrix" => {"shard" => %w[application data-client data-other]},
+      "fail-fast" => false, "matrix" => {"shard" => %w[application application-club data-client data-other]},
     }, "#{PATH}: PostgreSQL shard coverage")
     pg = jobs["integration-tests"].fetch("steps")
     policy.validate_exact_value(pg.take(setup.length), setup, "#{PATH}: PostgreSQL setup")

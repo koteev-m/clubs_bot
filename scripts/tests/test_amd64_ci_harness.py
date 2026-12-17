@@ -204,7 +204,8 @@ class LogsPolicyTest(unittest.TestCase):
     def test_postgres_matrix_requires_all_shards_and_preserves_successful_siblings(self):
         mutations = (
             ('strategy', {'fail-fast': False, 'matrix': {'shard': ['application', 'data-client']}}),
-            ('strategy', {'fail-fast': True, 'matrix': {'shard': ['application', 'data-client', 'data-other']}}),
+            ('strategy', {'fail-fast': False, 'matrix': {'shard': ['application', 'data-client', 'data-other']}}),
+            ('strategy', {'fail-fast': True, 'matrix': {'shard': ['application', 'application-club', 'data-client', 'data-other']}}),
         )
         for key, value in mutations:
             changed = deepcopy(self.workflow)
@@ -237,6 +238,12 @@ class LogsPolicyTest(unittest.TestCase):
             self.assertNotEqual(verify(known, '<skipped/>', 0).returncode, 0)
             self.assertNotEqual(verify(known, '', 0, started=2**63-1).returncode, 0)
             self.assertNotEqual(verify(known, '', 0, shard='data-other').returncode, 0)
+            self.assertNotEqual(verify(known, '', 0, shard='application-club').returncode, 0)
+            out = root / 'app-bot/build/test-results/test' / f'TEST-{suite}.xml'
+            out.parent.mkdir(parents=True)
+            self.assertEqual(verify('new case', '', 0, shard='application-club').returncode, 0)
+            self.assertNotEqual(verify(known, '<skipped/>', 1, shard='application-club').returncode, 0)
+            self.assertNotEqual(verify('new case', '', 0, started=2**63-1, shard='application-club').returncode, 0)
             out = root / 'core-data/build/test-results/test' / f'TEST-{suite}.xml'
             out.parent.mkdir(parents=True)
             self.assertNotEqual(verify(known, '<skipped/>', 1, shard='data-client').returncode, 0)
@@ -246,6 +253,8 @@ class LogsPolicyTest(unittest.TestCase):
         profiles = {
             'application': ('app-bot', 'com.example.bot.tools.BootstrapValidatePostgresIT', [
                 'PostgreSQL 16 validation preserves full dump on positive and negative evidence']),
+            'application-club': ('app-bot', 'com.example.bot.routes.BusinessOwnershipPostgresRoutesIT', [
+                'existing prepared reads survive ownership and manager migrations on the same connection']),
             'data-client': ('core-data', 'com.example.bot.data.client.onboarding.BookingCutoverFencePostgresIT', [
                 'protected seating excludes direct legacy HOLD and createBooked']),
             'data-other': ('core-data', 'com.example.bot.data.migration.FlywayPostgresSmokeTest', [
@@ -262,8 +271,8 @@ class LogsPolicyTest(unittest.TestCase):
                     output = root / module / 'build/test-results/test' / f'TEST-{suite}.xml'
                     output.parent.mkdir(parents=True, exist_ok=True)
                     env = dict(os.environ, PG_SHARD=shard, REPORT=str(output), MODE='fresh')
-                    # The named data-client witness belongs to a larger mandatory suite.
-                    reported = names + (['another passing case'] if shard == 'data-client' else [])
+                    subset = shard in ('application-club', 'data-client')
+                    reported = names + (['another passing case'] if subset else [])
                     for skipped in (False, True):
                         cases = ''.join(f'<testcase name="{name}()" classname="{suite}">' +
                                         ('<skipped/>' if skipped else '') + '</testcase>' for name in reported)
@@ -273,7 +282,7 @@ class LogsPolicyTest(unittest.TestCase):
                         result = subprocess.run(['bash', '-e', '-c', step], cwd=root, env=env, capture_output=True)
                         self.assertEqual(result.returncode == 0, not skipped, result.stderr)
                         if not skipped:
-                            if shard == 'data-client':
+                            if subset:
                                 exact = subprocess.run(
                                     [sys.executable, str(ROOT / 'scripts/validate-payment-hardening.py'),
                                      '--verify-junit-xml', str(output), suite, '0', *names], capture_output=True)

@@ -4415,18 +4415,52 @@ assert_tests_workflow_contract_rejected \
 
 echo "quality-gate: native Gradle repository policy and Tests workflow regressions verified"
 
-for pg_mutation in cached-application missing-migration; do
+for pg_mutation in cached-application cached-application-club missing-migration; do
   pg_fixture="$TMP_DIR/tests-pg-$pg_mutation.yml"
   case "$pg_mutation" in
     cached-application)
-      before='              tasks=(test --rerun -x :core-data:test)'
-      after='              tasks=(test -x :core-data:test)' ;;
+      before='              tasks=(test --rerun -x :core-data:test "-PciApplicationShard=$PG_SHARD")'
+      after='              tasks=(test -x :core-data:test "-PciApplicationShard=$PG_SHARD")' ;;
+    cached-application-club)
+      before='              tasks=(:app-bot:test --rerun "-PciApplicationShard=$PG_SHARD")'
+      after='              tasks=(:app-bot:test "-PciApplicationShard=$PG_SHARD")' ;;
     missing-migration)
       before="              cases=('postgres migrations run with jsonb defaults' 'postgres atomic refund migration preserves legacy actions')"
       after="              cases=('postgres migrations run with jsonb defaults')" ;;
   esac
   replace_exact_line_once "$tests_workflow" "$pg_fixture" "$before" "$after"
   assert_tests_workflow_contract_rejected "tests-pg-$pg_mutation" "$pg_fixture"
+done
+
+# Exercise the actual Gradle selector with synthetic class files, without running or replacing any test task.
+pg_probe="$TMP_DIR/app-postgres-partition.init.gradle"
+cat >"$pg_probe" <<'GRADLE'
+gradle.projectsEvaluated {
+    if (gradle.parent != null) return // buildSrc has no app-bot.
+    def app = gradle.rootProject.project(':app-bot')
+    def test = app.tasks.named('test').get()
+    def club = ['routes/BusinessNew', 'routes/ClientNew$Nested', 'routes/ClubNew', 'plugins/target/new/Future']
+    def rest = ['routes/GuestNew', 'routes/Client/New', 'future/New$Nested', 'NewTest']
+    def root = new File(System.getenv('PG_PROBE_DIR'))
+    (club + rest).each { path ->
+        def file = new File(root, "com/example/bot/${path}.class")
+        file.parentFile.mkdirs()
+        file.createNewFile()
+    }
+    assert gradle.startParameter.taskNames == [':app-bot:help']
+    test.testClassesDirs = app.files(root)
+    assert test.filter.includePatterns.empty && test.filter.excludePatterns.empty
+    assert test.options.includeTags.empty && test.options.excludeTags.empty
+    assert test.systemProperties.FLYWAY_LOCATIONS == 'classpath:db/migration/postgresql'
+    def expected = app.property('ciApplicationShard') == 'application-club' ? club : rest
+    assert test.candidateClassFiles.files == expected.collect { new File(root, "com/example/bot/${it}.class") }.toSet()
+    println "Verified PostgreSQL partition ${app.property('ciApplicationShard')}"
+}
+GRADLE
+for shard in application application-club; do
+  PG_PROBE_DIR="$TMP_DIR/pg-$shard" "$ROOT_DIR/gradlew" :app-bot:help \
+    -PrunIT=true "-PciApplicationShard=$shard" --init-script "$pg_probe" \
+    --dependency-verification=strict --no-configuration-cache --console=plain
 done
 
 for native_mutation in job runner trigger; do

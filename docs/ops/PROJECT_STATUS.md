@@ -4831,3 +4831,23 @@ The merged implementation and post-merge CI are recorded in the current status a
 - Final local result: `CLB_90_PRIOR_STATUS_V3_LOCAL_PATCH_READY`. Full `python3 -B scripts/tests/test_corrected_stage_release.py` completed 61/61 PASS, exit 0, 4317.182 s, without failures/errors/skips: all 52 previous tests plus 9 v3 tests. This covers actual isolated producer -> simulated persisted GitHub masking -> verifier, negative/generic attestation, strict types/version/duplicates, independent consumer tuple, run/job/source authentication, canonical trust/state/principal/path guards and unchanged authorization/claim/replay/root protections. Transport and Engine are synthetic; this is not stage execution evidence.
 - Final repository boundary: same `main`/HEAD/cached `origin/main` and HEAD tree, clean index, five intended unstaged files (producer, corrected executor contract alias, tests, runbook, checkpoint), no new worktree or untracked fixture residue. No unfinished test or remote operation. Evidence logs and review patch/manifest: `/private/tmp/clb90-v3-local-evidence/`. Hosted v3 log persistence, native Linux CI and a usable v3 prior run remain unverified; no new dispatch is authorized. This local continuation performed zero dispatches, GitHub external mutations, server/runtime mutations or publication; only local code/docs, disposable test resources and standard caches changed.
 - One next step: ChatGPT review of the local patch before publication.
+
+## CI · PostgreSQL application после #617 · 17.12.2026
+
+CLB-CI-POSTGRES-APPLICATION. Отдельный worktree
+`clb-cb2-ci-postgres-mix-20261217/clubs_bot`, detached HEAD
+`0401ac6d6a1b6b7fbf5746457e9420530f13e8a0`. Принятый патч перенесён
+с `487db318`. Семь файлов реализации и проверок совпадают побайтно,
+записи MIX сохранены. Лимит 45 минут, полномочия и профили не менялись.
+
+Все пять групп проверены локально. 4 407 выполнений, включая 12 известных
+пропусков, совпали с [49974077411](https://github.com/koteev-m/clubs_bot/actions/runs/49974077411)
+по результатам, идентификаторам и кратности. Локально подтверждены
+очистка одноразовых баз, отсутствие пересечений и 99 054 миграции.
+Пройдены покрытие, Kotlin, проверка логов, зависимостей, платёжный
+runtime и независимое ревью переноса. [Измерения и прогноз](CLB-CI-OPTIMIZATION.md).
+
+Selfcheck блокируется локальным запретом `GIT_CONFIG_*` в secret-scan.py.
+Защита и окружение сохранены. Публикации и операций с окружениями не было.
+Следующий шаг — решение о публикации отдельного Draft PR с обязательным
+полным selfcheck в GitHub Actions.
