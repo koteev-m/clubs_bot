@@ -82,8 +82,14 @@ internal class ClubBotHttpFixture(
     val hooks = ConcurrentHashMap<Long, String>()
     val photos = ConcurrentHashMap<Long, ByteArray>()
     var failNext = ""
+    var failureStatus = 500
     var loseReply = ""
     var failMenuReadback = false
+    var staleMenuReads = 0
+    var staleMenu: JsonElement? = null
+    var rateLimitSeconds = 3
+
+    @Volatile var beforeMenuRead: (() -> Unit)? = null
     var limit = ""
     var transform = false
     var rotate = 0
@@ -268,6 +274,7 @@ internal class ClubBotHttpFixture(
         calls += method
         if (method == "getManagedBotToken") release?.await(4, java.util.concurrent.TimeUnit.SECONDS)
         if (delayRead && method == "getManagedBotToken") Thread.sleep(180)
+        if (method == "getChatMenuButton") beforeMenuRead?.invoke()
         val limited = method == limit
         val failed = limited || method == failNext
         if (failed) {
@@ -323,7 +330,14 @@ internal class ClubBotHttpFixture(
                         secrets[id] = body.getValue("secret_token").jsonPrimitive.content
                         JsonPrimitive(true)
                     }
-                    "getChatMenuButton" -> data["menu_button"] ?: buildJsonObject { put("type", "default") }
+                    "getChatMenuButton" -> {
+                        if (staleMenuReads > 0 && "menu_button" in data) {
+                            staleMenuReads--
+                            staleMenu ?: buildJsonObject { put("type", "default") }
+                        } else {
+                            data["menu_button"] ?: buildJsonObject { put("type", "default") }
+                        }
+                    }
                     "getFile" -> buildJsonObject { put("file_path", "photos/avatar.jpg") }
                     "setMyProfilePhoto" -> {
                         val image =
@@ -381,7 +395,7 @@ internal class ClubBotHttpFixture(
             if (limited) {
                 429
             } else if (failed) {
-                500
+                failureStatus
             } else {
                 200
             }
@@ -389,7 +403,7 @@ internal class ClubBotHttpFixture(
             buildJsonObject {
                 put("ok", !failed)
                 if (failed) put("error_code", status) else put("result", result)
-                if (limited) put("parameters", buildJsonObject { put("retry_after", 3) })
+                if (limited) put("parameters", buildJsonObject { put("retry_after", rateLimitSeconds) })
             }.toString().toByteArray()
         exchange.responseHeaders.add("Content-Type", "application/json")
         exchange.sendResponseHeaders(status, response.size.toLong())

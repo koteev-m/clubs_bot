@@ -43,9 +43,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
+internal open class ClubBotHandoverFixture : CheckedClubBotFixture() {
     // Stop V116 exactly after owner confirmation, before provisioning or registering a child webhook.
-    private fun handover(
+    protected fun handover(
         bind: Boolean = true,
         block: Session.() -> Unit,
     ) = databaseAt("116") { db ->
@@ -77,7 +77,7 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
         }
     }
 
-    private inner class Session(
+    protected inner class Session(
         val db: DataSource,
         private val test: Fixture,
         val http: ClubBotHttpFixture,
@@ -181,7 +181,7 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
         suspend fun sync() = http.service.progress(store.forSync(owner(), club), owner())
     }
 
-    private suspend fun ApplicationTestBuilder.home(
+    protected suspend fun ApplicationTestBuilder.home(
         entry: String,
         club: Long,
         signature: String,
@@ -191,7 +191,9 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
             header("X-Telegram-Init-Data", signature)
             header("X-Club-Visit", visit)
         }.status
+}
 
+internal open class ClubBotSelfServiceRecheckTest : ClubBotHandoverFixture() {
     @Test
     fun `an existing MIX binding needs a fresh monitored Start and explicit publication after enabling the target`() =
         handover {
@@ -678,6 +680,351 @@ internal open class ClubBotSelfServiceRecheckTest : CheckedClubBotFixture() {
 
 @Tag("it")
 internal class ClubBotSelfServiceRecheckPostgresIT : ClubBotSelfServiceRecheckTest() {
+    override fun databaseAt(
+        target: String?,
+        block: (DataSource) -> Unit,
+    ) = withClientManagerPostgres(target, block)
+}
+
+internal open class ClubBotSelfServiceMenuReconciliationTest : ClubBotHandoverFixture() {
+    @Test
+    fun `accepted menu with unavailable first read is recovered after restart`() = initialReadFailure(false)
+
+    @Test
+    fun `accepted menu with rate limited first read honors retry after across restart`() = initialReadFailure(true)
+
+    private fun initialReadFailure(limited: Boolean) =
+        handover {
+            val entry = http.entry(bot)
+            val wait = if (limited) 120L else 60L
+            host {
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.beforeMenuRead = {
+                    if ("setChatMenuButton" in http.calls) {
+                        if (limited) {
+                            http.rateLimitSeconds = wait.toInt()
+                            http.limit = "getChatMenuButton"
+                        } else {
+                            http.failNext = "getChatMenuButton"
+                        }
+                        http.beforeMenuRead = null
+                    }
+                }
+                http.service.supervise()
+                val pending = store.current(entry)
+                assertEquals(if (limited) "WAIT" else "UNAVAILABLE", pending.issue)
+                assertEquals("OPEN_BUTTON", pending.pending)
+                assertTrue(pending.verified.isEmpty())
+                assertEquals(0, pending.menuReadAttempts)
+                assertTrue("menu_button" in http.fields.getValue(bot))
+                if (limited) assertEquals(clock.now.epochSecond + wait, pending.retryAt)
+            }
+            host {
+                val before = store.current(entry)
+                clock.advance(wait - 1)
+                http.service.supervise()
+                assertEquals(before, store.current(entry))
+                assertEquals(2, http.calls.count { it == "getChatMenuButton" })
+                clock.advance(1)
+                coroutineScope {
+                    List(3) { async { http.service.supervise() } }.forEach { it.await() }
+                }
+                val after = store.current(entry)
+                assertEquals(mapOf("OPEN_BUTTON" to before.desired.getValue("OPEN_BUTTON")), after.verified)
+                assertTrue(after.issue.isEmpty() && after.pending.isEmpty())
+                assertEquals(before.proofUntil, after.proofUntil)
+                assertEquals("1", db.scalar("SELECT COUNT(*) FROM club_bot_changes WHERE action='READ_OPEN_BUTTON'"))
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                assertEquals(3, http.calls.count { it == "getChatMenuButton" })
+            }
+        }
+
+    @Test
+    fun `definitive menu write rejection clears persisted reconciliation metadata`() = rejectedMenu(false)
+
+    @Test
+    fun `rate limited menu write clears claim and retains the manual retry deadline`() = rejectedMenu(true)
+
+    private fun rejectedMenu(limited: Boolean) =
+        handover {
+            val entry = http.entry(bot)
+            host {
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                if (limited) {
+                    http.rateLimitSeconds = 120
+                    http.limit = "setChatMenuButton"
+                } else {
+                    http.failureStatus = 400
+                    http.failNext = "setChatMenuButton"
+                }
+                val proof = store.current(entry).proofUntil
+                http.service.supervise()
+                val failed = store.current(entry)
+                assertEquals(if (limited) "WAIT" else "REJECTED", failed.issue)
+                assertEquals("", failed.pending)
+                assertEquals(0, failed.menuReadAttempts)
+                assertEquals(0L, failed.menuReadAfter)
+                assertEquals(clock.now.epochSecond + if (limited) 120 else 0, failed.retryAt)
+                assertEquals(proof, failed.proofUntil)
+                assertFalse("menu_button" in http.fields.getValue(bot))
+                val document = db.scalar("SELECT document FROM club_bot_installations WHERE club_id=$club")
+                val saved = Json.parseToJsonElement(document).jsonObject
+                assertFalse("menuReadAttempts" in saved || "menuReadAfter" in saved)
+                clock.advance(119)
+                if (limited) {
+                    val error =
+                        assertFailsWith<OnboardingFailure> {
+                            store.command(owner(), club, command(state(), "RETRY"))
+                        }
+                    assertEquals("version_conflict", error.code)
+                    sync()
+                    assertEquals(failed, store.current(entry))
+                }
+                clock.advance(1)
+                http.service.supervise()
+                assertEquals(failed, store.current(entry))
+                assertEquals(1, http.calls.count { it == "getChatMenuButton" })
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+            }
+        }
+
+    @Test
+    fun `compatible recovery retains pending budget and owner pause closes the old entry`() =
+        handover {
+            val entry = http.entry(bot)
+            host {
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.staleMenuReads = 2
+                http.service.supervise()
+                clock.advance(60)
+                http.service.supervise()
+                assertEquals(1, store.current(entry).menuReadAttempts)
+            }
+            host {
+                val pending = store.current(entry)
+                assertEquals("OPEN_BUTTON", pending.pending)
+                assertEquals(1, pending.menuReadAttempts)
+                assertTrue(pending.menuReadAfter > clock.now.epochSecond)
+                store.command(owner(), club, command(state(), "PAUSE"))
+            }
+            host {
+                assertEquals("PAUSED", state().string("status"))
+                assertEquals(HttpStatusCode.NotFound, home(entry, club, http.sign(bot, RECIPIENT)))
+                val reads = http.calls.count { it == "getChatMenuButton" }
+                clock.advance(120)
+                http.service.supervise()
+                assertEquals(reads, http.calls.count { it == "getChatMenuButton" })
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                assertFalse("link" in state())
+            }
+        }
+
+    @Test
+    fun `delayed menu readback is reconciled by competing supervisors after restart`() =
+        handover {
+            val entry = http.entry(bot)
+            host {
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.staleMenuReads = 1
+                http.service.supervise()
+                val failed = store.current(entry)
+                assertEquals("UNCERTAIN", failed.issue)
+                assertEquals("OPEN_BUTTON", failed.pending)
+                assertEquals(0, failed.menuReadAttempts)
+                http.service.supervise()
+                assertEquals(2, http.calls.count { it == "getChatMenuButton" })
+            }
+            host {
+                val before = store.current(entry)
+                clock.advance(60)
+                coroutineScope {
+                    List(6) { async { http.service.supervise() } }.forEach { it.await() }
+                }
+                val after = store.current(entry)
+                assertEquals(0, after.menuReadAttempts)
+                assertEquals("1", db.scalar("SELECT COUNT(*) FROM club_bot_changes WHERE action='READ_OPEN_BUTTON'"))
+                assertEquals(mapOf("OPEN_BUTTON" to before.desired.getValue("OPEN_BUTTON")), after.verified)
+                assertTrue(after.pending.isEmpty() && after.issue.isEmpty())
+                assertEquals(before.proofUntil, after.proofUntil)
+                assertEquals("CHECK", after.phase)
+                assertFalse("link" in state())
+                assertEquals(3, http.calls.count { it == "getChatMenuButton" })
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                assertFalse(http.calls.any { it.startsWith("setMy") })
+            }
+        }
+
+    @Test
+    fun `menu reconciliation budget survives restart rate limit and manual recovery`() =
+        handover {
+            val entry = http.entry(bot)
+            host {
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.staleMenuReads = 1
+                http.service.supervise()
+                clock.advance(60)
+                http.limit = "getChatMenuButton"
+                http.rateLimitSeconds = 120
+                http.service.supervise()
+                assertEquals(1, store.current(entry).menuReadAttempts)
+                clock.advance(60)
+                http.service.supervise()
+                assertEquals(3, http.calls.count { it == "getChatMenuButton" })
+            }
+            host {
+                clock.advance(60)
+                http.failNext = "getChatMenuButton"
+                http.service.supervise()
+                assertEquals(2, store.current(entry).menuReadAttempts)
+                clock.advance(60)
+                http.staleMenuReads = 1
+                http.service.supervise()
+                val exhausted = store.current(entry)
+                assertEquals(3, exhausted.menuReadAttempts)
+                assertEquals("OPEN_BUTTON", exhausted.pending)
+                assertEquals("UNCERTAIN", exhausted.issue)
+                assertTrue(exhausted.verified.isEmpty())
+            }
+            host {
+                val before = store.current(entry)
+                clock.advance(180)
+                repeat(4) { http.service.supervise() }
+                assertEquals(5, http.calls.count { it == "getChatMenuButton" })
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                assertEquals(before, store.current(entry))
+                store.command(owner(), club, command(state(), "RETRY"))
+                sync()
+                val after = store.current(entry)
+                assertEquals(before.desired, after.verified)
+                assertTrue(after.pending.isEmpty())
+                assertEquals(before.proofUntil, after.proofUntil)
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+            }
+        }
+
+    @Test
+    fun `menu readback preserves monitoring of a checked release target`() =
+        handover {
+            host {
+                start(http, http.entry(bot))
+            }
+            host(allowPublic = true) {
+                assertEquals("PAUSED", state().string("status"))
+                recheck(this, false)
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry, 44))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.staleMenuReads = 3
+                http.service.supervise()
+                val before = store.current(entry)
+                repeat(3) {
+                    clock.advance(100)
+                    http.service.supervise()
+                    assertEquals(clock.now.epochSecond, store.current(entry).continuity?.monitoredAt)
+                }
+                val after = store.current(entry)
+                assertEquals(0, after.menuReadAttempts)
+                assertEquals("3", db.scalar("SELECT COUNT(*) FROM club_bot_changes WHERE action='READ_OPEN_BUTTON'"))
+                assertEquals(before.proofUntil, after.proofUntil)
+                assertEquals("CHECK", after.phase)
+                assertTrue(after.pending.isEmpty())
+                assertFalse("link" in state())
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+            }
+        }
+
+    @Test
+    fun `menu reconciliation verifies changed text after fresh visit without another write`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                sync()
+                val original = store.current(entry).verified.getValue("OPEN_BUTTON")
+                val value = "Мой клуб"
+                store.command(
+                    owner(),
+                    club,
+                    command(state(), "SAVE", obj("field" to "OPEN_BUTTON", "value" to value)),
+                )
+                // The first comparison sees the original menu, then the write is accepted.
+                http.staleMenu = http.fields.getValue(bot).getValue("menu_button")
+                http.staleMenuReads = 2
+                sync()
+                val failed = store.current(entry)
+                assertEquals(original, failed.verified["OPEN_BUTTON"])
+                assertEquals("UNCERTAIN", failed.issue)
+                assertFalse(failed.visited)
+                val newVisit = visitKey(start(http, entry, 61))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), newVisit))
+                clock.advance(60)
+                http.service.supervise()
+                val after = store.current(entry)
+                assertEquals(value, after.verified["OPEN_BUTTON"])
+                assertEquals(failed.proofUntil, after.proofUntil)
+                assertTrue(after.issue.isEmpty() && after.pending.isEmpty())
+                assertEquals(2, http.calls.count { it == "setChatMenuButton" })
+            }
+        }
+
+    @Test
+    fun `menu read cannot confirm an admission expired during the response`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.staleMenuReads = 1
+                http.service.supervise()
+                clock.advance(60)
+                http.beforeMenuRead = { clock.advance(3600) }
+                http.service.supervise()
+                assertEquals("PAUSED", state().string("status"))
+                assertEquals(HttpStatusCode.NotFound, home(entry, club, http.sign(bot, RECIPIENT)))
+                http.service.supervise()
+                assertEquals(3, http.calls.count { it == "getChatMenuButton" })
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+            }
+        }
+
+    @Test
+    fun `changed ownership prevents an automatic menu read`() =
+        handover {
+            host {
+                val entry = http.entry(bot)
+                val visit = visitKey(start(http, entry))
+                clock.advance(2)
+                assertEquals(HttpStatusCode.OK, home(entry, club, http.sign(bot, RECIPIENT), visit))
+                http.staleMenuReads = 1
+                http.service.supervise()
+                clock.advance(60)
+                val client = db.scalar("SELECT client_id FROM client_clubs WHERE club_id=$club")
+                changeOne("UPDATE client_business_owners SET member_version=member_version+1 WHERE client_id=$client")
+                http.service.supervise()
+                assertEquals(2, http.calls.count { it == "getChatMenuButton" })
+                assertEquals(1, http.calls.count { it == "setChatMenuButton" })
+                assertEquals(HttpStatusCode.NotFound, home(entry, club, http.sign(bot, RECIPIENT)))
+            }
+        }
+}
+
+@Tag("it")
+internal class ClubBotSelfServiceMenuReconciliationPostgresIT : ClubBotSelfServiceMenuReconciliationTest() {
     override fun databaseAt(
         target: String?,
         block: (DataSource) -> Unit,
