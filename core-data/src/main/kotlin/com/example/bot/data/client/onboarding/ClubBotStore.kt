@@ -61,6 +61,8 @@ data class ClubBotRecord(
     val visited: Boolean = false,
     val previousHook: String = "",
     val continuity: ClubBotContinuity? = null,
+    val menuReadAttempts: Int = 0,
+    val menuReadAfter: Long = 0,
 ) {
     fun fenced(reason: String) =
         copy(
@@ -80,6 +82,8 @@ data class ClubBotRecord(
             proofAt = 0,
             proofUntil = 0,
             retryAt = 0,
+            menuReadAttempts = 0,
+            menuReadAfter = 0,
         )
 
     // A background observation does not change the editor revision or authorize another action.
@@ -582,10 +586,20 @@ class ClubBotStore(
         expected: ClubBotRecord,
         next: ClubBotRecord,
         action: String,
+        requireClosedVisit: Boolean = false,
     ): ClubBotRecord =
         tx { sql ->
             val current = sql.live(expected.entry)
             if (!current.sameRevision(expected)) fail("version_conflict")
+            if (requireClosedVisit) {
+                val validVisit = current.phase == "CHECK" && current.started && current.visited
+                if (!validVisit ||
+                    !sql.available(current) ||
+                    !publication.accepts(OnboardingActor(current.telegram, current.entry))
+                ) {
+                    fail("not_found")
+                }
+            }
             require(expected.club == next.club && expected.bot == next.bot && expected.owner == next.owner)
             val result =
                 if (current.phase in activePhases && next.phase == current.phase) {

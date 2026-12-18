@@ -498,29 +498,119 @@ internal class ClubBotTelegram(
         if (current.phase !in setOf("CHECK", "PUBLIC")) return
         val button = PilotField.OPEN_BUTTON.name
         // The owner may stay in the guest app and never return to the editor's /sync.
-        // Only bootstrap this generation. Leave edits, other settings and failures to explicit sync.
-        val needsMenu =
+        // Only bootstrap this generation. Other settings still require explicit sync.
+        val closedVisit =
             current.phase == "CHECK" &&
                 current.started &&
                 current.visited &&
-                button in current.desired &&
-                button !in current.verified &&
-                current.issue.isEmpty() &&
-                (current.pending.isEmpty() || current.pending == button) &&
+                button in current.desired
+        val reconcile =
+            closedVisit &&
+                current.pending == button &&
+                current.issue in setOf("", "UNCERTAIN", "UNAVAILABLE", "WAIT") &&
+                current.menuReadAttempts < MENU_READ_LIMIT &&
+                current.menuReadAfter <= now &&
                 current.retryAt <= now
-        val observedAt = now
-        if (!needsMenu && current.continuity == null && observedAt - current.checkedAt < HEARTBEAT) return
-        val secret = verify(current)
-        if (current.continuity != null) store.control.monitored(current, observedAt)
-        if (needsMenu) {
-            store.enter(current, current.telegram)
-            Process(current, null).guarded {
-                if (!store.control.monitors(current)) verifyManager()
-                applyField(button, current.desired.getValue(button), secret)
+        if (reconcile) {
+            reconcileMenu(current, button)
+        } else {
+            val needsMenu =
+                closedVisit &&
+                    button !in current.verified &&
+                    current.issue.isEmpty() &&
+                    current.pending.isEmpty() &&
+                    current.retryAt <= now
+            val observedAt = now
+            if (!needsMenu && current.continuity == null && observedAt - current.checkedAt < HEARTBEAT) return
+            val secret = verify(current)
+            if (current.continuity != null) store.control.monitored(current, observedAt)
+            if (needsMenu) {
+                store.enter(current, current.telegram)
+                Process(current, null).guarded {
+                    if (!store.control.monitors(current)) verifyManager()
+                    applyField(button, current.desired.getValue(button), secret)
+                }
+            } else if (current.continuity == null) {
+                store.change(current, current.copy(checkedAt = observedAt), "HEALTH")
             }
-        } else if (current.continuity == null) {
-            store.change(current, current.copy(checkedAt = observedAt), "HEALTH")
         }
+    }
+
+    private suspend fun reconcileMenu(
+        current: ClubBotRecord,
+        button: String,
+    ) {
+        // Persist the reservation before I/O. A crashed process consumes its attempt,
+        // and a concurrent cycle cannot reserve the same revision.
+        val claimed =
+            store.change(
+                current,
+                current.copy(
+                    issue = "UNCERTAIN",
+                    menuReadAttempts = current.menuReadAttempts + 1,
+                    menuReadAfter = now + MENU_READ_INTERVAL,
+                ),
+                "READ_OPEN_BUTTON",
+                requireClosedVisit = true,
+            )
+        try {
+            val observedAt = now
+            if (!store.control.monitors(claimed)) verifyManager()
+            val secret = liveCheck(claimed, receivingStart = false)
+            if (claimed.continuity != null) store.control.monitored(claimed, observedAt)
+            if (!store.current(claimed.entry).sameRevision(claimed)) denied()
+            store.enter(claimed, claimed.telegram)
+            val value = claimed.desired.getValue(button)
+            if (!menuMatches(secret, claimed, value)) return
+            if (!trusted()) lostControl()
+            store.change(
+                claimed,
+                claimed.copy(
+                    verified = claimed.verified + (button to value),
+                    pending = "",
+                    issue = "",
+                    retryAt = 0,
+                    menuReadAttempts = 0,
+                    menuReadAfter = 0,
+                ),
+                "RECONCILED_OPEN_BUTTON",
+                requireClosedVisit = true,
+            )
+        } catch (failure: Fenced) {
+            store.control.fence(claimed, failure.visibilityMismatch)
+        } catch (failure: Unavailable) {
+            // Preserve the unknown write and its budget. Honor rate limits on further reads.
+            val retryAt = maxOf(claimed.retryAt, now + failure.delay)
+            if (failure.delay > 0 && retryAt > claimed.retryAt) {
+                store.change(
+                    claimed,
+                    claimed.copy(retryAt = retryAt),
+                    "DEFER_OPEN_BUTTON_READ",
+                    requireClosedVisit = true,
+                )
+            }
+        }
+    }
+
+    private fun menuButton(
+        record: ClubBotRecord,
+        value: String,
+    ) = buildJsonObject {
+        put("type", "web_app")
+        put("text", value)
+        put("web_app", buildJsonObject { put("url", page(record)) })
+    }
+
+    private suspend fun menuMatches(
+        secret: PilotSecret,
+        record: ClubBotRecord,
+        value: String,
+    ): Boolean {
+        val expected = menuButton(record, value)
+        val result = read(secret, "getChatMenuButton") as? JsonObject ?: unavailable()
+        return result["type"] == expected["type"] &&
+            result["text"] == expected["text"] &&
+            result["web_app"] == expected["web_app"]
     }
 
     suspend fun progress(
@@ -556,8 +646,15 @@ internal class ClubBotTelegram(
 
         private suspend fun stop(error: Unavailable) {
             val issue = if (error.delay > 0) "WAIT" else error.reason
-            val pending = if (error.reason == "REJECTED") "" else r.pending
-            advance(r.copy(issue = issue, retryAt = now + error.delay, pending = pending), "INCOMPLETE")
+            val stopped = r.copy(issue = issue, retryAt = now + error.delay)
+            val next =
+                when {
+                    error.reason != "REJECTED" -> stopped
+                    r.pending == PilotField.OPEN_BUTTON.name ->
+                        stopped.copy(pending = "", menuReadAttempts = 0, menuReadAfter = 0)
+                    else -> stopped.copy(pending = "")
+                }
+            advance(next, "INCOMPLETE")
         }
 
         suspend fun advance() {
@@ -646,7 +743,14 @@ internal class ClubBotTelegram(
         ) {
             val field = PilotField.valueOf(key)
             if (field.remote) setting(field, value, secret)
-            advance(r.copy(verified = r.verified + (key to value)), "APPLIED_$key")
+            val applied = r.copy(verified = r.verified + (key to value))
+            val next =
+                if (field == PilotField.OPEN_BUTTON) {
+                    applied.copy(menuReadAttempts = 0, menuReadAfter = 0)
+                } else {
+                    applied
+                }
+            advance(next, "APPLIED_$key")
         }
 
         private suspend fun rotate(url: String) {
@@ -741,7 +845,13 @@ internal class ClubBotTelegram(
                 return
             }
             if (r.pending.isNotEmpty()) unavailable(reason = "UNCERTAIN")
-            advance(r.copy(pending = name), "CLAIM_$name")
+            val claimed =
+                if (name == PilotField.OPEN_BUTTON.name) {
+                    r.copy(pending = name, menuReadAttempts = 0, menuReadAfter = now + MENU_READ_INTERVAL)
+                } else {
+                    r.copy(pending = name)
+                }
+            advance(claimed, "CLAIM_$name")
             if (!trusted()) lostControl()
             if (!store.current(r.entry).sameRevision(r)) denied()
             send()
@@ -757,13 +867,9 @@ internal class ClubBotTelegram(
             val method = SETTING_METHODS.getValue(field)
             val menu = field == PilotField.OPEN_BUTTON
             val photo = field == PilotField.AVATAR
-            val button =
-                buildJsonObject {
-                    put("type", "web_app")
-                    put("text", value)
-                    put("web_app", buildJsonObject { put("url", page(r)) })
-                }
+            val button = menuButton(r, value)
             effect(field.name, {
+                if (menu) return@effect menuMatches(secret, r, value)
                 val query =
                     if (photo) {
                         buildJsonObject {
@@ -775,10 +881,6 @@ internal class ClubBotTelegram(
                     }
                 val result = read(secret, method.getter, query) as? JsonObject ?: unavailable()
                 when {
-                    menu ->
-                        result["type"] == button["type"] &&
-                            result["text"] == button["text"] &&
-                            result["web_app"] == button["web_app"]
                     photo -> photoDigest(secret, result) == value
                     else -> result[method.value].textValue() == value
                 }
@@ -813,6 +915,8 @@ internal class ClubBotTelegram(
     }
 
     private companion object {
+        const val MENU_READ_LIMIT = 3
+        const val MENU_READ_INTERVAL = 60L
         const val HEARTBEAT = 3600L
         const val START_LIFETIME = 300L
     }
