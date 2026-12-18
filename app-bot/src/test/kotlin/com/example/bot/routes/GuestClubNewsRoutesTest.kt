@@ -287,9 +287,11 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             val local = boundary.atZone(ZoneId.of(source.scalar("SELECT timezone FROM clubs WHERE id=${fixture.club}")))
             val minute = local.hour * 60 + local.minute
             val staff = staffPath(fixture.club)
-            settings(prefs(fixture), 0, listOf("EVENTS"), quiet = minute to ((minute + 1) % 1440))
+            val quiet = minute to ((minute + 1) % 1440)
+            assertEquals(HttpStatusCode.OK, settings(prefs(fixture), 0, listOf("EVENTS"), quiet = quiet).first)
+            // Confirm and claim at the same PostgreSQL timestamp, even in the last microsecond before quiet hours.
+            time.time = boundary.minus(1, ChronoUnit.MICROS)
             confirm(staff, preview(staff, fixture.night).string("id"))
-            time.time = boundary.minusSeconds(1)
             val claim = checkNotNull(news.queue.claim(Instant.EPOCH))
             coroutineScope {
                 source.connection.use { lock ->
