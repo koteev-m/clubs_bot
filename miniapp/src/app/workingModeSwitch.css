@@ -24,3 +24,36 @@
   background: var(--nc-accent);
   opacity: 1;
 }
+
+.working-mode-switch[data-manager] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 26rem);
+  margin-inline: auto;
+  padding: 3px;
+  border: 1px solid var(--nc-line);
+  border-radius: 1rem;
+  background: var(--nc-card);
+  color: var(--nc-text);
+  font-size: .9375rem;
+}
+
+.working-mode-switch[data-manager] button {
+  padding-inline: .25rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.working-mode-switch[data-manager] button[aria-pressed='true'] {
+  opacity: 1;
+}
+
+.night-work-header .working-mode-switch[data-manager] {
+  position: static;
+  margin-bottom: .625rem;
+}
+
+.gc-shell .working-mode-switch[data-manager] {
+  top: max(4px, env(safe-area-inset-top), var(--tg-content-safe-area-inset-top, 0px));
+  margin-bottom: .75rem;
+}

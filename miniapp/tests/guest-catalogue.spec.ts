@@ -325,6 +325,7 @@ test('club image pickers survive foreground reads and retry the same file', asyn
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmWQAAAAASUVORK5CYII=', 'base64');
   const file = { name: 'phone.png', mimeType: 'image/png', buffer: png };
   const posterPng = await testImage(page, 160, 280, 'image/png');
+  const webp = await readFile(new URL('../prototypes/guest-showcase/media/cover.webp', import.meta.url));
   const failed = { name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('not an image') };
   const errors: string[] = [];
   const uploads: string[] = [];
@@ -354,6 +355,10 @@ test('club image pickers survive foreground reads and retry the same file', asyn
       const id = route.request().headers()['idempotency-key'];
       expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
       uploads.push(id);
+      if (uploads.length === 3) {
+        const multipart = route.request().postDataBuffer()!;
+        expect(multipart.toString('latin1')).toMatch(/filename="cover.jpg"\s+Content-Type: image\/jpeg/i);
+      }
       if (rejectUpload) {
         rejectUpload = false;
         return route.fulfill({ status: 422, json: { code: 'invalid_showcase_image' } });
@@ -402,7 +407,21 @@ test('club image pickers survive foreground reads and retry the same file', asyn
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await expect(cover).toBeHidden();
-  await cover.setInputFiles({ ...file, mimeType: '' });
+  // WebKit can omit file bytes from Playwright's multipart request capture.
+  // Inspect the actual File at fetch time as well as the wire headers.
+  await page.evaluate(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const file = init?.body instanceof FormData && init.body.get('file');
+      if (file instanceof File && file.name === 'cover.jpg') {
+        const signature = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+        document.body.dataset.prepared = [file.type, ...signature].join(',');
+      }
+      return send(input, init);
+    };
+  });
+  await expect(cover).toHaveAttribute('accept', 'image/jpeg,image/png,image/webp');
+  await cover.setInputFiles({ name: 'cover.webp', mimeType: '', buffer: webp });
   expect(uploads).toHaveLength(2);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
@@ -410,6 +429,7 @@ test('club image pickers survive foreground reads and retry the same file', asyn
     window.dispatchEvent(new Event('focus'));
   });
   await expect(page.getByRole('textbox', { name: /Описание изображения · Обложка/ })).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-prepared', 'image/jpeg,255,216,255');
   const photo = page.getByLabel('Добавить фотографии');
   await photo.setInputFiles(file);
   await expect(page.getByRole('textbox', { name: /Описание изображения · Фото 1/ })).toBeVisible();
@@ -444,8 +464,15 @@ test('club image pickers survive foreground reads and retry the same file', asyn
   await expect(full).toBeVisible();
   await expect(full).toHaveCSS('object-fit', 'contain');
   expect(await full.evaluate((image) => image.clientWidth / image.clientHeight)).toBeCloseTo(160 / 280, 2);
-  await poster.getByText('Положение в карточке ночи', { exact: true }).click();
-  await expect(poster.locator('img.gs-preview')).toHaveCSS('object-fit', 'cover');
+  await poster.getByText('Положение в календаре', { exact: true }).click();
+  await expect(poster.locator('img.gs-thumb')).toHaveCSS('object-fit', 'cover');
+  await page.getByLabel('Описание ночи').fill('Вечер живой музыки');
+  await page.getByRole('button', { name: 'Предпросмотр' }).click();
+  await expect(preview.locator('img.gs-preview')).toHaveCSS('object-fit', 'contain');
+  await expect(preview.locator('.gs-night-summary')).toHaveText('Вечер живой музыки');
+  await expect(preview.getByRole('button', { name: 'Выбрать стол' })).toBeDisabled();
+  await preview.getByRole('button', { name: 'Полная афиша' }).click();
+  await expect(preview.locator('img.gs-poster')).toHaveCSS('object-fit', 'contain');
   expect(new Set(uploads).size).toBe(5);
   expect(errors).toEqual([]);
 });
@@ -768,7 +795,10 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
     await page.getByRole('button', { name: /Оформление клуба/ }).click();
     await telegramTheme(page, theme);
-    await expect(page.getByText(/Знак рядом с названием клуба/)).toBeVisible();
+    await expect(page.getByText(/На обложке название появится под знаком/)).toBeVisible();
+    await expect(page.getByText(/статический WebP.*32 МиБ/)).toBeVisible();
+    await expect(page.getByText(/1536 × 864.*16:9/)).toBeVisible();
+    await expect(page.getByText(/1600 × 1200.*4:3/)).toBeVisible();
     await screenshot(page, `04-appearance-editor-320-${theme}`);
     await page.getByRole('button', { name: 'Посмотреть пример' }).click();
     const demo = page.getByRole('dialog', { name: 'Пример оформления клуба' });

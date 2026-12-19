@@ -32,6 +32,19 @@ function NightRow({ night, open, art }: { night: Night; open: (id: string) => vo
   </li>;
 }
 
+// The server supplies eligible nights in start order. Compare operational dates
+// in UTC, not elapsed hours between local starts (exceptions and DST).
+export function consecutiveNights(nights: Night[]) {
+  const series = nights.slice(0, 1);
+  for (let i = 1; i < Math.min(nights.length, 3); i++) {
+    const next = workDate(nights[i - 1]);
+    next.setUTCDate(next.getUTCDate() + 1);
+    if (next.getTime() !== workDate(nights[i]).getTime()) break;
+    series.push(nights[i]);
+  }
+  return series;
+}
+
 export function ClubNights({ nights, reserve, open, calendar, invitations, contact, hasDraft, artwork }: {
   nights: Night[];
   reserve: (id: string) => void;
@@ -42,20 +55,21 @@ export function ClubNights({ nights, reserve, open, calendar, invitations, conta
   hasDraft: boolean;
   artwork?: Readonly<Record<string, NightShowcase>>;
 }) {
-  const [nearest, ...later] = nights;
-  const preview = nearest && artwork?.[nearest.id]?.preview;
+  const series = consecutiveNights(nights);
+  const nearest = series[0];
   return <div className="gc-club-nights">
-    {nearest && artwork && <h2 className="gs-night-heading">Ближайшая ночь</h2>}
-    {nearest && <ShowcaseNightCard night={nearest} title={nearest.title || weekday.format(workDate(nearest))}
-      weekday={weekday.format(workDate(nearest))} enhanced={Boolean(artwork)} secondary={hasDraft}
-      picture={preview && <ShowcasePicture key={preview.src} image={{ ...preview, alt: '' }} className="gs-preview" />}
-      open={() => open(nearest.id)} reserve={() => reserve(nearest.id)} />}
-    {later.length > 0 && <section className="gc-upcoming-nights">
-      <h2>{artwork ? 'Следующая ночь' : 'Другие даты'}</h2>
-      <ul className="gc-calendar-list">
-        {later.slice(0, 2).map((night) => <NightRow key={night.id} night={night} open={open} art={artwork?.[night.id]} />)}
-      </ul>
-    </section>}
+    {nearest && <h2 className="gs-night-heading">{series.length === 1 ? 'Ближайшая ночь' : 'Ближайшие ночи'}</h2>}
+    {series.map((night, index) => {
+      const art = artwork?.[night.id];
+      const poster = art?.poster;
+      const name = weekday.format(workDate(night));
+      return <ShowcaseNightCard key={night.id} night={night} title={night.title?.trim() || name}
+        weekday={name} summary={art?.summary} secondary={hasDraft}
+        wide={Boolean(poster?.width && poster.height && poster.width > poster.height)}
+        picture={poster && <ShowcasePicture key={poster.src} image={{ ...poster, alt: '', position: undefined }}
+          className="gs-preview" lazy={index > 0} />}
+        open={() => open(night.id)} reserve={() => reserve(night.id)} />;
+    })}
     {!nearest && <p className="gc-muted">Пока нет ночей со свободными столами.</p>}
     {nearest && <button className="gc-link gc-all-dates" onClick={calendar}>{artwork
       ? <><CalendarDays aria-hidden="true" />Смотреть календарь<ChevronRight aria-hidden="true" /></>

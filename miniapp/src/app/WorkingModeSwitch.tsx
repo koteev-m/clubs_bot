@@ -1,14 +1,18 @@
 import './workingModeSwitch.css';
 
-export default function WorkingModeSwitch({ current, change }: {
-  current: 'owner' | 'guest';
+export default function WorkingModeSwitch({ current, change, manager = false, disabled = false }: {
+  current: 'owner' | 'manager' | 'guest';
   change: () => void;
+  manager?: boolean;
+  disabled?: boolean;
 }) {
-  return <nav aria-label="Режим кабинета" className="working-mode-switch">
-    {(['owner', 'guest'] as const).map((mode) => (
+  const work = manager ? 'manager' : 'owner';
+  const labels = { owner: 'Владелец платформы', manager: 'Управление', guest: manager ? 'Как гость' : 'Гость' };
+  return <nav aria-label="Режим кабинета" className="working-mode-switch" data-manager={manager || undefined}>
+    {([work, 'guest'] as const).map((mode) => (
       <button key={mode} type="button" aria-pressed={current === mode}
-        disabled={current === mode} onClick={change}>
-        {mode === 'owner' ? 'Владелец платформы' : 'Гость'}
+        disabled={disabled || current === mode} onClick={change}>
+        {labels[mode]}
       </button>
     ))}
   </nav>;

@@ -1,9 +1,9 @@
 import { PromoterCabinet, PROMOTER_BOOKING_PERMISSION } from './PromoterCabinet';
 import { EntranceCabinet } from './EntranceCabinet';
 import { ClubGuestProgramStaff } from './ClubGuestProgramStaff';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRemote } from './onboarding.hooks';
-import { authorityLost, endWorkingSession, OnboardingError } from './onboarding.api';
+import { authorityLost, endWorkingSession, OnboardingError, pauseWorkingActivity } from './onboarding.api';
 import { businessRoleNames, ClubProfile } from './onboarding.types';
 import { CalendarView, validCalendarView } from './calendar';
 import type { ClientLayout } from './layout.api';
@@ -32,6 +32,8 @@ import { ClubMusicWorkspace } from './ClubMusicWorkspace';
 import { ClubNewsComposer } from './ClubNewsComposer';
 import './cabinet.css';
 
+const WorkspaceGuest = lazy(() => import('../guest-cabinet/GuestCabinet').then(({ WorkspaceGuest }) => ({ default: WorkspaceGuest })));
+
 export type Section =
   | 'profile'
   | 'layout'
@@ -54,6 +56,7 @@ export type Section =
   | 'club';
 type Props = {
   credential: string;
+  sessionEpoch?: number;
   id: string;
   initialBooking?: { nightId: string; bookingId: string };
   mode?: 'table-conditions' | 'overview' | 'settings' | 'management' | 'management-reports' | 'readiness' | 'choice';
@@ -377,6 +380,7 @@ function CabinetContext(props: Props) {
 
 function Cabinet({
   credential,
+  sessionEpoch,
   id,
   mode = 'overview',
   initialBooking,
@@ -414,6 +418,8 @@ function Cabinet({
   };
   const [preparation, setPreparation] = useState<PreparationView>();
   const [profile, setProfile] = useState<ClubProfile>();
+  const [asGuest, setAsGuest] = useState(false);
+  useLayoutEffect(() => asGuest ? pauseWorkingActivity() : undefined, [asGuest]);
   const [noticeSettingsOpen, setNoticeSettingsOpen] = useState(false);
   const [staffTasksOpen, setStaffTasksOpen] = useState(false);
   const [promoterOpen, setPromoterOpen] = useState(false);
@@ -450,6 +456,8 @@ function Cabinet({
         )
           throw new OnboardingError(404, 'not_found');
         client.current = received.clientId;
+        if (received.businessRole !== 'CLUB_MANAGER' || received.guestPublished !== true ||
+            !received.permissions.includes('client.club.operations.read')) setAsGuest(false);
         setProfile(received);
       },
     },
@@ -461,6 +469,13 @@ function Cabinet({
     lastProfileCheck.current = profileCheck;
     revalidateProfile();
   }, [profileCheck, revalidateProfile]);
+  const reloadProfile = remote.refresh;
+  const returnToWork = useCallback(() => {
+    // Never remount the desk from the profile saved before the visit.
+    setProfile(undefined);
+    reloadProfile();
+    setAsGuest(false);
+  }, [reloadProfile]);
   const businessRole = profile?.businessRole;
   const clubManager = businessRole === 'CLUB_MANAGER';
   const floorManager = businessRole === 'FLOOR_MANAGER';
@@ -536,6 +551,11 @@ function Cabinet({
   const openEntrance = () => { if (canLeave()) setEntranceOpen(true); };
   const taskEntry = profile && typeof profile.staffTaskPendingCount === 'number' && <StaffTasksEntry due={profile.staffTaskPendingCount}
     open={() => { if (canLeave()) setStaffTasksOpen(true); }} />;
+  if (asGuest) {
+    return <Suspense fallback={<main lang="ru" aria-busy="true">Открываем клуб…</main>}>
+      <WorkspaceGuest club={id} credential={credential} epoch={sessionEpoch} onManage={returnToWork} />
+    </Suspense>;
+  }
   if (profile && botOpen) {
     const closeBot = () => { setBotOpen(false); revalidateProfile(); };
     if (!canOpenBot) return <Shell title="Нет доступа к боту" subtitle={profile.name} back={closeBot}>
@@ -600,6 +620,7 @@ function Cabinet({
     </Shell>;
   }
   if (profile && (mode === 'overview' || mode === 'choice') && permits('read')) {
+    const switchable = clubManager && profile.guestPublished === true;
     const menu = [
       ...(canConfigureNotices ? [{ label: 'Рабочие уведомления', run: openNoticeSettings }] : []),
       ...(entranceEntry ? [{ label: 'Кабинет входа', run: openEntrance }] : []),
@@ -620,7 +641,7 @@ function Cabinet({
         if (!deskBack.current?.() && canLeave()) (leaveClub ?? back)();
       }}>
         <RemoteState {...remote} />
-        {taskEntry}
+        {!switchable && taskEntry}
         <ClubNightDesk credential={credential} profile={profile} initialBooking={initialBooking} reportDirty={trackDirty}
           reportPending={trackPending} reportBack={(handler) => { deskBack.current = handler; }}
           openClub={openClub ? (clubId) => { if (canLeave()) openClub(clubId); } : undefined}
@@ -629,6 +650,11 @@ function Cabinet({
           openCalendar={profile.permissions.some((permission) =>
             permission === 'client.club.calendar.write' || permission === 'client.club.night.create')
             ? callbacks.openCalendar : undefined}
+          guestMode={switchable ? {
+            tasks: taskEntry,
+            disabled: sessionEpoch === undefined || remote.stale || remote.loading || Boolean(remote.error) || pending,
+            open: () => { if (canLeave()) setAsGuest(true); },
+          } : undefined}
           menu={menu} workspaceMemory={workspaceMemory}
           financialReport={permits('financial_reports.read')
             ? <BusinessOverview credential={credential} profile={profile} financialOnly /> : undefined} />

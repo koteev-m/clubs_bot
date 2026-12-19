@@ -14,7 +14,6 @@
 .cse-section-head { justify-content: space-between; }
 .cse-example-trigger { justify-self: start; }
 .cse-example { width: 100%; }
-.cse-example figure { margin: 0; }
 .cse-actions button { display: inline-flex; gap: 6px; align-items: center; }
 .cse-section fieldset { min-width: 0; padding: 0; margin: 0; border: 0; display: grid; gap: 14px; }
 .cse-section fieldset:disabled { opacity: .72; }
@@ -23,7 +22,7 @@
 .cse-asset { padding: 12px; border: 1px solid var(--nc-line); border-radius: var(--nc-card-radius); }
 .cse-asset > img, .cse-asset > .cse-image-missing { margin-block: 0; }
 .cse-asset .gs-photo { max-width: 15rem; }
-.cse-asset .gs-preview { display: block; }
+.cse-asset .gs-thumb { display: block; margin-block: 8px; }
 .cse-asset .gs-poster { object-fit: contain; }
 .cse-crop { border: 1px solid var(--nc-line); border-radius: var(--nc-control-radius); padding: 0 10px; }
 .cse-crop label { display: grid; gap: 3px; margin-block: 6px; }

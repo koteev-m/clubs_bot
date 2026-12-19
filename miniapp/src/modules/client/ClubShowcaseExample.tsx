@@ -6,7 +6,7 @@ import logo from '../../../prototypes/guest-showcase/media/logo.webp';
 import cover from '../../../prototypes/guest-showcase/media/cover.webp';
 import room from '../../../prototypes/guest-showcase/media/room.webp';
 import booth from '../../../prototypes/guest-showcase/media/booth.webp';
-import poster from '../../../prototypes/guest-showcase/media/frequency-preview.webp';
+import poster from '../../../prototypes/guest-showcase/media/frequency-poster.webp';
 
 const demoNight = { startsAt: '2026-12-04T20:00:00Z', endsAt: '2026-12-05T04:00:00Z', timezone: 'Europe/Moscow' };
 const demoPhotos = [{ src: room, alt: 'Танцпол демонстрационного клуба' }, { src: booth, alt: 'Бар демонстрационного клуба' }];
@@ -30,15 +30,13 @@ export default function ClubShowcaseExample({ close }: { close: () => void }) {
     <p className="cse-preview-scope">Демонстрация · вымышленные данные и фотографии клуба «Контур»</p>
     <div className="cse-preview cse-example gc-shell gs-home gs-live-home" data-theme={theme}>
       <header className="gc-header">
-        <ShowcaseClubHeading title="Контур" logo={<ShowcasePicture image={{ src: logo, alt: '' }} className="gs-logo" />} />
-        <p className="gc-muted">Логотип рядом с названием клуба</p>
+        <ShowcaseClubHeading title="Контур"
+          cover={<ShowcasePicture image={{ src: cover, alt: 'Интерьер демонстрационного клуба' }} className="gs-cover" />}
+          logo={<ShowcasePicture image={{ src: logo, alt: '' }} className="gs-logo" />} />
+        <p className="gc-muted">Логотип и название на обложке</p>
         <div className="gc-club-info"><ShowcaseClubDescription text="Камерный танцпол и вечерние сеты резидентов." /></div>
       </header>
-      <figure>
-        <ShowcasePicture image={{ src: cover, alt: 'Интерьер демонстрационного клуба' }} className="gs-cover" />
-        <figcaption className="gc-muted">Обложка на главной клуба</figcaption>
-      </figure>
-      <ShowcaseNightCard night={demoNight} title="Частота" enhanced
+      <ShowcaseNightCard night={demoNight} title="Частота" weekday="пятница" summary="Виниловая подборка резидентов и живой сет."
         picture={<ShowcasePicture image={{ src: poster, alt: 'Демонстрационная афиша' }} className="gs-preview" />} />
       <p className="gc-muted">Афиша в карточке ближайшей ночи</p>
       <ShowcasePhotos photos={demoPhotos} />

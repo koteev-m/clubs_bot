@@ -108,7 +108,7 @@ export function showcaseErrorMessage(error: unknown) {
     case 'invalid_showcase_image': return 'Не удалось открыть файл. Проверьте формат и размер изображения.';
     case 'invalid_response': return 'Не удалось проверить ответ сервера. Обновите редактор.';
   }
-  if (error.status === 413) return 'Файл превышает допустимый размер 1,75 МБ.';
-  if (error.status === 415) return 'Выберите изображение в формате JPEG или PNG.';
+  if (error.status === 413) return 'После подготовки файл слишком велик. Уменьшите разрешение или сохраните фото в JPEG до 1,75 МиБ.';
+  if (error.status === 415) return 'Сервер не распознал формат. Сохраните файл заново в JPEG или PNG.';
   return undefined;
 }

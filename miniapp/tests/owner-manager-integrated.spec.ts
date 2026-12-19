@@ -1990,3 +1990,342 @@ test('legacy catalogue and standalone plan follow the shared palette', async ({ 
     await expect(header).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   }
 });
+
+async function publishManagerShowcase(page: Page) {
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const upload = async (name: string, file: string) => {
+    await page.getByLabel('Загрузить · ' + name, { exact: true }).setInputFiles(
+      join(process.cwd(), 'prototypes/guest-showcase/media', file));
+    await expect(page.getByRole('region', { name, exact: true }).locator('img')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Предпросмотр', exact: true })).toBeEnabled();
+  };
+  const publish = async () => {
+    await click('Сохранить черновик');
+    await expect(page.locator('.cm-status').first()).toContainText('Сохранены');
+    await click('Опубликовать');
+    await click('Подтвердить');
+    await expect(page.locator('.cm-status').first()).toHaveText('Опубликован');
+  };
+  await click('Управление клубом');
+  await page.getByRole('button', { name: /Оформление клуба/ }).click();
+  await upload('Логотип', 'logo.webp');
+  await upload('Обложка', 'cover.webp');
+  await page.getByLabel('Добавить фотографии').setInputFiles(
+    join(process.cwd(), 'prototypes/guest-showcase/media', 'room.webp'));
+  await expect(page.getByRole('region', { name: 'Фото 1', exact: true }).locator('img')).toBeVisible();
+  await publish();
+  for (const [index, [title, poster]] of [
+    ['Частота', 'frequency-poster.webp'], ['После полуночи', 'after-hours-poster.webp'],
+  ].entries()) {
+    await page.locator('.cse-night-picker summary').click();
+    await page.locator('.cse-night-picker button').nth(index).click();
+    await page.getByLabel('Название ночи').fill(title);
+    await upload('Афиша', poster);
+    await publish();
+    if (index === 0) await page.getByRole('button', { name: /Назад/ }).first().click();
+  }
+}
+
+test('club manager switches between the same workspace and real guest account until revoked', async ({
+  page, request, browser, baseURL,
+}) => {
+  test.setTimeout(150_000);
+  const platform = await identity(request, 'owner');
+  const business = await identity(request, 'recipient');
+  const ordinary = await identity(request, 'guest');
+  async function create(label: string) {
+    const invite = await api(request, platform, '/api/platform/onboarding/invitations', {
+      clientName: label + ' ' + randomUUID().slice(0, 6), recipientLabel: 'Владелец', allowedClubs: 1,
+    });
+    await api(request, business, '/api/client/invitations/' + invite.id + '/claim', {
+      token: invite.token, expectedVersion: invite.version,
+    });
+    const org = '/api/platform/onboarding/clients/' + invite.clientId;
+    const member = (await api(request, platform, org)).members.find(
+      (value: { telegramUserId: string }) => value.telegramUserId === '998102',
+    );
+    await api(request, platform, org + '/members/' + member.userId + '/business-owner', {
+      expectedVersion: member.version,
+    });
+    return api(request, business, '/api/client/clients/' + invite.clientId + '/clubs', {
+      venueName: 'Микс', countryCode: 'RU', cityId: '524901', address: label,
+    });
+  }
+  // Only simulate temporary unavailability of the SDK getter. Keep Ktor's
+  // original signed launch and all requests intact.
+  await page.addInitScript(() => {
+    let sdk: object;
+    const telegram = {};
+    Object.defineProperty(telegram, 'WebApp', {
+      get: () => sdk,
+      set: (value: object) => {
+        sdk = new Proxy(value, {
+          get(target, key) {
+            if (key === 'initData' && document.documentElement.dataset.sdkPending) return '';
+            return Reflect.get(target, key);
+          },
+        });
+      },
+    });
+    Object.assign(window, { Telegram: telegram });
+  });
+  const club = await create('Улица Мира, 9');
+  const other = await create('Улица Мира, 12');
+  expect(other.clientId).not.toBe(club.clientId);
+  const owner = await browser.newPage({ baseURL, ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } });
+  const root = '/api/client/clubs/' + club.id;
+  const url = '/app?mode=cabinet&screen=club&resource=';
+  const button = (target: Page, name: string) => target.getByRole('button', { name, exact: true });
+  const desk = page.getByRole('region', { name: 'Рабочая ночь' });
+  const guest = page.getByRole('navigation', { name: 'Разделы гостевого кабинета' });
+  const modes = page.getByRole('navigation', { name: 'Режим кабинета' });
+  const asGuest = button(page, 'Как гость');
+  const manage = button(page, 'Управление');
+  const status = async (credential: string, path: string) =>
+    (await request.get(path, { headers: { 'X-Telegram-Init-Data': credential } })).status();
+  const nativeBack = () => page.evaluate(() => {
+    const bridge = window as unknown as { Telegram: { WebView: { receiveEvent: (event: string) => void } } };
+    bridge.Telegram.WebView.receiveEvent('back_button_pressed');
+  });
+  const capture = async (name: string) => {
+    await expect(modes).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const option of [asGuest, manage]) {
+      const box = await option.boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+      expect(await contrast(option)).toBeGreaterThanOrEqual(4.5);
+    }
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all([...document.images].map(image => image.decode()));
+    });
+    const dir = process.env.CLB_SWITCH_SCREENSHOTS;
+    if (dir) await page.screenshot({ path: join(dir, test.info().project.name + '-' + name + '.png') });
+  };
+  await open(owner, business, url + club.id);
+  await button(owner, 'Управляющие').click();
+  await button(owner, 'Пригласить управляющего').click();
+  await owner.getByLabel('Имя получателя').fill('Анна');
+  await owner.getByLabel('Роль управляющего').selectOption('CLUB_MANAGER');
+  await button(owner, 'Создать приглашение').click();
+  const start = new URL(await owner.getByLabel('Ссылка для управляющего').inputValue()).searchParams.get('startapp')!;
+  expect(start).toMatch(/^cm_[A-Za-z0-9_-]{43}$/);
+  const manager = await identity(request, 'switch-manager', start);
+  await open(page, manager, '/app');
+  await expect(button(page, 'Принять приглашение')).toBeVisible();
+  expect(await status(manager, root + '/profile')).toBe(404);
+  await button(page, 'Принять приглашение').click();
+  await expect(desk).toBeVisible();
+  await expect(modes).toHaveCount(0);
+  expect(await status(manager, '/api/guest-cabinet?club=' + club.id)).toBe(404);
+  expect((await request.post('/fixture/publish/' + club.id)).status()).toBe(204);
+  const profile = await api(request, manager, root + '/profile');
+  expect(profile.businessRole).toBe('CLUB_MANAGER');
+  expect(profile.guestPublished).toBe(true);
+  await open(page, await identity(request, 'switch-manager'), '/app?mode=cabinet');
+  await expect(desk).toBeVisible();
+  await expect(asGuest).toBeEnabled();
+  const guestPath = '/api/guest-cabinet?club=' + club.id;
+  const hall = (await api(request, manager, root + '/halls', { name: 'Главный зал' })).halls[0];
+  await api(request, manager, root + '/halls/' + hall.id + '/tables', {
+    label: 'Стол 214', tableNumber: 214, capacity: 4, expectedVersion: hall.layoutRevision,
+  });
+  const calendar = await api(request, manager, root + '/calendar');
+  const opens = new Date(Date.now() - 5 * 60_000);
+  const closes = new Date(opens.getTime() + 6 * 3600_000);
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: calendar.timezone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone: calendar.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  await api(request, manager, root + '/calendar', {
+    expectedVersion: calendar.version, timezone: calendar.timezone, weekly: [], holidays: [],
+    exceptions: [0, 1].map(offset => ({
+      date: date.format(opens.getTime() + offset * 86_400_000), mode: 'open', open: time.format(opens),
+      close: time.format(closes), nextDay: date.format(opens) !== date.format(closes),
+    })),
+  }, 'PATCH');
+  await publishManagerShowcase(page);
+  const ordinaryHome = await api(request, ordinary, guestPath);
+  expect(ordinaryHome.nights).toMatchObject([{ title: 'Частота' }, { title: 'После полуночи' }]);
+  expect(ordinaryHome.media.cover).toBeTruthy();
+  expect(ordinaryHome.media.logo).toBeTruthy();
+  await open(page, await identity(request, 'switch-manager'), '/app?mode=cabinet');
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await expect(button(page, 'Новая бронь')).toBeVisible();
+  const workspace = page.url();
+  for (const width of [320, 390]) {
+    for (const scheme of ['light', 'dark'] as const) {
+      const title = width + '-' + scheme;
+      await page.setViewportSize({ width, height: width === 320 ? 680 : 844 });
+      await telegramTheme(page, scheme);
+      await expect(asGuest).toBeEnabled();
+      await expect(desk.getByText('Микс', { exact: true })).toBeVisible();
+      await expect(desk.locator('.night-work-metrics')).toBeVisible();
+      expect(await desk.locator('.night-work-metrics button').evaluateAll((items) =>
+        items.every((item) => item.scrollWidth <= item.clientWidth))).toBe(true);
+      await capture(title + '-work');
+      await button(page, 'Брони').click();
+      const home = page.waitForResponse((response) => response.url().endsWith(guestPath) && response.status() === 200);
+      await asGuest.click();
+      const actual = await (await home).json();
+      expect(actual.clubId).toBe(club.id);
+      expect(actual.name).toBe(ordinaryHome.name);
+      expect(actual.address).toBe(ordinaryHome.address);
+      expect(actual.nights).toEqual(ordinaryHome.nights);
+      expect(actual.guestId).not.toBe(ordinaryHome.guestId);
+      await expect(desk).toHaveCount(0);
+      await expect(guest).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Микс', exact: true })).toBeVisible();
+      expect(actual.media).toEqual(ordinaryHome.media);
+      await expect(page.locator('img.gs-cover')).toBeVisible();
+      await expect(page.locator('img.gs-logo')).toBeVisible();
+      await expect(page.locator('.gs-feature .gc-hero-title')).toHaveText(['Частота', 'После полуночи']);
+      await expect(page.locator('img.gs-preview')).toHaveCount(2);
+      await capture(title + '-guest');
+      const second = page.getByRole('region', { name: 'После полуночи', exact: true });
+      await second.evaluate(node => node.scrollIntoView({ block: 'center' }));
+      await expect(second.locator('img.gs-preview')).toBeVisible();
+      await expect(second.getByRole('button', { name: 'Выбрать стол' })).toBeInViewport({ ratio: 1 });
+      await capture(title + '-nights');
+      await second.locator('.gs-night-open').click();
+      await expect(page.locator('.gs-detail h1')).toHaveText('После полуночи');
+      await expect(page.locator('img.gs-poster')).toBeVisible();
+      await capture(title + '-details');
+      await button(page, 'Мои брони').click();
+      await expect(page.getByRole('heading', { name: 'Мои брони', exact: true })).toBeVisible();
+      if (width === 320) {
+        await nativeBack();
+        await expect(page.getByRole('heading', { name: 'Микс', exact: true })).toBeVisible();
+        await nativeBack();
+      } else {
+        await manage.click();
+      }
+      await expect(desk).toBeVisible();
+      await expect(button(page, 'Брони')).toHaveAttribute('aria-current', 'page');
+      await expect(page).toHaveURL(workspace);
+      await button(page, 'Смена').click();
+    }
+  }
+  await asGuest.click();
+  await expect(guest).toBeVisible();
+  const gallery = page.getByRole('region', { name: 'Фотографии клуба', exact: true });
+  await gallery.scrollIntoViewIfNeeded();
+  await expect(gallery.locator('img.gs-photo')).toBeVisible();
+  await capture('390-dark-gallery');
+  await gallery.getByRole('button', { name: /Открыть фотографию 1/ }).click();
+  const photo = page.getByRole('dialog', { name: 'Фотографии клуба' });
+  await expect(photo.locator('img.gs-photo-full')).toBeVisible();
+  await nativeBack();
+  await expect(photo).toHaveCount(0);
+  await expect(gallery).toBeVisible();
+  await expect(desk).toHaveCount(0);
+  await nativeBack();
+  await expect(desk).toBeVisible();
+  await asGuest.click();
+  await expect(guest).toBeVisible();
+  const workSignals: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api/client/work-session') || req.headers()['x-club-work-activity'])
+      workSignals.push(req.method());
+  });
+  await page.clock.setFixedTime(new Date(Date.now() + 65_000));
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await page.keyboard.press('ArrowDown');
+  const resume = page.waitForResponse((response) => response.url().endsWith(guestPath));
+  await page.evaluate(() => {
+    document.documentElement.dataset.sdkPending = '1';
+    window.dispatchEvent(new Event('focus'));
+    setTimeout(() => { delete document.documentElement.dataset.sdkPending; }, 1_200);
+  });
+  await expect(guest).toBeHidden();
+  expect((await resume).status()).toBe(200);
+  await expect(guest).toBeVisible();
+  await expect(manage).toBeEnabled();
+  expect(workSignals).toEqual([]);
+  await manage.click();
+  await expect(desk).toBeVisible();
+  await button(page, 'Смена').click();
+  await expect.poll(() => workSignals.includes('POST')).toBe(true);
+  await page.clock.setFixedTime(new Date());
+
+  const visitor = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+  await visitor.setViewportSize({ width: 390, height: 844 });
+  await open(visitor, ordinary, '/app?mode=guest-cabinet&club=' + club.id);
+  await expect(visitor.locator('.gc-nav')).toBeVisible();
+  await expect(visitor.locator('img.gs-cover')).toBeVisible();
+  await expect(visitor.locator('img.gs-logo')).toBeVisible();
+  await expect(visitor.locator('.gs-feature .gc-hero-title')).toHaveText(['Частота', 'После полуночи']);
+  await expect(visitor.locator('.working-mode-switch')).toHaveCount(0);
+  await expect(visitor.locator('img.gs-preview')).toHaveCount(2);
+  if (process.env.CLB_SWITCH_SCREENSHOTS) {
+    await visitor.evaluate(async () => { await Promise.all([...document.images].map(image => image.decode())); });
+    await visitor.screenshot({ path: join(process.env.CLB_SWITCH_SCREENSHOTS, test.info().project.name + '-ordinary.png') });
+  }
+
+  // The switched view performs a real guest action with the manager's own guest identity.
+  await asGuest.click();
+  await page.getByRole('region', { name: 'Частота', exact: true }).getByRole('button', { name: 'Выбрать стол' }).click();
+  await page.getByRole('button', { name: /Стол 214/ }).click();
+  await page.getByLabel('Гостей', { exact: true }).fill('2');
+  await page.getByLabel('Время приезда').fill(time.format(new Date(Date.now() + 15 * 60_000)));
+  const confirm = button(page, 'Подтвердить бронь');
+  await confirm.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await capture('390-dark-checkout');
+  await confirm.click();
+  await expect(page.getByRole('heading', { name: 'Бронь подтверждена' })).toBeVisible();
+  await capture('390-dark-booked');
+  const booked = (await api(request, manager, guestPath)).bookings;
+  expect(booked).toHaveLength(1);
+  expect((await api(request, ordinary, guestPath)).bookings).toHaveLength(0);
+  await manage.click();
+  await expect(desk).toBeVisible();
+  await expect(desk.locator('.night-work-metrics')).toBeVisible();
+  await capture('390-dark-return');
+  const record = (await api(request, manager, root + '/operations')).bookings;
+  expect(record).toContainEqual(expect.objectContaining({ id: booked[0].id, source: 'MINI_APP' }));
+  expect(await status(manager, '/api/client/clubs/' + other.id + '/profile')).toBe(404);
+  expect(await status(manager, '/api/guest-cabinet?club=' + other.id)).toBe(404);
+  expect(await status(ordinary, root + '/profile')).toBe(404);
+  // The last table of the first night has now been booked. Its absence
+  // for another guest comes from availability, independently of the switch.
+  await visitor.reload();
+  await expect(visitor.locator('.gs-feature .gc-hero-title')).toHaveText(['После полуночи']);
+  await expect(visitor.locator('.working-mode-switch')).toHaveCount(0);
+  await expect(visitor.locator('.gc-home-booking')).toHaveCount(0);
+  await visitor.close();
+
+  // A floor manager also has operations.read, but does not get the switch.
+  const floor = await identity(request, 'second-manager');
+  const roster = root + '/managers';
+  const team = await api(request, manager, roster);
+  const invite = await api(request, manager, roster, {
+    action: 'invite', expectedVersion: team.version, recipientLabel: 'Менеджер', role: 'FLOOR_MANAGER',
+  });
+  const preview = await api(request, floor, '/api/client/manager-invitations/resolve', { token: invite.token });
+  await api(request, floor, '/api/client/manager-invitations/' + preview.id + '/claim', {
+    token: invite.token, expectedVersion: preview.version,
+  });
+  const floorPage = await browser.newPage({ baseURL, ignoreHTTPSErrors: true });
+  await open(floorPage, floor, url + club.id);
+  await expect(floorPage.getByRole('region', { name: 'Рабочая ночь' })).toBeVisible();
+  await expect(floorPage.locator('.working-mode-switch')).toHaveCount(0);
+  await floorPage.close();
+
+  await asGuest.click();
+  await expect(guest).toBeVisible();
+  await button(owner, 'Назад').click();
+  await owner.getByRole('region', { name: 'Действующие сотрудники' }).getByRole('button').click();
+  await button(owner, 'Отозвать назначение').click();
+  await owner.getByLabel('Причина отзыва').fill('Проверка отзыва');
+  await button(owner, 'Подтвердить отзыв').click();
+  await expect(owner.getByText('Управляющие пока не назначены.')).toBeVisible();
+  expect(await status(manager, root + '/profile')).toBe(404);
+  const reread = page.waitForResponse((response) => response.url().endsWith(root + '/profile'));
+  await manage.click();
+  expect((await reread).status()).toBe(404);
+  await expect(page.getByText(/Доступ утрачен или запись недоступна/)).toBeVisible();
+  await expect(desk).toHaveCount(0);
+  await expect(modes).toHaveCount(0);
+  expect(await status(manager, guestPath)).toBe(200);
+  expect(await status(manager, root + '/operations')).toBe(404);
+  await owner.close();
+});

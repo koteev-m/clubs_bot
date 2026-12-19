@@ -21,6 +21,7 @@ export default function ClubShowcasePreview({ access, snapshot, draft, assets, b
   const night = snapshot.night;
   const nightTitle = draft.title?.trim() || night?.title || '';
   const summary = draft.description?.trim();
+  const poster = draft.poster && assets[draft.poster.assetId]?.full;
   const date = businessDate ?? (night && localDay(night.startsAt, night.timezone));
   const weekday = date ? new Intl.DateTimeFormat('ru-RU', { weekday: 'long', timeZone: 'UTC' })
     .format(new Date(date + 'T00:00:00Z')) : undefined;
@@ -60,16 +61,16 @@ export default function ClubShowcasePreview({ access, snapshot, draft, assets, b
           ? <ShowcaseNightDetails night={night} title={nightTitle} summary={summary}
               poster={render(draft.poster, 'gs-poster', 'full')} />
           : <ShowcaseNightCard night={night} title={nightTitle || weekday || 'Клубная ночь'} weekday={weekday}
-              enhanced={Boolean(draft.poster || summary)} picture={render(draft.poster, 'gs-preview')} />
+              wide={Boolean(poster && poster.width > poster.height)} summary={summary}
+              picture={render(draft.poster, 'gs-preview', 'full')} />
         : <>
           <header className="gc-header">
-            <ShowcaseClubHeading title={snapshot.club.name}
+            <ShowcaseClubHeading title={snapshot.club.name} cover={render(draft.cover, 'gs-cover')}
               logo={render(draft.logo, draft.logoPresentation === 'WORDMARK' ? 'gs-wordmark' : 'gs-logo', 'logo')} />
             {snapshot.club.description?.trim() && <div className="gc-club-info">
               <ShowcaseClubDescription text={snapshot.club.description.trim()} />
             </div>}
           </header>
-          {render(draft.cover, 'gs-cover')}
           {draft.photos.length > 0 && <ShowcaseGallery>
             {draft.photos.map((photo) => render(photo, 'gs-photo'))}
           </ShowcaseGallery>}
