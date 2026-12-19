@@ -1169,13 +1169,14 @@ class RemoteHarness:
         *,
         environment: str | None = None,
         owner: str = OWNER,
+        revision: str = REVISION,
     ) -> subprocess.CompletedProcess[str]:
         return self.run(
             "preflight",
             str(self.compose_path),
             IMAGE_REPOSITORY,
             "candidate",
-            REVISION,
+            revision,
             "fixture-bot",
             owner=owner,
             environment=environment,
@@ -2538,7 +2539,29 @@ class ActiveCandidateAnchorTest(unittest.TestCase):
                     owner=future_owner,
                 )
 
-            for operation in ("prepare", "publish", "quiesce", "migrate", "start"):
+            # A previous prepare died after recording its intent, before creating
+            # maintenance state. A fresh owner must not change the old evidence.
+            abandoned = harness.result_dir / "33999-1.result"
+            intent = parse_record(harness.result_dir / f"{OWNER}.result")
+            intent.update(
+                owner="33999-1", requested_operation="prepare",
+                checkpoint_before="none", checkpoint_after="unavailable",
+                result="incomplete_unknown", failure_category="operation_in_progress",
+                expected_revision=future_revision, image_digest=future_digest,
+            )
+            harness._write_record(abandoned, intent, int(time.time()))
+            abandoned_bytes = abandoned.read_bytes()
+            status = harness.status("prepare", owner="33999-1", revision=future_revision, digest=future_digest)
+            harness.assert_success(status)
+            self.assertIn("checkpoint=unavailable operation_result=incomplete_unknown", status.stdout)
+            self.assertIn("abort_permitted=no resume_permitted=no", status.stdout)
+            harness.assert_success(harness.preflight(owner=future_owner, revision=future_revision))
+            harness.assert_success(future_operation("prepare"))
+            self.assertEqual("prior_state_captured", harness.physical_checkpoint())
+            self.assertEqual(abandoned_bytes, abandoned.read_bytes())
+            self.assertEqual(previous_anchor, harness.active_anchor.read_bytes())
+            self.assertEqual(1, harness.docker_state()["migration_invocations"])
+            for operation in ("publish", "quiesce", "migrate", "start"):
                 harness.assert_success(future_operation(operation))
             self.assertEqual(2, harness.docker_state()["migration_invocations"])
 
@@ -2797,6 +2820,44 @@ class RetentionPolicyTest(unittest.TestCase):
                 self.assertNotEqual(0, result.returncode)
                 self.assertTrue((harness.result_dir / f"{rejected_owner}.completed").exists())
                 self.assertEqual(b"keep", unrelated.read_bytes())
+
+        with RemoteHarness() as harness:
+            harness.progress_to("candidate_healthy")
+            harness.assert_success(harness.operation("cleanup"))
+            harness.clear_command_logs()
+            stamp = int(time.time())
+            owner = "27000-1"
+            harness.write_terminal_migration_artifact(
+                owner, mtime=stamp, completed_epoch=stamp, revision_digit="7", digest_digit="8",
+            )
+            ledger = harness.ledger_dir / f"{owner}.ledger"
+            outcome = harness.ledger_dir / f"{owner}.outcome"
+            original = ledger.read_bytes()
+            success = outcome.read_bytes()
+            fingerprint = parse_record(outcome)["invocation_fingerprint"].encode()
+
+            harness.assert_success(self.run_retention(harness))
+            for label, path, invalid in (
+                ("duplicate", ledger, original.replace(b"operation=migration", b"state=completed")),
+                ("nul", ledger, original.replace(b"migration_completed", b"migration_completed\0")),
+                ("checkpoint-suffix", ledger, original.replace(b"migration_completed", b"migration_completed:1garbage")),
+                ("wrong-version", ledger, original.replace(b"ledger_version=1", b"ledger_version=2")),
+                ("unexpected-key", outcome, success.replace(b"recorded_epoch=", b"extra=")),
+                ("missing", outcome, success.split(b"\n", 1)[1]),
+                ("too-large", outcome, success + b"0" * 2049),
+                ("pair-mismatch", outcome, success.replace(fingerprint, b"f" * 64)),
+            ):
+                with self.subTest(history_record=label):
+                    path.write_bytes(invalid)
+                    result = self.run_retention(harness)
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertEqual("retention_failed", parse_record(
+                        harness.result_dir / f"{OWNER}.result"
+                    )["failure_category"])
+                    self.assertIsNone(harness.active_state_dir)
+                    self.assertFalse(harness.lifecycle_commands())
+                    self.assertEqual(invalid, path.read_bytes())
+                    path.write_bytes(original if path == ledger else success)
 
 
 class PersistentRootAndBindingTest(unittest.TestCase):
