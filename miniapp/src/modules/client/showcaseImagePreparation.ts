@@ -1,3 +1,4 @@
+import { staticWebp } from './showcaseWebp';
 import { maxShowcaseBytes } from './clubShowcase.types';
 
 const maxSourceBytes = 32 * 1024 * 1024;
@@ -66,12 +67,12 @@ function encode(canvas: HTMLCanvasElement, type: string, quality: number): Promi
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
 
-export async function prepareShowcaseImage(file: File, poster: boolean): Promise<File> {
+export async function prepareShowcaseImage(file: File, poster: boolean, allowWebp = false): Promise<File> {
   const deadline = new AbortController();
   let timer: number | undefined;
   try {
     return await Promise.race([
-      prepare(file, poster, deadline.signal),
+      prepare(file, poster, deadline.signal, allowWebp),
       new Promise<never>((_, reject) => {
         timer = window.setTimeout(() => {
           reject(new Error('Не удалось подготовить изображение вовремя. Выберите файл меньшего размера и повторите.'));
@@ -84,11 +85,12 @@ export async function prepareShowcaseImage(file: File, poster: boolean): Promise
   }
 }
 
-async function prepare(file: File, poster: boolean, deadline: AbortSignal): Promise<File> {
-  if (!file.size || (file.type && file.type !== 'image/jpeg' && file.type !== 'image/png')) {
-    throw new Error('Выберите изображение в формате JPEG или PNG.');
+async function prepare(file: File, poster: boolean, deadline: AbortSignal, allowWebp: boolean): Promise<File> {
+  if (!file.size) throw new Error('Файл пуст. Выберите другое изображение.');
+  if (file.type && !['image/jpeg', 'image/png'].includes(file.type) && !(allowWebp && file.type === 'image/webp')) {
+    throw new Error(allowWebp ? 'Выберите JPEG, PNG или статический WebP.' : 'Выберите изображение в формате JPEG или PNG.');
   }
-  if (file.size > maxSourceBytes) throw new Error(tooLarge);
+  if (file.size > maxSourceBytes) throw new Error('Файл больше 32 МиБ. Уменьшите его перед загрузкой.');
   const header = new DataView(await new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
     const abort = () => reader.abort();
@@ -98,19 +100,29 @@ async function prepare(file: File, poster: boolean, deadline: AbortSignal): Prom
     reader.onerror = reader.onabort = () => reject(new Error(unreadable));
     reader.readAsArrayBuffer(file.slice(0, maxHeaderBytes));
   }));
-  const png = file.type !== 'image/jpeg' ? readPng(header) : undefined;
-  const size = png ?? (file.type !== 'image/png' ? readJpeg(header) : undefined);
-  if (!size?.width || !size.height) throw new Error(unreadable);
-  if (!file.type) file = new File([file], file.name, { type: png ? 'image/png' : 'image/jpeg' });
+  const png = readPng(header);
+  const webp = allowWebp && !png ? await staticWebp(file, header) : undefined;
+  const size: ImageHeader | undefined = png ?? webp ?? readJpeg(header);
+  const type = webp ? 'image/webp' : png ? 'image/png' : 'image/jpeg';
+  if (!size?.width || !size.height || (file.type && file.type !== type)) throw new Error(unreadable);
+  if (!file.type) file = new File([file], file.name, { type });
   const pixels = size.width * size.height;
-  if (pixels > maxSourcePixels || Math.max(size.width, size.height) > maxSourceEdge) throw new Error(tooLarge);
-  if (file.size <= maxShowcaseBytes && pixels <= serverPixels && !size.exif) return file;
+  if (pixels > maxSourcePixels || Math.max(size.width, size.height) > maxSourceEdge) {
+    throw new Error('Слишком большое разрешение. Уменьшите до 32 Мп и не более 16 384 пикселей по каждой стороне.');
+  }
+  if (!webp && file.size <= maxShowcaseBytes && pixels <= serverPixels && !size.exif) return file;
 
+  const output = webp ? (webp.alpha ? 'image/png' : 'image/jpeg') : type;
+  const name = webp ? file.name.replace(/\.[^.]*$/, '') + (webp.alpha ? '.png' : '.jpg') : file.name;
   const image = await decode(file).catch(() => { throw new Error(unreadable); });
+  if (image.width * image.height !== pixels) {
+    image.dispose();
+    throw new Error(unreadable);
+  }
   const canvas = document.createElement('canvas');
   try {
     if (deadline.aborted) throw new Error(tooLarge);
-    const context = canvas.getContext('2d', { alpha: file.type === 'image/png' });
+    const context = canvas.getContext('2d', { alpha: output === 'image/png' });
     if (!context) throw new Error(tooLarge);
     const nativeEdge = Math.max(image.width, image.height);
     const initialEdge = Math.min(nativeEdge, fullEdge);
@@ -121,10 +133,10 @@ async function prepare(file: File, poster: boolean, deadline: AbortSignal): Prom
       canvas.height = Math.max(1, Math.round(image.height * scale));
       context.imageSmoothingQuality = 'high';
       context.drawImage(image.source, 0, 0, canvas.width, canvas.height);
-      const blob = await encode(canvas, file.type, quality);
+      const blob = await encode(canvas, output, quality);
       if (deadline.aborted) throw new Error(tooLarge);
-      if (blob?.type === file.type && blob.size > 0 && blob.size <= maxShowcaseBytes) {
-        return new File([blob], file.name, { type: file.type });
+      if (blob?.type === output && blob.size > 0 && blob.size <= maxShowcaseBytes) {
+        return new File([blob], name, { type: output });
       }
     }
     throw new Error(tooLarge);

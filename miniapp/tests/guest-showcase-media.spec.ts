@@ -173,10 +173,21 @@ for (const width of [320, 390]) {
       await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
       await expect(page.locator('.gc-shell')).toHaveAttribute('data-theme', theme);
       await expect(page.getByRole('heading', { name: 'Контур' })).toBeVisible();
-      await expect(page.locator('img.gs-preview')).toHaveAttribute('src', /^blob:/);
+      const cards = page.locator('.gc-night-hero');
+      await expect(cards).toHaveCount(2);
+      await expect(cards.locator('.gs-night-summary')).toHaveText([firstNight.description, secondNight.description]);
+      const art = cards.first().locator('img.gs-preview');
+      await expect(art).toHaveAttribute('src', /^blob:/);
+      await expect(art).toHaveCSS('object-fit', 'contain');
+      expect(api.requestedImages).toContain(firstNight.poster.full.url);
       await expect(page.locator('img.gs-cover')).toHaveAttribute('src', /^blob:/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      const choose = page.getByRole('button', { name: 'Выбрать стол', exact: true });
+      const choose = cards.first().getByRole('button', { name: 'Выбрать стол', exact: true });
+      const header = page.locator('.gs-brand');
+      const dimensions = await header.locator('img.gs-cover').boundingBox();
+      expect(dimensions!.width / dimensions!.height).toBeCloseTo(16 / 9, 1);
+      const branding = await header.locator('img.gs-logo').boundingBox();
+      expect(Math.abs(dimensions!.x + dimensions!.width / 2 - branding!.x - branding!.width / 2)).toBeLessThan(1);
       await snap('01-home');
       await expect.poll(() => choose.evaluate((node) => {
         const nav = document.querySelector('.gc-nav')?.getBoundingClientRect().top ?? innerHeight;
@@ -185,7 +196,7 @@ for (const width of [320, 390]) {
       })).toBeLessThanOrEqual(0);
       await expect(page.getByRole('heading', { name: 'Ближайшая бронь' })).toBeVisible();
 
-      await page.locator('img.gs-preview').click();
+      await art.click();
       await expect(page.getByRole('heading', { name: firstNight.title })).toBeVisible();
       await expect(page.getByText(firstNight.description)).toBeVisible();
       const poster = page.getByRole('img', { name: firstNight.poster.full.alt });

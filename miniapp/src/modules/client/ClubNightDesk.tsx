@@ -59,7 +59,7 @@ import {
 import type { BookingDraft } from './ClubNightDeskBookings';
 import type { BookingAction } from './clubNightDesk.types';
 import { ShiftOverview, WorkspaceHeader, WorkspaceMoney, WorkspaceNavigation } from './ClubNightWorkspaceViews';
-import type { WorkspaceLocation, WorkspaceTab } from './ClubNightWorkspaceViews';
+import type { GuestMode, WorkspaceLocation, WorkspaceTab } from './ClubNightWorkspaceViews';
 import ClubNightTableGrid, { tableStatus } from './ClubNightTableGrid';
 import ClubSeatingCard from './ClubSeatingCard';
 import './clubNightDesk.css';
@@ -93,6 +93,7 @@ type Props = {
   openLayout?: () => void;
   openCalendar?: () => void;
   openManagement?: () => void;
+  guestMode?: GuestMode;
   menu?: { label: string; run: () => void }[];
   financialReport?: React.ReactNode;
   workspaceMemory?: Map<string, WorkspaceLocation>;
@@ -347,7 +348,7 @@ export default function ClubNightDesk(props: Props) {
 }
 
 function NightDesk({
-  credential, profile, reportDirty, reportPending, reportBack, openClub, openLayout, openCalendar, openManagement,
+  credential, profile, reportDirty, reportPending, reportBack, openClub, openLayout, openCalendar, openManagement, guestMode,
   menu = [], financialReport, workspaceMemory, initialBooking,
 }: Props) {
   const path = '/api/client/clubs/' + profile.id + '/operations';
@@ -972,7 +973,7 @@ function NightDesk({
   );
   return (
     <section className={'night-desk night-workspace' + (compactBooking ? ' night-workspace-booking' : '')} aria-label="Рабочая ночь">
-      {!compactBooking && <WorkspaceHeader name={profile.name} view={view} timezone={profile.timezone}
+      {!compactBooking && <WorkspaceHeader guestMode={guestMode} name={profile.name} view={view} timezone={profile.timezone}
         menu={[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} />}
       <div className="night-work-content" ref={content}>
       <RemoteState {...remote} />

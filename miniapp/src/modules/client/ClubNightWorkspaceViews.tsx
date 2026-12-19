@@ -1,5 +1,6 @@
 import { CalendarDays, ChevronRight, Grid2X2, Menu, Moon, Wallet } from 'lucide-react';
 import { useState } from 'react';
+import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import { dateFormat, formatTime, tableName } from './clubNightDesk.types';
 import type { Desk, TableStatus } from './clubNightDesk.types';
 
@@ -28,7 +29,9 @@ const metrics = [
   { status: 'reserved', label: 'Забронировано' },
 ] as const;
 
-export function WorkspaceHeader({ name, view, timezone, menu, clubs, chooseClub, manage }: {
+export type GuestMode = { open: () => void; disabled: boolean; tasks: React.ReactNode };
+
+export function WorkspaceHeader({ name, view, timezone, menu, clubs, chooseClub, manage, guestMode }: {
   name: string;
   view?: Desk;
   timezone: string;
@@ -36,6 +39,7 @@ export function WorkspaceHeader({ name, view, timezone, menu, clubs, chooseClub,
   clubs: { id: string; name: string }[];
   chooseClub?: (id: string) => void;
   manage?: () => void;
+  guestMode?: GuestMode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const night = view?.night;
@@ -45,6 +49,7 @@ export function WorkspaceHeader({ name, view, timezone, menu, clubs, chooseClub,
   }).format(new Date(night.opensAt));
   return (
     <header className="night-work-header">
+      {guestMode && <WorkingModeSwitch manager current="manager" change={guestMode.open} disabled={guestMode.disabled} />}
       <div className="night-work-title">
         <div><span className="night-work-brand">nc · Night Concierge</span><h2>{name}</h2></div>
         {(menu.length > 0 || clubs.length > 1) &&
@@ -60,7 +65,10 @@ export function WorkspaceHeader({ name, view, timezone, menu, clubs, chooseClub,
           {view.blocked
             ? 'Недоступна' : view.future ? 'Запланирована' : view.historical ? 'Завершена' : 'Открыта'}</span>}
       </div>
-      {manage && <button type="button" className="ob-button club-management-entry" onClick={manage}>Управление клубом</button>}
+      {manage && <div className={guestMode ? 'night-manager-actions' : undefined}>
+        <button type="button" className="ob-button club-management-entry" onClick={manage}>Управление клубом</button>
+        {guestMode?.tasks}
+      </div>}
       {expanded && (
         <div className="night-work-menu-panel">
           {chooseClub && clubs.length > 1 && (

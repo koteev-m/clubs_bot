@@ -90,8 +90,20 @@ export async function retryClientRead<T>(
     }
   }
 }
+// Pause both activity signals, including keyboard events targeting the document
+// and input during lazy loading. Returning to work is still subject to expiry.
+let guestVisits = 0;
+export function pauseWorkingActivity() {
+  guestVisits++;
+  recentInteraction = 0;
+  return () => { guestVisits--; };
+}
+
+function workingInteraction(event: Event) {
+  return guestVisits === 0 && event.isTrusted;
+}
 if (typeof window !== 'undefined') {
-  const remember = (event: Event) => { if (event.isTrusted) recentInteraction = Date.now(); };
+  const remember = (event: Event) => { if (workingInteraction(event)) recentInteraction = Date.now(); };
   window.addEventListener('pointerdown', remember, { passive: true, capture: true });
   window.addEventListener('keydown', remember, { capture: true });
 }
@@ -99,7 +111,7 @@ if (typeof window !== 'undefined') {
 export function trackWorkingActivity(credential: string) {
   let last = 0;
   const touch = (event: Event) => {
-    if (!event.isTrusted || document.visibilityState === 'hidden' || workingCredential !== credential ||
+    if (!workingInteraction(event) || document.visibilityState === 'hidden' || workingCredential !== credential ||
       Date.now() - last < 60_000) return;
     last = Date.now();
     void onboardingRequest<void>(credential, '/api/client/work-session', { method: 'POST' }).catch(() => undefined);
@@ -155,7 +167,7 @@ export async function onboardingRequest<T>(
       ...(multipart ? { redirect: 'error' } : { redirect: options.redirect }),
       headers: {
         'X-Telegram-Init-Data': credential,
-        ...((path.startsWith('/api/client/') || path.startsWith('/api/guest-cabinet-invitations/staff/clubs/')) && Date.now() - recentInteraction < 10_000
+        ...(guestVisits === 0 && (path.startsWith('/api/client/') || path.startsWith('/api/guest-cabinet-invitations/staff/clubs/')) && Date.now() - recentInteraction < 10_000
           ? { 'X-Club-Work-Activity': '1' } : {}),
         ...(options.body !== undefined && !multipart
           ? { 'Content-Type': 'application/json' }

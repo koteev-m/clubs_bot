@@ -434,7 +434,9 @@ test('packed club journey picks a later night and a table in the second hall', a
   await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
   await expect(page.getByRole('link', { name: 'Москва, Набережная, 3' })).toHaveAttribute('href', /maps\/search/);
   await expect(page.getByRole('button', { name: 'Выбрать стол', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Другие даты' })).toBeVisible();
+  await expect(page.locator('.gc-night-hero')).toHaveCount(1);
+  await expect(page.locator('.gc-night-hero')).toContainText('Ночь у воды');
+  await expect(page.getByText('Глубокий звук')).toHaveCount(0);
   await expect(page.locator('.gc-club-info > *')).toHaveText([
     'Москва, Набережная, 3', /Два зала на набережной/,
   ]);
@@ -712,12 +714,14 @@ test('guest reprices an existing hold and explicitly confirms the new total', as
     return route.fulfill({ status: 404, json: { code: 'not_found' } });
   });
   await page.goto('/app?mode=guest-cabinet&club=1#' + launch);
-  const homeOrder = page.locator('.gc-header h1, .gc-resume h2, .gc-home-booking h2, .gc-night-hero h2');
-  const choose = page.getByRole('button', { name: 'Выбрать стол', exact: true });
-  await expect(homeOrder).toHaveText(['Микс', 'Ближайшая бронь', 'Ближайшая ночь']);
+  const homeOrder = page.locator('.gc-header h1, .gc-resume h2, .gc-home-booking h2, .gs-night-heading');
+  const cards = page.locator('.gc-night-hero');
+  const choose = cards.first().getByRole('button', { name: 'Выбрать стол', exact: true });
+  await expect(homeOrder).toHaveText(['Микс', 'Ближайшая бронь', 'Ближайшие ночи']);
   await expect(choose).toHaveClass('gc-primary');
-  await expect(page.locator('.gc-upcoming-nights li')).toHaveCount(2);
-  await expect(page.locator('.gc-upcoming-nights li')).toContainText(later.slice(0, 2).map(({ title }) => title));
+  await expect(cards).toHaveCount(3);
+  await expect(cards.locator('.gc-hero-title')).toHaveText([night, ...later.slice(0, 2)].map(({ title }) => title));
+  await expect(cards.getByRole('button', { name: 'Выбрать стол', exact: true })).toHaveCount(3);
   await expect(page.getByRole('button', { name: 'Все даты →', exact: true })).toBeVisible();
   await expect(page.locator('.gc-home-shortcuts button')).toHaveText(['Связаться с клубом']);
   await capture(page, 'deposit-home-no-hold-390-dark.png');
@@ -729,7 +733,7 @@ test('guest reprices an existing hold and explicitly confirms the new total', as
   await expect(page.locator('.gc-deposit-total')).toContainText(/40\s000\s₽/);
   await capture(page, 'deposit-checkout-390-dark.png');
   await page.getByRole('button', { name: 'Главная', exact: true }).click();
-  await expect(homeOrder).toHaveText(['Микс', 'Активное оформление', 'Ближайшая бронь', 'Ближайшая ночь']);
+  await expect(homeOrder).toHaveText(['Микс', 'Активное оформление', 'Ближайшая бронь', 'Ближайшие ночи']);
   await expect(page.locator('.gc-resume')).toContainText(/осталось \d+:\d{2}/);
   const resume = page.getByRole('button', { name: 'Продолжить оформление', exact: true });
   await expect(resume).toHaveClass('gc-primary');

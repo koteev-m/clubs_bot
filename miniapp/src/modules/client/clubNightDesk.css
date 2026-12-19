@@ -178,6 +178,9 @@
   background: var(--po-card); color: inherit; border: 1px solid var(--po-line); border-radius: 12px;
   min-height: 67px; display: grid; justify-items: center; align-content: center; line-height: 1.25; padding: 5px;
 }
+.night-workspace:has(.night-manager-actions) .night-work-metrics {
+  grid-template-columns: 1fr 1fr minmax(min-content, 1.3fr);
+}
 .night-work-metrics strong { font-size: 1.35rem; }
 .night-work-metrics span { color: var(--po-muted); font-size: .75rem; }
 .night-work-shift .night-work-reservation {
@@ -586,6 +589,27 @@
   max-height: 55dvh;
   border: 1px solid var(--po-line);
   border-radius: 10px;
+}
+
+.night-manager-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.night-manager-actions button.ob-button {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px;
+  margin: 0;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.night-manager-actions .task-entry svg { flex: none; }
+.night-work-header:has(.night-manager-actions) {
+  max-height: 60%;
+  overflow-y: auto;
 }
 
 .club-management-entry.ob-button {

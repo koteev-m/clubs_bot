@@ -280,10 +280,9 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
             </div>
             {locallyDirty && <p className="po-muted">Есть несохранённые изменения.</p>}
             {current.night && <p className="po-muted">{showcaseNightInterval(current.night)}</p>}
-            <p className="po-muted">JPEG или PNG. Крупные файлы подготавливаются на устройстве. На сервер отправляется до 1,75 МиБ и 16 Мп.</p>
-            {night
-              ? <p className="po-muted">Афиша анонсирует конкретную ночь. Гость может открыть её целиком из карточки события.</p>
-              : <button type="button" className="ob-button cse-example-trigger" onClick={() => showExample(true)}>Посмотреть пример</button>}
+            <p className="po-muted">JPEG, PNG или статический WebP. Один файл до 32 МиБ и 32 Мп. Перед загрузкой автоматически уменьшим до 1,75 МиБ и 16 Мп, если нужно.</p>
+            {!night && <button type="button" className="ob-button cse-example-trigger"
+              onClick={() => showExample(true)}>Посмотреть пример</button>}
             {stale && <div className="po-notice" role="alert">
               <p>Черновик изменён в другом сеансе.</p>
               <button className="ob-button" type="button" disabled={disabled} onClick={resetToCurrent}>Открыть актуальную версию</button>
@@ -299,10 +298,13 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                   <textarea disabled={disabled || stale} rows={3} maxLength={1000} value={draft.description ?? ''}
                     onChange={(e) => update((state) => ({ ...state, description: e.target.value }))} />
                 </Field>
-                <ClubShowcaseAsset label="Афиша" imageClass="gs-poster" full crop {...references('poster')} />
+                <ClubShowcaseAsset label="Афиша" imageClass="gs-poster" full crop
+                  tip="Рекомендуем 1080 × 1350 (4:5). Можно выбрать другие пропорции. В карточке и подробностях видна вся афиша."
+                  {...references('poster')} />
               </> : <>
                 <div className="cse-gallery">
                   <ClubShowcaseAsset label="Логотип" imageClass={draft.logoPresentation === 'WORDMARK' ? 'gs-wordmark' : 'gs-logo'}
+                    tip="Для знака рекомендуем 512 × 512 (1:1), для широкого логотипа — 1200 × 400 (3:1). Прозрачный фон сохраняют PNG и WebP."
                     {...references('logo')} />
                   <Field label="Отображение логотипа">
                     <select disabled={disabled || stale} value={draft.logoPresentation ?? 'MARK_AND_NAME'} onChange={(event) => {
@@ -315,15 +317,16 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                   </Field>
                   <p className="po-muted">{draft.logoPresentation === 'WORDMARK'
                     ? 'Широкий логотип отображается целиком. Если он не загрузится, гость увидит название клуба.'
-                    : 'Знак рядом с названием клуба. Проверьте читаемость в обеих темах.'}</p>
+                    : 'На обложке название появится под знаком, без обложки — рядом. Проверьте обе темы.'}</p>
                 </div>
                 <div className="cse-gallery">
-                  <ClubShowcaseAsset label="Обложка" imageClass="gs-cover" crop {...references('cover')} />
-                  <p className="po-muted">Главное фото клуба. Выберите кадр с выразительной деталью и проверьте обрезку.</p>
+                  <ClubShowcaseAsset label="Обложка" imageClass="gs-cover" crop
+                    tip="Рекомендуем 1536 × 864 (16:9). Оставьте в центре спокойный фон для логотипа. Проверьте результат в предпросмотре."
+                    {...references('cover')} />
                 </div>
                 <section className="cse-gallery" aria-label="Фотографии клуба">
                   <h3>Фотографии клуба <span className="po-muted">{draft.photos.length}/{maxShowcasePhotos}</span></h3>
-                  <p className="po-muted">Постоянная подборка фотографий интерьера и атмосферы. Снимки отдельной вечеринки относятся к фотоотчёту.</p>
+                  <p className="po-muted">Интерьер и атмосфера клуба · рекомендуем 1600 × 1200 (4:3). Миниатюра обрезается, по нажатию видно всё фото.</p>
                   <ShowcaseUploadField label="Добавить фотографии" multiple
                     disabled={disabled || stale || draft.photos.length >= maxShowcasePhotos}
                     choose={(files) => uploads.enqueue('photos', files, maxShowcasePhotos - draft.photos.length)} />

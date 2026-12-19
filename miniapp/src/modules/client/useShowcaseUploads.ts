@@ -75,7 +75,7 @@ export function useShowcaseUploads(credential: string, path: string, busy: boole
         try {
           if (!job.prepared && connected()) {
             mark(job.id, 'preparing');
-            job.prepared = await prepareShowcaseImage(job.file, job.target === 'poster');
+            job.prepared = await prepareShowcaseImage(job.file, job.target === 'poster', true);
           }
           if (!current()) break;
           if (!connected() || !job.prepared) {

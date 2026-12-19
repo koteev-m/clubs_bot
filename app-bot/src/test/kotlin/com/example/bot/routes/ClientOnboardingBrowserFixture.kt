@@ -9,6 +9,7 @@ import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingMutation
+import com.example.bot.data.client.onboarding.ShowcaseRepository
 import com.example.bot.data.finance.ShiftReportRepository
 import com.example.bot.data.privacy.PhoneCipher
 import com.example.bot.plugins.installJsonErrorPages
@@ -110,7 +111,7 @@ object ClientOnboardingBrowserFixture {
             platformOwnerRoutes(OWNER) { TEST_BOT_TOKEN }
             clientOnboardingRoutes(
                 JdbcClientContextRepository(source),
-                JdbcClientOnboardingRepository(source, OWNER),
+                JdbcClientOnboardingRepository(source, OWNER, publishedGuestClubIds = published),
                 "synthetic_bot",
                 OWNER,
                 workSessions = ClientWorkSessions(source),
@@ -124,6 +125,7 @@ object ClientOnboardingBrowserFixture {
             ) {
                 TEST_BOT_TOKEN
             }
+            showcaseRoutes(ShowcaseRepository(source))
             webAppRoutes()
             routing {
                 get("/fixture/historical-clubs/{key}") {
@@ -256,6 +258,7 @@ object ClientOnboardingBrowserFixture {
                 "staff" -> 998104L
                 "second-manager" -> 998105L
                 "guest" -> 998106L
+                "switch-manager" -> 998107L
                 else -> error("Unknown synthetic persona")
             }
         val fields =

@@ -130,7 +130,7 @@ export function ShowcasePicture({ image, className, lazy = false, fallback, acti
   const { url, pending } = useShowcaseSource(image, !waitForView);
   if (pending && className === 'gs-cover') return null;
   if (pending) return <span ref={placeholder} aria-hidden="true" className={`${className} gs-image-placeholder`}
-    style={image.width && image.height && className === 'gs-poster' ? { aspectRatio: `${image.width} / ${image.height}` } : undefined} />;
+    style={image.width && image.height && (className === 'gs-poster' || className === 'gs-preview') ? { aspectRatio: `${image.width} / ${image.height}` } : undefined} />;
   if (!url || failedUrl === url) return <>{fallback}</>;
   const picture = <img className={className} src={url} alt={action ? '' : image.alt}
     width={image.width} height={image.height} loading={lazy && !image.access ? 'lazy' : undefined} decoding={className === 'gs-cover' ? 'sync' : 'async'}
@@ -143,10 +143,10 @@ export function ShowcasePicture({ image, className, lazy = false, fallback, acti
 export function ShowcaseNightTime({ night }: { night: Pick<Night, 'startsAt' | 'endsAt' | 'timezone'> }) {
   const { startsAt, endsAt, timezone } = night;
   const end = distinctDate(endsAt, startsAt, timezone);
-  return <p className="gs-night-time">
+  return <span className="gs-night-time">
     <span><CalendarDays aria-hidden="true" />{shortDate(startsAt, timezone)}{end && ' → ' + end}</span>
     <span><Clock3 aria-hidden="true" />{time(startsAt, timezone)}–{time(endsAt, timezone)}</span>
-  </p>;
+  </span>;
 }
 
 export function ShowcaseClubDescription({ text }: { text: string }) {
@@ -228,9 +228,15 @@ export function ShowcasePhotos({ photos, title = 'Фотографии клуб�
   </ShowcaseGallery>;
 }
 
-export function ShowcaseClubHeading({ title, logo, caption }: { title: string; logo?: ReactNode; caption?: string }) {
-  return <div className="gs-club-title">{logo}
-    <div className="gs-club-label"><h1>{title}</h1>{caption && <small>{caption}</small>}</div>
+export function ShowcaseClubHeading({ title, cover, logo, caption }: {
+  title: string; cover?: ReactNode; logo?: ReactNode; caption?: string;
+}) {
+  return <div className="gs-brand">
+    {cover}
+    <div className="gs-club-title">
+      {logo}
+      <div className="gs-club-label"><h1>{title}</h1>{caption && <small>{caption}</small>}</div>
+    </div>
   </div>;
 }
 
@@ -243,18 +249,20 @@ function ShowcaseTableAction({ secondary, action, label = 'Выбрать сто
     aria-disabled={!action || undefined} onClick={action}>{label}</button>;
 }
 
-export function ShowcaseNightCard({ night, title, weekday, picture, enhanced, secondary, open, reserve }: {
-  night: NightTiming; title: string; weekday?: string; picture?: ReactNode; enhanced?: boolean;
+export function ShowcaseNightCard({ night, title, weekday, picture, wide, summary, secondary, open, reserve }: {
+  night: NightTiming; title: string; weekday?: string; picture?: ReactNode; wide?: boolean; summary?: string;
   secondary?: boolean; open?: () => void; reserve?: () => void;
 }) {
-  return <section className={enhanced ? 'gc-card gc-night-hero gs-feature' : 'gc-card gc-night-hero'}>
-    {!enhanced && <h2>Ближайшая ночь</h2>}
-    <button type="button" className="gs-night-open" aria-disabled={!open || undefined} onClick={open}>
+  return <section className="gc-card gc-night-hero gs-feature" aria-label={title}>
+    <button type="button" className="gs-night-open" data-wide={wide || undefined} aria-disabled={!open || undefined} onClick={open}>
       {picture}
-      {enhanced && weekday && <span className="gs-weekday">{weekday}</span>}
-      <span className="gc-hero-title">{title}</span>
+      <span className="gs-night-meta">
+        {weekday && weekday !== title && <span className="gs-weekday">{weekday}</span>}
+        <span className="gc-hero-title">{title}</span>
+        <ShowcaseNightTime night={night} />
+      </span>
     </button>
-    {enhanced ? <ShowcaseNightTime night={night} /> : <p className="gc-muted">{nightHours(night)}</p>}
+    {summary && <p className="gs-night-summary">{summary}</p>}
     <ShowcaseTableAction action={reserve} secondary={secondary} />
   </section>;
 }

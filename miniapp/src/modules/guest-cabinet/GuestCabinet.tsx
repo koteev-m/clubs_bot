@@ -57,6 +57,15 @@ const rejectedGuestScope = (error: unknown) => [401, 403, 404].includes(errorSta
 type Destination = { club?: string; network?: string; automatic?: boolean; scroll: number };
 const directoryThemeKey = 'clubs.guest.directory';
 
+// ClientAccess keeps the credential-bound workspace mounted while Telegram
+// restores its session. Do not start a second, shorter SDK recovery window.
+export function WorkspaceGuest({ club, credential, epoch, onManage }: {
+  club: string; credential: string; epoch?: number; onManage: () => void;
+}) {
+  return <GuestAccess credential={credential} enabled={epoch !== undefined} epoch={epoch ?? -1}
+    start={'gc_' + club} onManage={onManage} managed={false} />;
+}
+
 export default function GuestCabinet({ start, onOwner, managed = false }: { start?: string; onOwner: () => void; managed?: boolean }) {
   const { initData, refreshEpoch = 0, restoring } = useInitData();
   const credential = useRef('');
@@ -66,8 +75,8 @@ export default function GuestCabinet({ start, onOwner, managed = false }: { star
     credential={credential.current} enabled={Boolean(initData)} epoch={refreshEpoch} start={start} onOwner={onOwner} managed={managed} />;
 }
 
-function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
-  credential: string; enabled: boolean; epoch: number; start?: string; onOwner: () => void; managed: boolean;
+function GuestAccess({ credential, enabled, epoch, start, onOwner, onManage, managed }: {
+  credential: string; enabled: boolean; epoch: number; start?: string; onOwner?: () => void; onManage?: () => void; managed: boolean;
 }) {
   const launch = guestLaunch(start);
   const webApp = useTelegram();
@@ -114,11 +123,11 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
     if (!club || !url || !acceptsResult()) return;
     const read = ++homeRead.current;
     const home = await request<Home>(url);
-    if (read === homeRead.current && acceptsResult() && (!managed || home.clubId === club)) {
+    if (read === homeRead.current && acceptsResult() && (!(managed || onManage) || home.clubId === club)) {
       setSnapshot({ home, epoch, attempt, club, destination });
       return home;
     }
-  }, [request, url, club, epoch, attempt, destination, acceptsResult, managed]);
+  }, [request, url, club, epoch, attempt, destination, acceptsResult, managed, onManage]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -150,14 +159,14 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
   }, [attempt, enabled, epoch, network, request, managed]);
 
   useEffect(() => {
-    if (!enabled || managed) return;
+    if (!enabled || managed || onManage) return;
     const controller = new AbortController();
     void request<{ platformOwner: boolean }>('/api/platform/access', { signal: controller.signal }).then(
       (access) => { if (!controller.signal.aborted) setOwnerEpoch(access.platformOwner ? epoch : undefined); },
       () => { if (!controller.signal.aborted) setOwnerEpoch(undefined); },
     );
     return () => controller.abort();
-  }, [enabled, epoch, request, managed]);
+  }, [enabled, epoch, request, managed, onManage]);
 
   useEffect(() => {
     if (!enabled || !club || !url || !homeAdmitted) return;
@@ -168,7 +177,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
     void request<Home>(url, { signal: controller.signal }).then(
       (home) => {
         if (!currentRead()) return;
-        if (managed && home?.clubId !== club) {
+        if ((managed || onManage) && home?.clubId !== club) {
           setSnapshot(undefined);
           setError('Не удалось проверить доступ к клубу.');
           return;
@@ -182,7 +191,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
       },
     );
     return () => controller.abort();
-  }, [attempt, club, destination, enabled, epoch, request, url, acceptsResult, managed, homeAdmitted]);
+  }, [attempt, club, destination, enabled, epoch, request, url, acceptsResult, managed, homeAdmitted, onManage]);
 
   const changeTrail = useCallback((next?: Destination) => {
     const address = new URL(location.href);
@@ -190,14 +199,14 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
     address.searchParams.delete('guestClub');
     address.searchParams.delete('guestDirectory');
     if (routePattern.test(address.hash.slice(1))) address.hash = '';
-    history.replaceState(null, '', address);
+    if (!onManage) history.replaceState(null, '', address);
     current.current.enabled = false;
     setError('');
     setSnapshot(undefined);
     setOriginal(false);
     const scroll = window.scrollY;
     setTrail((previous) => next ? [...previous.slice(0, -1), { ...previous.at(-1)!, scroll }, next] : previous.slice(0, -1));
-  }, []);
+  }, [onManage]);
   const back = !managed && trail.length > 1 ? () => changeTrail() : undefined;
   const openCatalogue = !managed && directory?.epoch === epoch && directory.data.canBrowseCatalogue
     ? () => changeTrail({ scroll: 0 }) : undefined;
@@ -214,14 +223,14 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
   }, [destination, ready]);
 
   useEffect(() => {
-    if ((!club || error) && trail.length > 1 && enabled) {
+    const goBack = trail.length > 1 ? () => changeTrail() : onManage;
+    if ((!club || error) && goBack && enabled) {
       const button = webApp.BackButton;
-      const goBack = () => changeTrail();
       button?.show();
       button?.onClick(goBack);
       return () => { button?.offClick(goBack); button?.hide(); };
     }
-  }, [changeTrail, club, enabled, error, trail.length, webApp]);
+  }, [changeTrail, club, enabled, error, trail.length, webApp, onManage]);
 
   const sessionReady = useRef(ready);
   sessionReady.current = ready;
@@ -242,11 +251,12 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
         explicitRoute={managed || (original && Boolean(start))}
         invitationToken={original && allowedLaunch ? launch.token : undefined}
         registrationToken={original && allowedLaunch ? launch.registrationToken : undefined} refresh={refresh}
-        owner={owner ? onOwner : undefined} changeClub={back}
+        owner={owner ? onOwner : undefined} onManage={onManage} changeClub={back}
         openCatalogue={openCatalogue} openNetwork={openNetwork} onTheme={setGuestTheme}
       />
     </div>}
     {(!club || !ready) && <main className="gc-shell gc-directory" lang="ru" data-theme={theme}>
+      {onManage && <WorkingModeSwitch manager current="guest" change={onManage} />}
       <header className="gc-header">
         <div className="gc-directory-header">
           {back && <button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />Назад</button>}
@@ -267,7 +277,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, managed }: {
         </section> : <p role="status">Пока нет доступных клубов.</p>) : <p role="status">Загружаем гостевой кабинет…</p>}
       {enabled && (network || club && failure) && openCatalogue &&
         <button className="gc-link gc-directory-link" onClick={openCatalogue}><Compass aria-hidden="true" />Другие клубы Night Concierge</button>}
-      {enabled && owner && <WorkingModeSwitch current="guest" change={onOwner} />}
+      {enabled && owner && onOwner && <WorkingModeSwitch current="guest" change={onOwner} />}
     </main>}
   </>;
 }
@@ -282,7 +292,7 @@ function initialRoute(value?: string, explicit = false) {
 }
 
 export function GuestSession({
-  credential, request, home, initialRoute: first, invitationToken, registrationToken, refresh, owner, changeClub, showcase, openCatalogue, openNetwork, onTheme, explicitRoute, enabled = true,
+  credential, request, home, initialRoute: first, invitationToken, registrationToken, refresh, owner, onManage, changeClub, showcase, openCatalogue, openNetwork, onTheme, explicitRoute, enabled = true,
 }: {
   credential: string;
   request: ReturnType<typeof guestApi>;
@@ -292,6 +302,7 @@ export function GuestSession({
   registrationToken?: string;
   refresh: () => Promise<Home | void>;
   owner?: () => void;
+  onManage?: () => void;
   changeClub?: () => void;
   openCatalogue?: () => void;
   openNetwork?: () => void;
@@ -350,12 +361,13 @@ export function GuestSession({
     if (next !== 'q' && !next.startsWith('q/')) setContact(undefined);
     if (next !== 'invitations') setPendingInvitationToken(undefined);
     setRoute(next);
-    history.replaceState(null, '', '#' + next);
+    // Keep the workspace history and selected night intact during in-app visits.
+    if (!onManage) history.replaceState(null, '', '#' + next);
     window.scrollTo(0, 0);
-  }, []);
+  }, [onManage]);
 
   const back = useCallback(() => {
-    if (page === 'r' && closePhoto.current) closePhoto.current();
+    if (closePhoto.current) closePhoto.current();
     else if (page === 'r') {
       const previous = reportTrail.current.pop();
       go(previous?.route ?? 'home');
@@ -369,8 +381,9 @@ export function GuestSession({
     else if (page === 'q' && selected) go('q');
     else if (page === 'q' && contact) go(contact.from);
     else if (page === 'home' && changeClub) changeClub();
+    else if (page === 'home' && onManage) { if (!lock.current) onManage(); }
     else go('home');
-  }, [changeClub, contact, go, page, selected]);
+  }, [changeClub, contact, go, page, selected, onManage]);
   const openReport = (next: string) => {
     reportTrail.current = page === 'r' ? [...reportTrail.current, { route, scroll: window.scrollY }] :
       [{ route, scroll: window.scrollY }];
@@ -384,6 +397,7 @@ export function GuestSession({
   }
 
   useEffect(() => {
+    if (onManage) return;
     const hash = () => {
       const next = initialRoute(first);
       if (next.startsWith('e/')) setFloor(undefined);
@@ -393,15 +407,15 @@ export function GuestSession({
     };
     window.addEventListener('hashchange', hash);
     return () => window.removeEventListener('hashchange', hash);
-  }, [first]);
+  }, [first, onManage]);
 
   useEffect(() => {
     if (!enabled) return;
-    if (!(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'signup', 'r', 'm', 'playlists', 'pl', 'news'].includes(page)) return;
+    if (!onManage && !(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'signup', 'r', 'm', 'playlists', 'pl', 'news'].includes(page)) return;
     webApp.BackButton?.show();
     webApp.BackButton?.onClick(back);
     return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
-  }, [webApp, page, back, changeClub, enabled]);
+  }, [webApp, page, back, changeClub, enabled, onManage]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -614,8 +628,10 @@ export function GuestSession({
     lang="ru" data-theme={theme} data-keyboard={keyboard}>
     {showcase && <div className="gs-demo-label"><FlaskConical aria-hidden="true" />Демо-витрина · вымышленные данные</div>}
     {owner && <WorkingModeSwitch current="guest" change={owner} />}
+    {onManage && <WorkingModeSwitch manager current="guest" change={onManage} disabled={busy} />}
     {page !== 'b' && page !== 'confirmed' && !isCheckout && !(eventDetails && floorReady) && <header className="gc-header">
       {media && page === 'home' ? <ShowcaseClubHeading title={title} caption={showcase ? 'Ночной клуб' : undefined}
+        cover={media.cover && <ShowcasePicture key={media.cover.src} image={media.cover} className="gs-cover" />}
         logo={media.logo && <ShowcasePicture key={media.logo.src} image={{ ...media.logo, alt: '' }}
           className={media.logoPresentation === 'WORDMARK' ? 'gs-wordmark' : 'gs-logo'} />}
       /> : <h1>{title}</h1>}
@@ -643,10 +659,9 @@ export function GuestSession({
         <h2>Ближайшая бронь</h2>
         <BookingRow booking={upcoming[0]} open={() => go('b/' + upcoming[0].id)} />
       </section>}
-      {media?.cover && <ShowcasePicture key={media.cover.src} image={media.cover} className="gs-cover" />}
       <ClubNights nights={home.nights} reserve={openNight} open={openDetails} calendar={() => go('calendar')} artwork={media?.nights}
         invitations={invitationUntil > now ? () => go('invitations') : undefined} contact={() => go('q')} hasDraft={Boolean(activeDraft)} />
-      {photos && photos.length > 0 && <ShowcasePhotos photos={photos} />}
+      {photos && photos.length > 0 && <ShowcasePhotos photos={photos} registerViewer={registerPhoto} />}
     </>}
     {!showcase && (page === 'home' || page === 'r') && <PhotoReports root={root} clubId={home.clubId}
       credential={credential} page={page} reportId={page === 'r' ? selected : undefined}

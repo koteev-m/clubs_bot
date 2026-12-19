@@ -175,7 +175,7 @@ export default function ClientAccess({
   invitationKind?: InvitationKind | null;
   onTokenConsumed?: () => void;
 }) {
-  const { initData, restoring = false, recoverable, isCredentialCurrent, retryAuthorization, closeMiniApp } = useInitData({ clientRecovery: true });
+  const { initData, refreshEpoch = 0, restoring = false, recoverable, isCredentialCurrent, retryAuthorization, closeMiniApp } = useInitData({ clientRecovery: true });
   const lastCredential = useRef(initData);
   if (initData || (!document.hidden && !restoring && !recoverable)) lastCredential.current = initData;
   const [denied, setDenied] = useState<ClientAuthorityFailure>();
@@ -247,6 +247,7 @@ export default function ClientAccess({
             credential={credential}
             initialToken={initialToken}
             initialClients={initialClients}
+            sessionEpoch={initData ? refreshEpoch : undefined}
             workspaceMemory={workspaceMemory}
             invitationKind={invitationKind}
             onTokenConsumed={onTokenConsumed}
@@ -259,6 +260,7 @@ export default function ClientAccess({
 
 function ClientWorkspace({
   credential,
+  sessionEpoch,
   initialToken,
   initialClients,
   workspaceMemory,
@@ -266,6 +268,7 @@ function ClientWorkspace({
   onTokenConsumed,
 }: {
   credential: string;
+  sessionEpoch?: number;
   initialToken: string | null;
   initialClients?: ClientSummary[];
   workspaceMemory?: Map<string, WorkspaceLocation>;
@@ -655,6 +658,7 @@ function ClientWorkspace({
       <ClubCabinet
         key={screen.type + ':' + screen.id}
         credential={credential}
+        sessionEpoch={sessionEpoch}
         id={screen.id}
         mode={
           screen.type === 'settings' || screen.type === 'table-conditions'
