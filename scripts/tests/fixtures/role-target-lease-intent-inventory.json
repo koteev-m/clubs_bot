@@ -813,7 +813,7 @@
     },
     "scripts/deploy/corrected-stage-release.py": {
       "algorithm": "SHA-256",
-      "digest": "c52d017fc7b4a859295dac136b9263fe6162be725945da9aa257255840b7728c"
+      "digest": "c035c36c8b89ca3ae94fec1089672a769ccc97f82e252a22533fb543e20af690"
     },
     "scripts/deploy/quiesced-release.sh": {
       "algorithm": "SHA-256",
@@ -821,7 +821,7 @@
     },
     "scripts/deploy/remote-compose-release.sh": {
       "algorithm": "SHA-256",
-      "digest": "8f81877efe0b53acb2e518cc96cfe763fef896032a41c7cb605de813afe885c6"
+      "digest": "13e32802d86a65fef18b1a523d2ddc7ea0c5a12b79bdc42b6ec18252a790cead"
     },
     "scripts/deploy/shared_staging_flock.py": {
       "algorithm": "SHA-256",

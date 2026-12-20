@@ -47,9 +47,9 @@ HELPER_PATH = "scripts/deploy/remote-compose-release.sh"
 # Working implementation identity. No unpublished/future commit is invented.
 # A separately approved stage configuration must bind these bytes to a real
 # Git commit before execution. Fixtures supply their own isolated Git objects.
-IMPLEMENTATION_BLOB = "a5019aae994b34ce37acf4887cab15faef170152"
-IMPLEMENTATION_SHA256 = "8f81877efe0b53acb2e518cc96cfe763fef896032a41c7cb605de813afe885c6"
-IMPLEMENTATION_SIZE = 261199
+IMPLEMENTATION_BLOB = "eb61184b0191be979cf1f6999f29efe0a00c1a0c"
+IMPLEMENTATION_SHA256 = "13e32802d86a65fef18b1a523d2ddc7ea0c5a12b79bdc42b6ec18252a790cead"
+IMPLEMENTATION_SIZE = 260241
 IMPLEMENTATION_PATTERN = r"([0-9a-f]{40}):" + IMPLEMENTATION_BLOB + ":" + IMPLEMENTATION_SHA256
 INCIDENT = _authority.INCIDENT
 COMPOSE_PATH = "/opt/clubs-bot-stage"

@@ -980,75 +980,87 @@ migration_invocation_id_for() {
   sha256_text "v1|$app_env|$release_owner|$expected_revision|$digest|$(sha256_text "$compose_path")"
 }
 
-migration_ledger_valid() {
-  local record="$1"
-  local basename record_owner environment revision digest path_hash operation state fingerprint result completion
-  local created_epoch completed_epoch
+# Read one bounded snapshot per validation. No cache across files, operations or
+# writes. Keep the mount-v2 check and pin the same regular file through the read.
+migration_record_identity() {
+  local record="$1" kind="$2" fields
+  local record_owner environment revision digest path_hash operation state fingerprint
+  local result completion epoch completed_epoch
   trusted_authoritative_file "$record" || return 1
-  [ "$(wc -c <"$record" | tr -d ' ')" -le 2048 ] || return 1
-  [ "$(awk 'END { print NR }' "$record" 2>/dev/null || true)" = "13" ] || return 1
-  basename="${record##*/}"
-  [[ "$basename" =~ ^([0-9]+-[0-9]+)\.ledger$ ]] || return 1
-  record_owner="$(migration_record_field "$record" owner 2>/dev/null || true)"
-  environment="$(migration_record_field "$record" environment 2>/dev/null || true)"
-  revision="$(migration_record_field "$record" expected_revision 2>/dev/null || true)"
-  digest="$(migration_record_field "$record" image_digest 2>/dev/null || true)"
-  path_hash="$(migration_record_field "$record" compose_path_hash 2>/dev/null || true)"
-  operation="$(migration_record_field "$record" operation 2>/dev/null || true)"
-  state="$(migration_record_field "$record" state 2>/dev/null || true)"
-  fingerprint="$(migration_record_field "$record" invocation_fingerprint 2>/dev/null || true)"
-  result="$(migration_record_field "$record" result 2>/dev/null || true)"
-  completion="$(migration_record_field "$record" completion_checkpoint 2>/dev/null || true)"
-  created_epoch="$(migration_record_field "$record" created_epoch 2>/dev/null || true)"
-  completed_epoch="$(migration_record_field "$record" completed_epoch 2>/dev/null || true)"
-  [ "$(migration_record_field "$record" ledger_version 2>/dev/null || true)" = "1" ] &&
-    [ "$record_owner" = "${BASH_REMATCH[1]}" ] && [ "$environment" = "$app_env" ] &&
-    validate_revision "$revision" && validate_digest "$digest" &&
+  fields="$(python3 -I -S -B - "$record" "$kind" "$release_user_id" <<'MIGRATION_FIELDS'
+import os
+import stat
+import sys
+
+path, kind, uid = sys.argv[1:]
+keys = ["owner", "environment", "expected_revision", "image_digest", "compose_path_hash",
+        "operation", "state", "invocation_fingerprint"]
+if kind == "ledger":
+    keys.extend(["result", "completion_checkpoint", "created_epoch", "completed_epoch"])
+elif kind == "outcome":
+    keys.extend(["bounded_result", "completion_checkpoint", "recorded_epoch"])
+else:
+    sys.exit(1)
+
+def identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
+
+fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+with os.fdopen(fd, "rb") as source:
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != int(uid) or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 2048):
+        sys.exit(1)
+    data = source.read(2049)
+    if (len(data) != info.st_size or identity(os.fstat(fd)) != identity(info)
+            or identity(os.lstat(path)) != identity(info)):
+        sys.exit(1)
+
+values = {}
+for line in data.decode("ascii").removesuffix("\n").split("\n"):
+    key, sep, value = line.partition("=")
+    if not sep or key in values or not value or not value.isprintable() or " " in value:
+        sys.exit(1)
+    values[key] = value
+if values.pop(kind + "_version", None) != "1" or values.keys() != set(keys):
+    sys.exit(1)
+print(" ".join(values[key] for key in keys))
+MIGRATION_FIELDS
+)" || return 1
+  trusted_authoritative_file "$record" || return 1
+  IFS=' ' read -r record_owner environment revision digest path_hash operation state fingerprint \
+    result completion epoch completed_epoch <<<"$fields" || return 1
+  [[ "$record_owner" =~ ^[0-9]+-[0-9]+$ ]] && [ "${record##*/}" = "$record_owner.$kind" ] &&
+    [ "$environment" = "$app_env" ] && validate_revision "$revision" && validate_digest "$digest" &&
     [[ "$path_hash" =~ ^[0-9a-f]{64}$ ]] && [ "$operation" = "migration" ] &&
-    [[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]] && [[ "$created_epoch" =~ ^[0-9]{1,12}$ ]] &&
+    [[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]] && [[ "$epoch" =~ ^[0-9]{1,12}$ ]] || return 1
+  if [ "$kind" = ledger ]; then
     [[ "$completed_epoch" =~ ^[0-9]{1,12}$ ]] || return 1
-  case "$state:$result:$completion:$completed_epoch" in
-    started:pending:none:0|completed:completed:migration_completed:[0-9]*) return 0 ;;
-    *) return 1 ;;
-  esac
+    case "$state:$result:$completion" in
+      started:pending:none) [ "$completed_epoch" = 0 ] || return 1 ;;
+      completed:completed:migration_completed) ;;
+      *) return 1 ;;
+    esac
+  else
+    [ "$state" = succeeded ] && [ "$result" = migration_succeeded ] &&
+      [ "$completion" = migration_process_succeeded ] || return 1
+  fi
+  printf '%s\n' "$record_owner" "$environment" "$revision" "$digest" "$path_hash" "$operation" "$fingerprint"
+}
+
+migration_ledger_valid() {
+  migration_record_identity "$1" ledger >/dev/null
 }
 
 migration_outcome_valid() {
-  local record="$1"
-  local basename record_owner environment revision digest path_hash operation state fingerprint bounded_result completion recorded_epoch
-  trusted_authoritative_file "$record" || return 1
-  [ "$(wc -c <"$record" | tr -d ' ')" -le 2048 ] || return 1
-  [ "$(awk 'END { print NR }' "$record" 2>/dev/null || true)" = "12" ] || return 1
-  basename="${record##*/}"
-  [[ "$basename" =~ ^([0-9]+-[0-9]+)\.outcome$ ]] || return 1
-  record_owner="$(migration_record_field "$record" owner 2>/dev/null || true)"
-  environment="$(migration_record_field "$record" environment 2>/dev/null || true)"
-  revision="$(migration_record_field "$record" expected_revision 2>/dev/null || true)"
-  digest="$(migration_record_field "$record" image_digest 2>/dev/null || true)"
-  path_hash="$(migration_record_field "$record" compose_path_hash 2>/dev/null || true)"
-  operation="$(migration_record_field "$record" operation 2>/dev/null || true)"
-  state="$(migration_record_field "$record" state 2>/dev/null || true)"
-  fingerprint="$(migration_record_field "$record" invocation_fingerprint 2>/dev/null || true)"
-  bounded_result="$(migration_record_field "$record" bounded_result 2>/dev/null || true)"
-  completion="$(migration_record_field "$record" completion_checkpoint 2>/dev/null || true)"
-  recorded_epoch="$(migration_record_field "$record" recorded_epoch 2>/dev/null || true)"
-  [ "$(migration_record_field "$record" outcome_version 2>/dev/null || true)" = "1" ] &&
-    [ "$record_owner" = "${BASH_REMATCH[1]}" ] && [ "$environment" = "$app_env" ] &&
-    validate_revision "$revision" && validate_digest "$digest" &&
-    [[ "$path_hash" =~ ^[0-9a-f]{64}$ ]] && [ "$operation" = "migration" ] &&
-    [ "$state" = "succeeded" ] && [[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]] &&
-    [ "$bounded_result" = "migration_succeeded" ] &&
-    [ "$completion" = "migration_process_succeeded" ] && [[ "$recorded_epoch" =~ ^[0-9]{1,12}$ ]]
+  migration_record_identity "$1" outcome >/dev/null
 }
 
 migration_records_correlate() {
-  local ledger="$1"
-  local outcome="$2"
-  local field
-  migration_ledger_valid "$ledger" && migration_outcome_valid "$outcome" || return 1
-  for field in owner environment expected_revision image_digest compose_path_hash operation invocation_fingerprint; do
-    [ "$(migration_record_field "$ledger" "$field")" = "$(migration_record_field "$outcome" "$field")" ] || return 1
-  done
+  local ledger_identity outcome_identity
+  ledger_identity="$(migration_record_identity "$1" ledger)" || return 1
+  outcome_identity="$(migration_record_identity "$2" outcome)" || return 1
+  [ "$ledger_identity" = "$outcome_identity" ]
 }
 
 scan_migration_authority() {
