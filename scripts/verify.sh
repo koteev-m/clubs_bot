@@ -64,8 +64,13 @@ case "$mode" in
   secret-scan)
     run_secret_scan
     ;;
+  pre-pr)
+    shift
+    exec python3 -I -S -B scripts/pre-pr.py "$@"
+    ;;
   *)
     printf 'Usage: scripts/verify.sh [full|ci|lint|secret-scan]\n' >&2
+    printf '       scripts/verify.sh pre-pr [--base REF] [--plan] [--pg-test MODULE:CLASS]\n' >&2
     exit 2
     ;;
 esac
