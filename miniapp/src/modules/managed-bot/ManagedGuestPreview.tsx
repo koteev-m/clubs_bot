@@ -7,6 +7,7 @@ type Preview = {
   clientId: string;
   clubId: string;
   clubName: string;
+  clubDescription?: string;
   appearance: string;
   welcome: string;
   menu: 'CLUB' | 'CLUB_AND_BOOKINGS';
@@ -31,6 +32,7 @@ export function readPreview(value: unknown): Preview | undefined {
   if (p.preview !== true || p.publiclyAvailable !== false || p.canBrowseCatalogue !== false ||
     typeof p.clubId !== 'string' || !identifier.test(p.clubId) || typeof p.clientId !== 'string' ||
     !identifier.test(p.clientId) || typeof p.clubName !== 'string' || typeof p.appearance !== 'string' ||
+    (p.clubDescription !== undefined && typeof p.clubDescription !== 'string') ||
     typeof p.welcome !== 'string') return;
   if (p.menu === 'CLUB' && p.bookings === undefined) return p as Preview;
   if (p.menu !== 'CLUB_AND_BOOKINGS' || !Array.isArray(p.bookings)) return;
@@ -91,7 +93,8 @@ export default function ManagedGuestPreview({ search, credential }: { search: UR
 export function ManagedGuestDetails({ preview, refresh }: { preview: Preview; refresh: () => void }) {
   return <>
       <section className="gc-card" aria-label="Информация о клубе">
-        {preview.appearance && <p>{preview.appearance}</p>}
+        {preview.clubDescription && <p>{preview.clubDescription}</p>}
+        {preview.appearance && preview.appearance !== preview.clubDescription && <p>{preview.appearance}</p>}
         <p>{preview.welcome || 'Добро пожаловать!'}</p>
       </section>
       {preview.bookings && <section className="gc-card">

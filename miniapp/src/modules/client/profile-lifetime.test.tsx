@@ -444,3 +444,26 @@ it('shows the stored club details without inventing a save date for a historical
   expect(screen.queryByText(/Последнее успешное сохранение/)).toBeNull();
   expect(document.querySelector('time')).toBeNull();
 });
+
+it('sends only public text and its version for a business owner without profile.write', async () => {
+  let current = {
+    ...profile, businessRole: 'BUSINESS_OWNER', permissions: ['client.club.read'],
+    availableActions: ['update_text'],
+  };
+  const writes: unknown[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_path, options) => {
+    if (options?.method === 'PATCH') {
+      const body = JSON.parse(String(options.body));
+      writes.push(body);
+      current = { ...current, name: body.name, description: body.description, version: '2' };
+    }
+    return response(current);
+  });
+  render(<ClubProfile {...props} />);
+  fireEvent.change(await screen.findByLabelText('Отображаемое название заведения'), {
+    target: { value: 'Зал' },
+  });
+  await startSave();
+  await screen.findByText('Сохранено');
+  expect(writes).toEqual([{ name: 'Зал', description: 'My pending edit', expectedVersion: '1' }]);
+});

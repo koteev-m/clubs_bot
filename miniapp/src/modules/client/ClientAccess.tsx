@@ -6,6 +6,7 @@ import { FilePickerSession } from '../../shared/ui/FilePickerInput';
 import NewClub, { blankNewVenue } from './NewClub';
 import { authorityLost, bindClientSession, endWorkingSession, trackWorkingActivity } from './onboarding.api';
 import ClubProfile from './ClubProfile';
+import NetworkProfile from './NetworkProfile';
 import ClubCabinet from './ClubCabinet';
 import StaffNoticeLink from './StaffNoticeLink';
 import type { WorkspaceLocation } from './ClubNightWorkspaceViews';
@@ -44,6 +45,7 @@ import {
 type Screen =
   | { type: 'home' }
   | { type: 'space'; id: string }
+  | { type: 'network-profile'; id: string }
   | { type: 'application'; id: string }
   | { type: 'club'; id: string }
   | { type: 'profile'; id: string }
@@ -102,6 +104,7 @@ function savedScreen(): Screen {
   if (params.get('screen') === 'calendar') return { type: 'calendar', id };
   for (const type of [
     'profile',
+    'network-profile',
     'settings',
     'table-conditions',
     'management',
@@ -284,7 +287,7 @@ function ClientWorkspace({
   const previouslyListedClubs = useRef(new Set<string>());
   const listedClubs = initialClients && new Set(initialClients.flatMap(({ clubs = [] }) => clubs.map(({ id }) => id)));
   const revokedClub = Boolean(listedClubs && 'id' in screen && screen.id &&
-    !['space', 'new', 'application', 'invitation', 'manager-invitation'].includes(screen.type) &&
+    !['space', 'network-profile', 'new', 'application', 'invitation', 'manager-invitation'].includes(screen.type) &&
     previouslyListedClubs.current.has(screen.id) && !listedClubs.has(screen.id));
   listedClubs?.forEach((id) => previouslyListedClubs.current.add(id));
   const [draftClient, setDraftClient] = useState(
@@ -336,6 +339,7 @@ function ClientWorkspace({
       // browser Forward also opens the section the user just left.
       if (!replace && 'id' in next && next.id && settingsSections.has(next.type) &&
           savedScreen().type !== 'management' &&
+          !(next.type === 'profile' && savedScreen().type === 'club') &&
           !(next.type === 'layout' && next.hallId)) {
         const settings: Screen = { type: 'settings', id: next.id };
         if (!nextTrail.includes(screenKey(settings))) {
@@ -483,6 +487,13 @@ function ClientWorkspace({
         }}
       />
     );
+  if (screen.type === 'network-profile') {
+    const parent = window.history.state?.clientTrail?.at(-1);
+    const club = typeof parent === 'string' && /^club:([1-9]\d*):$/.exec(parent);
+    return <NetworkProfile key={credential + ':' + screen.id} credential={credential} id={screen.id}
+      back={() => goBack(club ? { type: 'club', id: club[1] } : { type: 'space', id: screen.id })}
+      reportDirty={reportDirty} reportPending={reportSectionPending} />;
+  }
   if (screen.type === 'space')
     return (
       <ClientSpace
@@ -683,6 +694,7 @@ function ClientWorkspace({
         open={(type) => navigate({ type, id: screen.id! })}
         leaveClub={() => goBack({ type: 'home' })}
         openClub={(id) => navigate({ type: 'club', id })}
+        editNetwork={(id) => navigate({ type: 'network-profile', id })}
         workspaceMemory={workspaceMemory ?? localWorkspaceMemory.current}
         reportDirty={reportDirty}
         reportPending={reportSectionPending}
@@ -695,7 +707,8 @@ function ClientWorkspace({
         credential={credential}
         id={screen.id}
         home={(clientId) =>
-          goBack(clientId ? directParent(screen.id, 'settings') : { type: 'home' })
+          goBack(clientId ? window.history.state?.clientTrail?.at(-1) === screenKey({ type: 'club', id: screen.id })
+            ? { type: 'club', id: screen.id } : directParent(screen.id, 'settings') : { type: 'home' })
         }
         reportDirty={reportDirty}
         reportPending={reportSectionPending}
@@ -1080,6 +1093,11 @@ function ClientSpace({
       <RemoteState {...remote} />
       {remote.data && (
         <>
+          {remote.data.businessOwner && remote.data.nameVersion && remote.data.id === id && (
+            <button className="ob-button" onClick={() => navigate({ type: 'network-profile', id })}>
+              Изменить название сети
+            </button>
+          )}
           {remote.data.businessOwnerRequired &&
             !remote.data.businessOwner &&
             remote.data.permissions.includes('client.application.manage') && (

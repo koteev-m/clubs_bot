@@ -78,6 +78,18 @@ describe('connected onboarding screens', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps the network draft when a different resource with the same numeric club ID disappears', async () => {
+    window.history.replaceState({}, '', '/app?mode=client&screen=network-profile&resource=20');
+    const network = { id: '20', name: 'Линия', businessOwner: true, nameVersion: '1' };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(network));
+    const space = { ...network, clubs: [{ id: '20', name: 'Зал' }] };
+    const view = render(<ClientAccess initialToken={null} initialClients={[space]} />);
+    fireEvent.change(await screen.findByLabelText('Название сети'), { target: { value: 'Новая сеть' } });
+    view.rerender(<ClientAccess initialToken={null} initialClients={[{ ...space, clubs: [] }]} />);
+    expect(screen.getByDisplayValue('Новая сеть')).toBeTruthy();
+    expect(screen.queryByText('Доступ к клубу утрачен')).toBeNull();
+  });
+
   it('preview only resolves, explicit claim shows a human code and never grants itself', async () => {
     const claimed: Invitation = {
       ...invitation,

@@ -7,6 +7,30 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.ZoneId
 
+// Editing public text must not grant the separate media or timezone operations of WRITE_PROFILE.
+internal fun OnboardingSession.requireProfileEdit(
+    clubId: Long,
+    body: JsonObject,
+): Long {
+    val clientId = requireClubGrant(clubId)
+    if (!hasClubGrant(clientId, clubId, WRITE_PROFILE)) {
+        if (businessOwnerRef(clientId, clubId) == null || "timezone" in body) fail("not_found")
+        if ("name" !in body && "description" !in body) fail("validation_error")
+    }
+    return clientId
+}
+
+internal fun profileActions(
+    permissions: List<String>,
+    role: String?,
+) = strings(
+    when {
+        WRITE_PROFILE in permissions -> listOf("update")
+        role == "BUSINESS_OWNER" -> listOf("update_text")
+        else -> emptyList()
+    },
+)
+
 /** Client lock is shared with application transitions and membership/grant revocation. */
 internal class ClubOnboardingOperations(
     private val session: OnboardingSession,
@@ -128,7 +152,7 @@ internal class ClubOnboardingOperations(
                 approvedSnapshot(application)
             }
         val permissions = session.profilePermissions(clientId, clubId)
-        val canWrite = WRITE_PROFILE in permissions
+        val role = session.businessRole(clientId, clubId)
         return buildJsonObject {
             put("id", clubId.toString())
             put("clientId", association.getValue("client_id"))
@@ -142,7 +166,7 @@ internal class ClubOnboardingOperations(
             put("permissions", strings(permissions))
             val guestProgram = session.guestProgramCapabilities(clientId, clubId)
             if (guestProgram.isNotEmpty()) put("guestProgramPermissions", strings(guestProgram.sorted()))
-            session.businessRole(clientId, clubId)?.let { put("businessRole", it) }
+            role?.let { put("businessRole", it) }
             val assignedRoles = session.managerRoleCodes(clientId, clubId)
             if ("PROMOTER" in assignedRoles) put("promoterAssigned", true)
             if ("ENTRANCE_MANAGER" in assignedRoles) put("entranceAssigned", true)
@@ -153,7 +177,7 @@ internal class ClubOnboardingOperations(
                         session.canPreviewClub(clientId, clubId, it)
                     } == true,
             )
-            put("availableActions", strings(if (canWrite) listOf("update") else emptyList()))
+            put("availableActions", profileActions(permissions, role))
         }
     }
 
@@ -164,7 +188,7 @@ internal class ClubOnboardingOperations(
         val direct = DirectClubOperations(session)
         if (direct.exists(clubId)) return direct.update(clubId, body)
         body.only(listOf("expectedVersion", "name", "description", "timezone"))
-        val clientId = session.requireClubGrant(clubId, WRITE_PROFILE)
+        val clientId = session.requireProfileEdit(clubId, body)
         val association = profileMetadata(clientId, clubId, lock = true)
         if (body.id("expectedVersion") != association.long("profile_version")) fail("version_conflict")
         val club = sql.row("SELECT name,description,timezone FROM clubs WHERE id=?", clubId) ?: fail("not_found")
@@ -173,14 +197,23 @@ internal class ClubOnboardingOperations(
                 mapOf(
                     "name" to JsonPrimitive(club.getValue("name")),
                     "description" to JsonPrimitive(club["description"].orEmpty()),
-                    "timezone" to JsonPrimitive(club.getValue("timezone")),
                 ) + body,
             )
         val name = merged.text("name", NAME_LIMIT, required = true)
         val description = merged.text("description", DESCRIPTION_LIMIT)
-        val timezone = merged.text("timezone", TIMEZONE_LIMIT, required = true)
-        if (timezone !in ZoneId.getAvailableZoneIds()) fail("validation_error")
-        sql.update("UPDATE clubs SET name=?,description=?,timezone=? WHERE id=?", name, description, timezone, clubId)
+        if ("timezone" in body) {
+            val timezone = body.text("timezone", TIMEZONE_LIMIT, required = true)
+            if (timezone !in ZoneId.getAvailableZoneIds()) fail("validation_error")
+            sql.update(
+                "UPDATE clubs SET name=?,description=?,timezone=? WHERE id=?",
+                name,
+                description,
+                timezone,
+                clubId,
+            )
+        } else {
+            sql.update("UPDATE clubs SET name=?,description=? WHERE id=?", name, description, clubId)
+        }
         val hasApplication = association["application_id"] != null
         val metadataTable = if (hasApplication) "client_club_onboarding" else "client_business_clubs"
         sql.update(
@@ -194,7 +227,7 @@ internal class ClubOnboardingOperations(
             clubId,
             association.long("profile_version") + 1,
         )
-        return result(clubId, "club_profile", get(clubId, write = true))
+        return result(clubId, "club_profile", get(clubId))
     }
 
     fun replayCreate(clubId: Long): JsonObject {

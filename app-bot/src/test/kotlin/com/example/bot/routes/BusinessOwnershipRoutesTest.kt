@@ -88,7 +88,7 @@ open class BusinessOwnershipRoutesTest : ClientOnboardingRoutesTestBase(legacyCl
                     "$C/clubs/$club/profile",
                     RECIPIENT,
                     JsonObject(
-                        version(profile) + ("name" to JsonPrimitive("Denied")),
+                        version(profile) + ("timezone" to JsonPrimitive("UTC")),
                     ),
                     HttpMethod.Patch,
                 ).assertClientError(HttpStatusCode.NotFound, "not_found")
@@ -252,7 +252,7 @@ open class BusinessOwnershipRoutesTest : ClientOnboardingRoutesTestBase(legacyCl
         }
 
     @Test
-    fun `manual attachment opens saved club data and only an appointed manager updates its profile`() =
+    fun `manual attachment allows owner text and manager profile updates without changing ownership`() =
         database { source ->
             withApp(source) {
                 val clientId = enroll()
@@ -264,7 +264,7 @@ open class BusinessOwnershipRoutesTest : ClientOnboardingRoutesTestBase(legacyCl
                 val metadata = "SELECT profile_version FROM client_business_clubs WHERE club_id=$clubId"
                 source.execute(
                     "INSERT INTO clubs(id,name,description,timezone,is_active) " +
-                        "VALUES ($clubId,'Historic club','Saved description','Europe/Paris',FALSE)," +
+                        "VALUES ($clubId,'Historic club','Saved description','+03:00',FALSE)," +
                         "(64002,'Public club','','UTC',TRUE)",
                 )
                 source.execute("INSERT INTO client_clubs(client_id,club_id) VALUES ($clientId,$clubId)")
@@ -278,14 +278,19 @@ open class BusinessOwnershipRoutesTest : ClientOnboardingRoutesTestBase(legacyCl
                 val ownerView = ok(profile, RECIPIENT)
                 assertEquals("Historic club", ownerView.string("name"))
                 assertEquals("Saved description", ownerView.string("description"))
-                assertEquals("Europe/Paris", ownerView.string("timezone"))
+                assertEquals("+03:00", ownerView.string("timezone"))
                 assertEquals("1", ownerView.string("version"))
                 assertEquals(kotlinx.serialization.json.JsonNull, ownerView["savedAt"])
                 for (key in listOf("city", "address", "countryCode", "unit")) assertEquals("", ownerView.string(key))
                 assertEquals(JsonPrimitive(false), ownerView["canPreviewBooking"])
-                assertTrue(ownerView.getValue("availableActions").jsonArray.isEmpty())
+                assertEquals(
+                    listOf(JsonPrimitive("update_text")),
+                    ownerView.getValue("availableActions").jsonArray.toList(),
+                )
                 val patch = obj("expectedVersion" to "1", "name" to "Updated historic club")
-                assertEquals(HttpStatusCode.NotFound, requestAs(profile, RECIPIENT, patch, HttpMethod.Patch).status)
+                val text = obj("expectedVersion" to "1", "description" to "Owner description")
+                assertEquals("2", ok(profile, RECIPIENT, text, HttpMethod.Patch).string("version"))
+                assertEquals(HttpStatusCode.Conflict, requestAs(profile, RECIPIENT, patch, HttpMethod.Patch).status)
                 assertEquals(HttpStatusCode.NotFound, requestAs(profile, FOREIGN).status)
                 assertEquals(HttpStatusCode.NotFound, requestAs("$C/clubs/64002/profile", RECIPIENT).status)
 
@@ -310,20 +315,21 @@ open class BusinessOwnershipRoutesTest : ClientOnboardingRoutesTestBase(legacyCl
                     )
                 assertEquals("accepted", accepted.string("status"))
                 assertEquals(kotlinx.serialization.json.JsonNull, accepted["verificationCode"])
-                val saved = ok(profile, FOREIGN, patch, HttpMethod.Patch, key = "historic-profile")
+                val changes = obj("expectedVersion" to "2", "name" to "Updated historic club")
+                val saved = ok(profile, FOREIGN, changes, HttpMethod.Patch, key = "historic-profile")
                 assertEquals("Updated historic club", saved.string("name"))
-                assertEquals("Saved description", saved.string("description"))
-                assertEquals("Europe/Paris", saved.string("timezone"))
-                assertEquals("2", saved.string("version"))
+                assertEquals("Owner description", saved.string("description"))
+                assertEquals("+03:00", saved.string("timezone"))
+                assertEquals("3", saved.string("version"))
                 Instant.parse(saved.string("savedAt"))
-                assertEquals(saved, ok(profile, FOREIGN, patch, HttpMethod.Patch, key = "historic-profile"))
+                assertEquals(saved, ok(profile, FOREIGN, changes, HttpMethod.Patch, key = "historic-profile"))
                 requestAs(
                     profile,
                     FOREIGN,
-                    patch,
+                    changes,
                     HttpMethod.Patch,
                 ).assertClientError(HttpStatusCode.Conflict, "version_conflict")
-                assertEquals("2", source.scalar(metadata))
+                assertEquals("3", source.scalar(metadata))
                 assertEquals(saved["savedAt"], ok(profile, RECIPIENT)["savedAt"])
                 assertEquals(
                     "0",

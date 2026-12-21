@@ -250,7 +250,9 @@ internal class JdbcRoleAssignmentFoundation(
         clientId: Long,
         clubId: Long,
     ) {
-        val client = sql.row("SELECT * FROM clients WHERE id=? FOR UPDATE", clientId) ?: fail("not_found")
+        val client =
+            sql.row("SELECT is_active,archived_at FROM clients WHERE id=? FOR UPDATE", clientId)
+                ?: fail("not_found")
         if (!client.active() || client["archived_at"] != null) fail("not_found")
         sql.row("SELECT club_id FROM client_clubs WHERE client_id=? AND club_id=?", clientId, clubId)
             ?: fail("not_found")

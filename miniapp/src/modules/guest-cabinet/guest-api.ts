@@ -5,6 +5,7 @@ export const guestRoot = '/api/guest-cabinet';
 export const supportRoot = '/api/guest-club-support';
 
 export interface GuestDirectory {
+  networkName?: string;
   clubs: { id: string; name: string; address: string | null }[];
   canBrowseCatalogue?: boolean;
   managedClubId?: string;

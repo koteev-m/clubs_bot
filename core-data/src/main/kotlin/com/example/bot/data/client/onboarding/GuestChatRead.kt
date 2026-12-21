@@ -75,8 +75,12 @@ internal fun OnboardingSql.publishedGuestClubs(
     val client = network ?: publication.clientId
     val filter = if (client == null) "" else " AND w.client_id=?"
     val arguments = if (client == null) ids else ids + client
+    // An onboarding label can be internal. Only an owner save makes it a guest network name.
+    val networkName =
+        if (network == null) "" else "CASE WHEN a.display_name_version>1 THEN a.display_name END AS network_name,"
     return rowsWithArguments(
-        "SELECT c.id,c.name,c.timezone,w.client_id,p.city,p.address,p.unit FROM clubs c " +
+        "SELECT c.id,c.name,c.timezone,w.client_id,$networkName" +
+            "p.city,p.address,p.unit FROM clubs c " +
             "JOIN client_working_clubs w ON w.club_id=c.id " +
             "JOIN clients a ON a.id=w.client_id " +
             "LEFT JOIN client_direct_club_profiles p ON p.club_id=c.id " +

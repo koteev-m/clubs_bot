@@ -162,7 +162,6 @@ describe('private club onboarding B', () => {
     expect(JSON.parse(String(saved[1]?.body))).toEqual({
       name: 'Saved synthetic club',
       description: 'Synthetic description',
-      timezone: profile.timezone,
       expectedVersion: '1',
     });
     expect(
@@ -266,7 +265,6 @@ describe('private club onboarding B', () => {
       expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
         name: 'Новое название',
         description: '',
-        timezone,
         expectedVersion: '1',
       });
       expect(
@@ -470,10 +468,9 @@ describe('private club onboarding B', () => {
     const patch = fetch.mock.calls.find(
       ([, options]) => options?.method === 'PATCH',
     );
-    expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
       expectedVersion: '2',
       name: changed.name,
-      timezone: changed.timezone,
       description: 'My description',
     });
   });

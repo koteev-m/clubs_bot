@@ -296,7 +296,7 @@ class JdbcClientOnboardingRepository(
                                 if (existing["request_hash"] != requestHash) fail("idempotency_conflict")
                                 ClubManagers(session).accessReceipt(required(resourceId), body)
                             } else {
-                                val current = replay(session, existing, ownerOperation)
+                                val current = replay(session, existing, ownerOperation, body)
                                 if (existing["request_hash"] != requestHash) fail("idempotency_conflict")
                                 current
                             }
@@ -446,6 +446,7 @@ class JdbcClientOnboardingRepository(
                     body,
                     operation == OnboardingMutation.BUSINESS_CLUB_CONFIRM,
                 )
+            OnboardingMutation.CLIENT_PROFILE_UPDATE -> NetworkProfile(session).update(required(resourceId), body)
             OnboardingMutation.CLIENT_LIMIT_UPDATE -> ClientLimitOperations(session).update(required(resourceId), body)
             OnboardingMutation.CLIENT_ARCHIVE, OnboardingMutation.CLIENT_RESTORE ->
                 ClientLifecycleOperations(session).change(required(resourceId), operation, body)
@@ -520,16 +521,22 @@ class JdbcClientOnboardingRepository(
         session: OnboardingSession,
         command: DbRow,
         platform: Boolean,
+        body: JsonObject,
     ): JsonObject {
         // Re-read under current authority; a lost response cannot restore access or leak a stored secret.
         session.client(command.long("client_id"), lock = true)
         return when (command["result_type"]) {
             "invitation" -> InvitationOperations(session).get(command.long("result_id"), platform)
             "application" -> ApplicationOperations(session).get(command.long("result_id"), platform)
+            "client_profile" -> NetworkProfile(session).read(command.long("client_id"))
             "client_limit", "client_lifecycle" -> ClientAccessOperations(session).get(command.long("client_id"))
             "member" -> ClientAccessOperations(session).memberView(command.long("client_id"), command.long("result_id"))
             "club_create" -> ClubOnboardingOperations(session).replayCreate(command.long("result_id"))
-            "club_profile" -> ClubOnboardingOperations(session).get(command.long("result_id"), write = true)
+            "club_profile" -> {
+                val clubId = command.long("result_id")
+                if (session.requireProfileEdit(clubId, body) != command.long("client_id")) fail("not_found")
+                ClubOnboardingOperations(session).get(clubId)
+            }
             "club_booking_rules" -> ClubBookingRulesOperations(session).get(command.long("result_id"), write = true)
             "club_calendar", "club_night_formation" ->
                 ClubCalendarOperations(session).receipt(

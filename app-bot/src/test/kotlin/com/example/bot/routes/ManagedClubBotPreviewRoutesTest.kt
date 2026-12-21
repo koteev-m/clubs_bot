@@ -22,6 +22,7 @@ import com.example.bot.webapp.WebAppInitDataTestHelper
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
@@ -125,11 +126,19 @@ open class ManagedClubBotPreviewRoutesTest : ManagedClubBotPreviewFixture() {
                     setOf(first.club, second.club),
                     primary["clubs"]!!.jsonArray.map { it.jsonObject.string("id") }.toSet(),
                 )
+                ok(
+                    "$C/clubs/${first.club}/profile",
+                    RECIPIENT,
+                    obj("name" to "Новый клуб", "description" to "О клубе", "expectedVersion" to "1"),
+                    HttpMethod.Patch,
+                )
                 val response = client.get(a.path) { header("X-Telegram-Init-Data", fixtureInitData(FIRST_BOT)) }
                 assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
                 assertEquals("no-store", response.headers["Cache-Control"])
                 val view = Json.parseToJsonElement(response.bodyAsText()).jsonObject
                 assertEquals(first.club, view.string("clubId"))
+                assertEquals("Новый клуб", view.string("clubName"))
+                assertEquals("О клубе", view.string("clubDescription"))
                 assertEquals(
                     booking,
                     view["bookings"]!!

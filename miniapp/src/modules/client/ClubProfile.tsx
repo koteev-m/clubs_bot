@@ -198,10 +198,14 @@ function ClubProfileEditor({
     reload();
     return true;
   };
+  const textOnly =
+    profile?.businessRole === 'BUSINESS_OWNER' &&
+    profile.availableActions.includes('update_text');
   const canWrite = Boolean(
     profile?.permissions.includes('client.club.read') &&
-      profile.permissions.includes('client.club.profile.write') &&
-      profile.availableActions.includes('update'),
+      (textOnly ||
+        (profile.permissions.includes('client.club.profile.write') &&
+          profile.availableActions.includes('update'))),
   );
   const editedFields = draft
     ? editableFields.filter(
@@ -254,7 +258,7 @@ function ClubProfileEditor({
       subtitle="Профиль заведения"
       back={back}
       backDisabled={navigationBlocked}
-      backLabel={denied ? 'Мои заведения' : 'Настройки клуба'}
+      backLabel={denied ? 'Мои заведения' : textOnly ? 'Назад' : 'Настройки клуба'}
     >
       <RemoteState {...remote} />
       {denied && !remote.error && (
@@ -274,33 +278,10 @@ function ClubProfileEditor({
             <span>
               Организация: <strong>{profile.clientName}</strong>
             </span>
-            <span className="po-context-badge">Сохранённый профиль</span>
+            <span className="po-context-badge">{dirty ? 'Есть изменения' : 'Сохранённый профиль'}</span>
           </div>
-          <section className="po-card ob-card">
-            <h2>Сохранённое заведение</h2>
-            <dl className="po-details">
-              {[
-                ['Страна', countryName(profile.countryCode)],
-                ['Город', location?.city],
-                ...(location?.region ? [['Регион', location.region]] : []),
-                ['Адрес', profile.address],
-                ...(profile.unit.trim() ? [['Помещение', profile.unit]] : []),
-                ['Часовой пояс (сейчас)', timezoneLabel(profile.timezone)],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{value || '—'}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="po-muted">
-              При создании заведения часовой пояс определяется по выбранному
-              городу. Если местоположение или часовой пояс указаны неверно,
-              обратитесь к владельцу платформы.
-            </p>
-          </section>
           <h2 tabIndex={-1} ref={profileFields}>
-            Настройки профиля
+            Название и описание клуба
           </h2>
           <form
             noValidate
@@ -323,7 +304,6 @@ function ClubProfileEditor({
                 path,
                 {
                   ...fields,
-                  timezone: draft.base.timezone,
                   expectedVersion: draft.base.version,
                 },
                 (result) => accept(result, epoch),
@@ -352,8 +332,7 @@ function ClubProfileEditor({
                 />
               </Field>
               <p className="po-muted">
-                Это название в списке «Мои клубы». Название организации не
-                изменится.
+                Название и описание видны гостям опубликованного клуба. Название сети и ссылки не изменятся.
               </p>
               <Field label="Описание клуба">
                 <textarea
@@ -376,7 +355,7 @@ function ClubProfileEditor({
                 {validationError}
               </p>
             )}
-            {profile.savedAt && (
+            {!dirty && profile.savedAt && (
               <p className="po-muted">
                 Последнее успешное сохранение:{' '}
                 <time dateTime={profile.savedAt}>
@@ -400,6 +379,18 @@ function ClubProfileEditor({
               </button>
             )}
           </form>
+          {(!dirty || !command.success) && (
+            <CommandState
+              command={{
+                ...command,
+                retry: () => {
+                  const epoch = authority.current.epoch;
+                  command.retryWith((result) => accept(result, epoch));
+                },
+              }}
+              refresh={command.unknown ? undefined : refresh}
+            />
+          )}
           {conflict && (
             <section className="po-notice" role="status">
               <p>
@@ -435,19 +426,30 @@ function ClubProfileEditor({
                 Финансовые настройки
               </button>
             )}
+          <section className="po-card ob-card">
+            <h2>Сохранённое заведение</h2>
+            <dl className="po-details">
+              {[
+                ['Страна', countryName(profile.countryCode)],
+                ['Город', location?.city],
+                ...(location?.region ? [['Регион', location.region]] : []),
+                ['Адрес', profile.address],
+                ...(profile.unit.trim() ? [['Помещение', profile.unit]] : []),
+                ['Часовой пояс (сейчас)', timezoneLabel(profile.timezone)],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value || '—'}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="po-muted">
+              При создании заведения часовой пояс определяется по выбранному
+              городу. Если местоположение или часовой пояс указаны неверно,
+              обратитесь к владельцу платформы.
+            </p>
+          </section>
         </>
-      )}
-      {!denied && (
-        <CommandState
-          command={{
-            ...command,
-            retry: () => {
-              const epoch = authority.current.epoch;
-              command.retryWith((result) => accept(result, epoch));
-            },
-          }}
-          refresh={command.unknown ? undefined : refresh}
-        />
       )}
     </Shell>
   );

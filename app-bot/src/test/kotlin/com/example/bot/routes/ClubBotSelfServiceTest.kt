@@ -4,8 +4,10 @@ import com.example.bot.data.client.ClientAudience
 import com.example.bot.data.client.onboarding.ClubBotRelease
 import com.example.bot.data.client.onboarding.ClubBotStore
 import com.example.bot.data.client.onboarding.GuestPublication
+import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingFailure
+import com.example.bot.data.client.onboarding.OnboardingMutation
 import com.example.bot.plugins.TrustedBotConnection
 import com.example.bot.plugins.installClientContextAuth
 import com.example.bot.plugins.installJsonErrorPages
@@ -316,6 +318,21 @@ internal open class ClubBotSelfServiceTest : ClubBotSelfServiceFixture() {
             assertEquals("false", read().string("visited"))
             val home = "$api?club=${test.club}"
             assertEquals(HttpStatusCode.OK, guest(user, home).status)
+            JdbcClientOnboardingRepository(db, OWNER, clock).mutate(
+                owner(),
+                OnboardingMutation.CLUB_PROFILE_UPDATE,
+                test.club.toLong(),
+                obj("name" to "Зал", "description" to "Танцы", "expectedVersion" to "1"),
+                UUID.randomUUID().toString(),
+            )
+            val refreshed = guest(user, home)
+            assertEquals(HttpStatusCode.OK, refreshed.status)
+            val venue =
+                kotlinx.serialization.json.Json
+                    .parseToJsonElement(refreshed.bodyAsText())
+                    .jsonObject
+            assertEquals("Зал", venue.string("name"))
+            assertEquals("Танцы", venue.string("description"))
             assertEquals("false", read().string("visited"))
             assertEquals(
                 HttpStatusCode.OK,

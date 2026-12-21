@@ -72,7 +72,6 @@ test('mobile profile preserves timezone, refreshes the club name on Back and kee
           ...stored,
           name: body.name,
           description: body.description,
-          timezone: body.timezone,
           version: '2',
         };
       }
@@ -137,7 +136,7 @@ test('mobile profile preserves timezone, refreshes the club name on Back and kee
   await page.getByRole('button', { name: 'Назад к клубу' }).click();
   const openProfile = async () => {
     await page.getByRole('button', { name: 'Перейти к настройкам' }).click();
-    await page.getByRole('button', { name: /^Профиль Название/ }).click();
+    await page.getByRole('button', { name: 'Профиль клуба', exact: true }).click();
   };
   await openProfile();
   await expect(page.getByText('Организация: Микс')).toBeVisible();
@@ -150,11 +149,11 @@ test('mobile profile preserves timezone, refreshes the club name on Back and kee
   await page.getByLabel('Отображаемое название заведения').fill('Микс клуб');
   await page.getByRole('button', { name: 'Сохранить профиль' }).click();
   await expect(page.getByText('Сохранено', { exact: true })).toBeVisible();
+  await expect(page.getByText(/UTC\+03:00/)).toBeVisible();
   expect(patches).toEqual([
     {
       name: 'Микс клуб',
       description: '',
-      timezone: 'Europe/Moscow',
       expectedVersion: '1',
     },
   ]);
@@ -171,6 +170,7 @@ test('mobile profile preserves timezone, refreshes the club name on Back and kee
     ).toBe(true);
   }
   await page.getByRole('button', { name: 'Настройки клуба', exact: true }).click();
+  await page.getByLabel('Меню управления').click();
   await page.getByRole('button', { name: 'Назад к клубу' }).click();
   await page.getByRole('button', { name: 'Организация и другие заведения', exact: true }).click();
   await expect(page).toHaveURL(/screen=client-space&resource=20/);
@@ -205,7 +205,8 @@ test('mobile profile preserves timezone, refreshes the club name on Back and kee
   );
   await page.getByLabel('Описание клуба').fill('');
   await nativeBack();
-  await expect(page.getByRole('heading', { name: 'Настройки клуба', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Управление клубом', exact: true })).toBeVisible();
+  await page.getByLabel('Меню управления').click();
   await page.getByRole('button', { name: 'Назад к клубу' }).click();
   await page.getByRole('button', { name: 'Организация и другие заведения' }).click();
   await expect(page.getByRole('button', { name: /Микс клуб/ })).toBeVisible();
@@ -322,7 +323,7 @@ test('direct creation keeps its pending intent through Back Forward, opens saved
   await page.getByRole('button', { name: /Synthetic Venue/ }).click();
   await expect(page).toHaveURL(/screen=club&resource=100/);
   await page.getByRole('button', { name: 'Сохранённые настройки' }).click();
-  await page.getByRole('button', { name: /^Профиль Название/ }).click();
+  await page.getByRole('button', { name: 'Профиль клуба', exact: true }).click();
   await expect(page.getByText('Synthetic Street 1', { exact: true })).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath('simplified-private-club.png'),
