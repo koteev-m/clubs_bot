@@ -59,6 +59,9 @@ class GuestCabinetRepository(
                 if (clubs.singleOrNull()?.long("id") != bound) fail("not_found")
                 put("managedClubId", bound.toString())
             }
+            if (network != null && bound == null && clubs.isNotEmpty()) {
+                clubs.first()["network_name"]?.let { put("networkName", it) }
+            }
             put("canBrowseCatalogue", bound == null && publication.clientId == null)
             put(
                 "clubs",

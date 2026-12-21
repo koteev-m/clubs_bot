@@ -39,6 +39,8 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 
+internal const val CLIENT_ROW_LOCK = "SELECT $CLIENT_COLUMNS FROM clients WHERE id=\$1 FOR UPDATE"
+
 /** Calendar, linking and the original booking concurrency probes. */
 @Timeout(30)
 internal class NightLockConcurrencyPostgresIT : NightLockPostgresFixture() {
@@ -132,7 +134,7 @@ internal class NightLockConcurrencyPostgresIT : NightLockPostgresFixture() {
             val first = async { link(linker, EDITOR, request, LINK_KEY) }
             val linkPid = control.awaitBlocked(LINKER, control.pid())
             val edit = async { rejects("version_conflict") { edit(original, closed(), "stale-calendar") } }
-            val calendarPid = control.awaitBlocked(CALENDAR, linkPid, queryPrefix = "SELECT * FROM clients")
+            val calendarPid = control.awaitBlocked(CALENDAR, linkPid, queryPrefix = CLIENT_ROW_LOCK)
             assertNotEquals(calendarPid, linkPid)
             control.release(Gate.LINK)
             val ignoredResponse = first.await()
@@ -154,7 +156,7 @@ internal class NightLockConcurrencyPostgresIT : NightLockPostgresFixture() {
             val edit = async { edit(original, open("2026-11-06"), "edit-another-night") }
             val calendarPid = control.awaitBlocked(CALENDAR, control.pid())
             val link = async { rejects("version_conflict") { link(linker, EDITOR, linkBody(original), LINK_KEY) } }
-            val linkPid = control.awaitBlocked(LINKER, calendarPid, queryPrefix = "SELECT * FROM clients")
+            val linkPid = control.awaitBlocked(LINKER, calendarPid, queryPrefix = CLIENT_ROW_LOCK)
             assertNotEquals(calendarPid, linkPid)
             control.release(Gate.RULE)
             val fresh = edit.await()
@@ -175,7 +177,7 @@ internal class NightLockConcurrencyPostgresIT : NightLockPostgresFixture() {
                 async {
                     rejects("version_conflict") { link(calendar, OWNER, linkBody(original), "second-link") }
                 }
-            val otherPid = control.awaitBlocked(CALENDAR, linkPid, queryPrefix = "SELECT * FROM clients")
+            val otherPid = control.awaitBlocked(CALENDAR, linkPid, queryPrefix = CLIENT_ROW_LOCK)
             assertNotEquals(otherPid, linkPid)
             control.release(Gate.LINK)
             first.await()
@@ -259,7 +261,7 @@ internal class NightLockConcurrencyPostgresIT : NightLockPostgresFixture() {
             val edit = async { edit(current, open("2026-11-06"), "advance-calendar") }
             val calendarPid = control.awaitBlocked(CALENDAR, control.pid())
             val follower = async { operate() }
-            val bookingPid = control.awaitBlocked(BOOKING, calendarPid, queryPrefix = "SELECT * FROM clients")
+            val bookingPid = control.awaitBlocked(BOOKING, calendarPid, queryPrefix = CLIENT_ROW_LOCK)
             assertNotEquals(calendarPid, bookingPid)
             control.release(Gate.RULE)
             val updated = edit.await()
@@ -278,7 +280,7 @@ internal class NightLockConcurrencyPostgresIT : NightLockPostgresFixture() {
             val bookingPid = control.awaitBlocked(BOOKING, control.pid())
             control.assertSlotLock(bookingPid)
             val edit = async { rejects("calendar_night_dependencies") { edit(current, closed(), "close-linked") } }
-            val calendarPid = control.awaitBlocked(CALENDAR, bookingPid, queryPrefix = "SELECT * FROM clients")
+            val calendarPid = control.awaitBlocked(CALENDAR, bookingPid, queryPrefix = CLIENT_ROW_LOCK)
             assertNotEquals(bookingPid, calendarPid)
             control.release(if (confirm) Gate.BOOKING else Gate.HOLD)
             when (val result = first.await().success()) {

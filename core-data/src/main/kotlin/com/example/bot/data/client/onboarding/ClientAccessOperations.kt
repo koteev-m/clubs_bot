@@ -28,7 +28,7 @@ internal class ClientAccessOperations(
             }
         val clients =
             sql.rows(
-                "SELECT * FROM clients WHERE id>?" + filter + " ORDER BY id LIMIT ?",
+                "SELECT $CLIENT_COLUMNS FROM clients WHERE id>?" + filter + " ORDER BY id LIMIT ?",
                 cursor(body),
                 limit + 1,
             )
@@ -144,13 +144,15 @@ internal class ClientAccessOperations(
         val canCreate = if (businessRequired) owner else permission != null
         val showLimit = owner || (!businessRequired && !target)
         val visible = clubs(clientId, subject, needsFreshIdentity)
+        val client = session.client(clientId, includeNameVersion = owner)
         return buildJsonObject {
             put("id", clientId.toString())
-            put("name", session.client(clientId).getValue("display_name"))
+            put("name", client.getValue("display_name"))
             put("permissions", JsonArray(if (permission == null) emptyList() else listOf(JsonPrimitive(MANAGE))))
             put("clubs", JsonArray(visible))
             put("businessOwnerRequired", businessRequired)
             put("businessOwner", owner)
+            if (owner) put("nameVersion", client.getValue("display_name_version"))
             put("canCreate", canCreate)
             put("showClubLimit", showLimit)
             if (showLimit) ClientLimitOperations(session).view(clientId).forEach { (key, value) -> put(key, value) }

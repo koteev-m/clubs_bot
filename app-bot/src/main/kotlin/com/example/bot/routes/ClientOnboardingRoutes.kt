@@ -166,6 +166,7 @@ private fun Route.clientInvitationEndpoints(api: OnboardingHttp) {
 }
 
 private fun Route.clientApplicationEndpoints(api: OnboardingHttp) {
+    patch("/clients/{id}/profile") { api.mutate(call, OnboardingMutation.CLIENT_PROFILE_UPDATE, "id") }
     post("/clients/{id}/clubs") { api.mutate(call, OnboardingMutation.CLUB_CREATE, "id") }
     post("/clients/{id}/applications") { api.mutate(call, OnboardingMutation.APPLICATION_CREATE, "id") }
     post("/clients/{id}/applications/search") {

@@ -1,3 +1,4 @@
+import { Network, Store } from 'lucide-react';
 import { PromoterCabinet, PROMOTER_BOOKING_PERMISSION } from './PromoterCabinet';
 import { EntranceCabinet } from './EntranceCabinet';
 import { ClubGuestProgramStaff } from './ClubGuestProgramStaff';
@@ -63,6 +64,7 @@ type Props = {
   back: (clientId?: string) => void;
   leaveClub?: () => void;
   openClub?: (id: string) => void;
+  editNetwork?: (id: string) => void;
   workspaceMemory?: Map<string, WorkspaceLocation>;
   open: (section: Section) => void;
   reportDirty: (value: boolean) => void;
@@ -257,10 +259,10 @@ function Settings({
     {
       key: 'profile',
       title: 'Профиль',
-      hint: 'Название, описание и часовой пояс',
+      hint: 'Название и описание клуба',
       write:
-        can('profile.write') &&
-        profile.availableActions?.includes('update') === true,
+        profile.availableActions?.includes('update_text') ||
+        (can('profile.write') && profile.availableActions?.includes('update') === true),
     },
     {
       key: 'calendar',
@@ -387,6 +389,7 @@ function Cabinet({
   back,
   leaveClub,
   openClub,
+  editNetwork,
   workspaceMemory,
   open,
   reportDirty,
@@ -742,6 +745,16 @@ function Cabinet({
           </div>
           {(mode === 'overview' || mode === 'choice') && (
             <>
+              {businessRole === 'BUSINESS_OWNER' && <div className="cm-actions cm-profile-links">
+                {profile.availableActions?.some(action => action === 'update_text' || action === 'update') &&
+                  <button className="ob-button" disabled={pending} onClick={callbacks.openProfile}>
+                    <Store size={18} aria-hidden="true" /> Название и описание клуба
+                  </button>}
+                {editNetwork && <button className="ob-button" disabled={pending}
+                  onClick={() => { if (canLeave()) editNetwork(profile.clientId); }}>
+                  <Network size={18} aria-hidden="true" /> Изменить название сети
+                </button>}
+              </div>}
               {taskEntry}
               {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
               {entranceEntry && <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}

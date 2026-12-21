@@ -111,7 +111,7 @@ internal class DirectClubOperations(
             sql.row("SELECT name,description,timezone,is_active FROM clubs WHERE id=?", clubId) ?: fail("not_found")
         val clientId = profile.long("client_id")
         val permissions = session.profilePermissions(clientId, clubId)
-        val canWrite = WRITE_PROFILE in permissions
+        val role = session.businessRole(clientId, clubId)
         return buildJsonObject {
             put("id", clubId.toString())
             put("clientId", profile.getValue("client_id"))
@@ -128,7 +128,7 @@ internal class DirectClubOperations(
             put("permissions", strings(permissions))
             val guestProgram = session.guestProgramCapabilities(clientId, clubId)
             if (guestProgram.isNotEmpty()) put("guestProgramPermissions", strings(guestProgram.sorted()))
-            session.businessRole(clientId, clubId)?.let { put("businessRole", it) }
+            role?.let { put("businessRole", it) }
             val assignedRoles = session.managerRoleCodes(clientId, clubId)
             if ("PROMOTER" in assignedRoles) put("promoterAssigned", true)
             if ("ENTRANCE_MANAGER" in assignedRoles) put("entranceAssigned", true)
@@ -136,7 +136,7 @@ internal class DirectClubOperations(
                 "canPreviewBooking",
                 !club.active() && session.canPreviewClub(clientId, clubId, profile.long("owner_user_id")),
             )
-            put("availableActions", strings(if (canWrite) listOf("update") else emptyList()))
+            put("availableActions", profileActions(permissions, role))
         }
     }
 
@@ -145,25 +145,36 @@ internal class DirectClubOperations(
         body: JsonObject,
     ): MutationResult {
         body.only(listOf("expectedVersion", "name", "description", "timezone"))
-        session.client(profile(clubId).long("client_id"), lock = true)
+        val clientId = session.requireProfileEdit(clubId, body)
         val profile = profile(clubId)
-        authorize(profile, write = true)
+        if (clientId != profile.long("client_id")) fail("not_found")
         if (body.id("expectedVersion") != profile.long("profile_version")) fail("version_conflict")
-        val club = get(clubId, write = true)
+        val club = get(clubId)
         val merged = JsonObject(club + body)
         val name = merged.text("name", NAME_LIMIT, required = true)
         val description = merged.text("description", DESCRIPTION_LIMIT)
-        val timezone = merged.text("timezone", TIMEZONE_LIMIT, required = true)
-        if (timezone !in ZoneId.getAvailableZoneIds()) fail("validation_error")
-        if (timezone != club.text("timezone", TIMEZONE_LIMIT, required = true) &&
-            sql.automaticWorkingClub(profile.long("client_id"), clubId)
-        ) {
-            check(sql.lockBookingAdmission(clubId))
-            if (sql.row("SELECT 1 AS present FROM club_operational_nights WHERE club_id=? LIMIT 1", clubId) != null) {
-                fail("calendar_timezone_locked")
+        if ("timezone" in body) {
+            val timezone = body.text("timezone", TIMEZONE_LIMIT, required = true)
+            if (timezone !in ZoneId.getAvailableZoneIds()) fail("validation_error")
+            if (timezone != club.text("timezone", TIMEZONE_LIMIT, required = true) &&
+                sql.automaticWorkingClub(profile.long("client_id"), clubId)
+            ) {
+                check(sql.lockBookingAdmission(clubId))
+                val query = "SELECT 1 AS present FROM club_operational_nights WHERE club_id=? LIMIT 1"
+                if (sql.row(query, clubId) != null) {
+                    fail("calendar_timezone_locked")
+                }
             }
+            sql.update(
+                "UPDATE clubs SET name=?,description=?,timezone=? WHERE id=?",
+                name,
+                description,
+                timezone,
+                clubId,
+            )
+        } else {
+            sql.update("UPDATE clubs SET name=?,description=? WHERE id=?", name, description, clubId)
         }
-        sql.update("UPDATE clubs SET name=?,description=?,timezone=? WHERE id=?", name, description, timezone, clubId)
         sql.update(
             "UPDATE client_direct_club_profiles SET profile_version=profile_version+1," +
                 "profile_saved_at=? WHERE club_id=?",
@@ -176,7 +187,7 @@ internal class DirectClubOperations(
             clubId,
             profile.long("profile_version") + 1,
         )
-        return MutationResult("club_profile", clubId, profile.long("client_id"), get(clubId, write = true))
+        return MutationResult("club_profile", clubId, profile.long("client_id"), get(clubId))
     }
 
     private fun fields(body: JsonObject): Map<String, String> {

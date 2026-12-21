@@ -55,7 +55,9 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
     main.push({ section: 'management-reports', title: 'Показатели', hint: 'Загрузка, посещаемость и финансы', icon: <BarChart3 /> });
   if (basicRead)
     main.push({ section: 'readiness', title: 'Проверка готовности', icon: <ClipboardList /> });
-  if (basicRead || can('profile.write')) settings.push({ section: 'profile', title: 'Профиль клуба', icon: <Store /> });
+  if (role === 'CLUB_MANAGER' && can('profile.write') && profile.availableActions?.includes('update'))
+    main.unshift({ section: 'profile', title: 'Название и описание клуба', hint: 'Профиль на гостевой витрине', icon: <Store /> });
+  else if (basicRead || can('profile.write')) settings.push({ section: 'profile', title: 'Профиль клуба', icon: <Store /> });
   if (can('layout.write') || basicRead) settings.push({ section: 'layout', title: 'Залы и схемы', icon: <Map /> });
   if (can('booking_rules.write') || basicRead) settings.push({ section: 'booking-rules', title: 'Правила бронирования', icon: <ClipboardList /> });
   const depositSettings = can('operations.deposit_categories.write');

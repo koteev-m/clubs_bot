@@ -36,6 +36,7 @@ internal fun OnboardingSql.managedGuest(
         put("clientId", request.client.toString())
         put("clubId", club.toString())
         put("clubName", clubRow["name"])
+        put("clubDescription", clubRow["description"].orEmpty())
         put("appearance", request.appearance)
         put("welcome", request.welcome)
         put("menu", menu)

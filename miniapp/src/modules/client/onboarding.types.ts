@@ -127,6 +127,7 @@ export interface ClientDetail extends ClientSummary {
   invitations: Invitation[];
 }
 export interface OnboardingContext extends ClientSummary {
+  nameVersion?: string;
   showClubLimit?: boolean;
   canCreate?: boolean;
   businessOwnerRequired?: boolean;

@@ -373,6 +373,10 @@ internal class OnboardingSql(
     }
 }
 
+// Keep the shape of prepared reads stable across the network-name migration.
+internal const val CLIENT_COLUMNS =
+    "id,display_name,is_active,created_at,updated_at,allowed_clubs,limit_version,archived_at,lifecycle_version"
+
 internal class OnboardingSession(
     val sql: OnboardingSql,
     val actor: OnboardingActor,
@@ -393,7 +397,12 @@ internal class OnboardingSession(
     fun client(
         id: Long,
         lock: Boolean = false,
-    ): DbRow = sql.row("SELECT * FROM clients WHERE id=?" + if (lock) " FOR UPDATE" else "", id) ?: fail("not_found")
+        includeNameVersion: Boolean = false,
+    ): DbRow {
+        val columns = if (includeNameVersion) "$CLIENT_COLUMNS,display_name_version" else CLIENT_COLUMNS
+        return sql.row("SELECT $columns FROM clients WHERE id=?" + if (lock) " FOR UPDATE" else "", id)
+            ?: fail("not_found")
+    }
 
     fun requireUnarchived(clientId: Long) {
         if (client(clientId)["archived_at"] != null) fail("not_found")

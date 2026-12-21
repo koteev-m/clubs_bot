@@ -266,6 +266,8 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, onManage, man
         </div>
         <h1>{managed || club ? 'Гостевой кабинет' : network ? 'Клубы сети' : 'Клубы'}</h1>
         {!managed && !club && !network && <p className="gc-muted">Night Concierge</p>}
+        {!managed && !club && network && directoryFresh && directory.network === network && !failure &&
+          directory.data.networkName && <p className="gc-muted">{directory.data.networkName}</p>}
       </header>
       {enabled && failure ? <><p role="alert">{failure}</p><button className="gc-link" onClick={() => retry((value) => value + 1)}>Повторить</button></>
         : !club && ready && clubs ? (clubs.length ? <section aria-label="Опубликованные клубы" className="gc-directory-list">

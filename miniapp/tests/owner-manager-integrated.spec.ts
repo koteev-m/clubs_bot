@@ -607,10 +607,11 @@ test('verified business owner assigns a network manager who assigns and revokes 
   await telegramTheme(issuer, 'dark');
   await shot(issuer, 'floor-palette-owner-dark.png');
   await issuer.getByRole('button', { name: 'Профиль клуба' }).click();
-  await expect(
-    issuer.getByRole('button', { name: 'Сохранить профиль' }),
-  ).toHaveCount(0);
-  await expect(issuer.getByLabel('Описание клуба')).toBeDisabled();
+  await expect(issuer.getByLabel('Описание клуба')).toBeEnabled();
+  await issuer.getByLabel('Описание клуба').fill('Описание владельца бизнеса');
+  await issuer.getByRole('button', { name: 'Сохранить профиль' }).click();
+  await expect(issuer.getByText('Сохранено', { exact: true })).toBeVisible();
+  expect((await api(request, owner, profileUrl)).description).toBe('Описание владельца бизнеса');
   const participate = async (
     sender: Page,
     participant: Page,
@@ -709,7 +710,7 @@ test('verified business owner assigns a network manager who assigns and revokes 
     ).toBe(404);
   }
   await manager.getByRole('button', { name: 'Управление клубом', exact: true }).click();
-  await manager.getByRole('button', { name: 'Профиль клуба' }).click({ timeout: 10_000 });
+  await manager.getByRole('button', { name: /Название и описание клуба/ }).click({ timeout: 10_000 });
   await manager
     .getByLabel('Описание клуба')
     .fill('Сохранено управляющим клуба');

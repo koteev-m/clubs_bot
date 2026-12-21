@@ -7,6 +7,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -33,6 +34,102 @@ private const val PLAN_PNG =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII="
 
 open class GuestCatalogueRoutesTest : GuestCabinetRoutesFixture() {
+    @Test
+    fun `owner renames network and club independently and readers keep the same links`() =
+        database { source ->
+            val fixture = prepare(source)
+            val foreign = prepare(source, customer = 998207, eventId = 8901)
+            val clientId = source.scalar("SELECT client_id FROM client_clubs WHERE club_id=${fixture.club}")
+            val root = "$C/clients/$clientId"
+            val profile = "$C/clubs/${fixture.club}/profile"
+            val network = "$root/profile"
+            val publication =
+                GuestPublication(setOf(fixture.club.toLong(), fixture.other.toLong(), foreign.club.toLong()))
+            val epoch = "SELECT target_mapping_epoch FROM clients WHERE id=$clientId"
+            val before = source.scalar(epoch)
+            withGuestApp(source, fixture, publication = publication) {
+                assertNull(ok("$ENTRY?network=$clientId", CABINET_GUEST)["networkName"])
+                val view = ok("$root/onboarding", RECIPIENT)
+                val change = obj("expectedVersion" to view.string("nameVersion"), "name" to "  Север  ")
+                val link = ok(profile, RECIPIENT).string("guestLink")
+                for (actor in listOf(SECOND_MANAGER, THIRD_MANAGER, OWNER, 998207L)) {
+                    assertEquals(HttpStatusCode.NotFound, requestAs(network, actor, change, HttpMethod.Patch).status)
+                }
+                val result = ok(network, RECIPIENT, change, HttpMethod.Patch, key = "network-name")
+                assertEquals("Север", result.string("name"))
+                assertEquals("2", result.string("nameVersion"))
+                assertEquals(result, ok(network, RECIPIENT, change, HttpMethod.Patch, key = "network-name"))
+                requestAs(network, RECIPIENT, change, HttpMethod.Patch)
+                    .assertClientError(HttpStatusCode.Conflict, "version_conflict")
+                val edit = obj("name" to "Спектр", "description" to "Танцы", "expectedVersion" to "1")
+                val otherClub = "$C/clubs/${foreign.club}/profile"
+                assertEquals(HttpStatusCode.NotFound, requestAs(otherClub, RECIPIENT, edit, HttpMethod.Patch).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs(profile, THIRD_MANAGER, edit, HttpMethod.Patch).status)
+                val first = ok(profile, RECIPIENT, edit, HttpMethod.Patch, key = "owner-text")
+                assertEquals(first, ok(profile, RECIPIENT, edit, HttpMethod.Patch, key = "owner-text"))
+                assertEquals("Север", first.string("clientName"))
+                assertEquals("Спектр", ok("$HOME?club=${fixture.club}", CABINET_GUEST).string("name"))
+                val managerEdit = obj("description" to "Вечеринки", "expectedVersion" to first.string("version"))
+                ok(profile, SECOND_MANAGER, managerEdit, HttpMethod.Patch)
+                assertEquals(link, ok(profile, SECOND_MANAGER).string("guestLink"))
+                assertEquals("Вечеринки", ok("$HOME?club=${fixture.club}", CABINET_GUEST).string("description"))
+                assertEquals("Север", ok("$ENTRY?network=$clientId", CABINET_GUEST).string("networkName"))
+                assertNull(ok(ENTRY, CABINET_GUEST)["networkName"])
+                assertEquals("Second", ok("$C/clubs/${fixture.other}/profile", RECIPIENT).string("name"))
+                assertEquals("Север", ok("$root/onboarding", RECIPIENT).string("name"))
+                assertEquals(before, source.scalar(epoch))
+                source.connection.use { connection ->
+                    connection.createStatement().use { statement ->
+                        statement.executeUpdate(
+                            "UPDATE client_memberships SET is_active=FALSE WHERE client_id=$clientId",
+                        )
+                    }
+                }
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs(network, RECIPIENT, change, HttpMethod.Patch, "network-name").status,
+                )
+                assertEquals(
+                    HttpStatusCode.NotFound,
+                    requestAs(profile, RECIPIENT, edit, HttpMethod.Patch, "owner-text").status,
+                )
+            }
+        }
+
+    @Test
+    fun `concurrent network edits serialize and do not change limits or grant profile access`() =
+        database { source ->
+            val fixture = prepare(source)
+            val id = source.scalar("SELECT client_id FROM client_clubs WHERE club_id=${fixture.club}")
+            val path = "$C/clients/$id/profile"
+            withGuestApp(source, fixture) {
+                for (value in listOf("", "   ", "x".repeat(256))) {
+                    val bad = obj("name" to value, "expectedVersion" to "1")
+                    assertEquals(HttpStatusCode.BadRequest, requestAs(path, RECIPIENT, bad, HttpMethod.Patch).status)
+                }
+                val results =
+                    coroutineScope {
+                        val names = listOf("Волна", "Орбита")
+                        val requests =
+                            names.map {
+                                async {
+                                    val change = obj("name" to it, "expectedVersion" to "1")
+                                    requestAs(path, RECIPIENT, change, HttpMethod.Patch).status
+                                }
+                            }
+                        requests.map { it.await() }
+                    }
+                assertEquals(setOf(HttpStatusCode.OK, HttpStatusCode.Conflict), results.toSet())
+                val current = ok("$C/clients/$id/onboarding", RECIPIENT)
+                assertEquals("2", current.string("nameVersion"))
+                assertEquals("1", current.string("limitVersion"))
+                assertEquals(
+                    "1",
+                    source.scalar("SELECT COUNT(*) FROM client_commands WHERE result_type='client_profile'"),
+                )
+            }
+        }
+
     @Test
     fun `stage owner can open the only published working club from the signed catalogue`() =
         database { source ->

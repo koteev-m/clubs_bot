@@ -1,6 +1,7 @@
 package com.example.bot.data.checkin
 
 import com.example.bot.data.booking.core.PostgresIntegrationTest
+import com.example.bot.data.client.onboarding.CLIENT_ROW_LOCK
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
 import com.example.bot.data.client.onboarding.OnboardingFailure
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +32,7 @@ internal class CanonicalBookingCheckinPostgresIT : PostgresIntegrationTest() {
             val checkinPid = control.awaitBlocked("checkin", control.pid(), "INSERT INTO club_visits")
             fixture.assertUntouched()
             val calendar = async { fixture.calendarConflict() }
-            val calendarPid = control.awaitBlocked("calendar", checkinPid, "SELECT * FROM clients")
+            val calendarPid = control.awaitBlocked("calendar", checkinPid, CLIENT_ROW_LOCK)
             assertNotEquals(checkinPid, calendarPid)
             control.release()
             fixture.assertAdmission(checkin.await().admitted())
@@ -45,7 +46,7 @@ internal class CanonicalBookingCheckinPostgresIT : PostgresIntegrationTest() {
             val calendar = async { fixture.calendarConflict() }
             val calendarPid = control.awaitBlocked("calendar", control.pid(), "UPDATE club_exceptions")
             val checkin = async { fixture.admit(repository = fixture.repository(source("checkin"))) }
-            val checkinPid = control.awaitBlocked("checkin", calendarPid, "SELECT * FROM clients")
+            val checkinPid = control.awaitBlocked("checkin", calendarPid, CLIENT_ROW_LOCK)
             assertNotEquals(calendarPid, checkinPid)
             fixture.assertUntouched()
             control.release()
@@ -93,7 +94,7 @@ internal class CanonicalBookingCheckinPostgresIT : PostgresIntegrationTest() {
                         repository = fixture.repository(source("second")),
                     )
                 }
-            val secondPid = control.awaitBlocked("second", firstPid, "SELECT * FROM clients")
+            val secondPid = control.awaitBlocked("second", firstPid, CLIENT_ROW_LOCK)
             assertNotEquals(firstPid, secondPid)
             control.release()
             val admission = first.await().admitted()
