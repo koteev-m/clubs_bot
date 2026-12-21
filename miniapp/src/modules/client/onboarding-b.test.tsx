@@ -112,14 +112,11 @@ describe('private club onboarding B', () => {
       .spyOn(globalThis, 'fetch')
       .mockImplementation((path, options) => {
         if (options?.method === 'PATCH') {
-          const { name, description, timezone } = JSON.parse(
-            String(options.body),
-          );
+          const { name, description } = JSON.parse(String(options.body));
           stored = {
             ...stored,
             name,
             description,
-            timezone,
             version: '2',
             savedAt: '2026-10-28T13:00:00Z',
           };
@@ -164,6 +161,7 @@ describe('private club onboarding B', () => {
       description: 'Synthetic description',
       expectedVersion: '1',
     });
+    expect(stored.timezone).toBe(profile.timezone);
     expect(
       screen.getByText(/Последнее успешное сохранение/).querySelector('time')
         ?.dateTime,
