@@ -1,0 +1,24 @@
+.ob-notices > label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--ob-line);
+  cursor: pointer;
+}
+.ob-notices svg { color: var(--po-accent); }
+.ob-notices small, .ob-notices-note {
+  display: block;
+  color: var(--ob-label);
+  font-size: .9rem;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+.ob-notices input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--po-accent);
+}
+.ob-notices .ob-notices-note { margin-top: 16px; }

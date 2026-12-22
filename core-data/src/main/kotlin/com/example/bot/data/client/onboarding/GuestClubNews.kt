@@ -106,6 +106,7 @@ class GuestClubNews(
             val item = content(scope.club).find(topic, materialId) ?: fail("not_found")
             if (expectedMusicRevision != null && expectedMusicRevision != item.musicRevision) fail("version_conflict")
             val preview = UUID.randomUUID()
+            val created = now
             val name = checkNotNull(scope.club["name"])
             sql.update(
                 "DELETE FROM guest_news_campaigns WHERE club_id=? AND confirmed_at IS NULL AND created_at<=?",
@@ -122,7 +123,7 @@ class GuestClubNews(
                 topic.name,
                 item.id,
                 item.fingerprint(name),
-                now,
+                created,
             )
             val audience = snapshotRecipients(club, topic, preview)
             buildJsonObject {
@@ -131,7 +132,7 @@ class GuestClubNews(
                 put("topic", topic.name)
                 put("text", item.text(name, topic))
                 put("audience", audience)
-                put("expiresAt", now.plusSeconds(PREVIEW_SECONDS).toString())
+                put("expiresAt", created.plusSeconds(PREVIEW_SECONDS).toString())
             }
         }
 
@@ -348,10 +349,16 @@ private fun GuestNewsSession.confirmNews(
     ) {
         fail("version_conflict")
     }
+    if (sql.row("SELECT id FROM guest_news_deliveries WHERE campaign_id=? AND status='DRAFT' LIMIT 1", id) == null) {
+        fail("version_conflict")
+    }
+    // A legacy confirmation with no recipients is not evidence of a previous delivery.
     val duplicate =
         sql.row(
-            "SELECT id FROM guest_news_campaigns WHERE club_id=? AND client_id=? AND topic=? AND material_id=? " +
-                "AND fingerprint=? AND confirmed_at IS NOT NULL ORDER BY confirmed_at LIMIT 1",
+            "SELECT c.id FROM guest_news_campaigns c WHERE club_id=? AND client_id=? AND topic=? AND material_id=? " +
+                "AND fingerprint=? AND confirmed_at IS NOT NULL " +
+                "AND EXISTS (SELECT 1 FROM guest_news_deliveries d WHERE d.campaign_id=c.id) " +
+                "ORDER BY confirmed_at LIMIT 1",
             club,
             scope.club.long("client_id"),
             topic.name,

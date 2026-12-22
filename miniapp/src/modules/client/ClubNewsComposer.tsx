@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import './ClubNewsComposer.css';
 import { CommandState, RemoteState, Shell } from './OnboardingShared';
 import { onboardingRequest } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
@@ -17,6 +18,7 @@ export function ClubNewsComposer({ credential, club, back, reportPending, music,
   const [material, pick] = useState(music?.id ?? '');
   const [preview, setPreview] = useState<Preview>();
   const [approval, approve] = useState(false);
+  const [expired, setExpired] = useState(false);
   const [receipt, setReceipt] = useState<Receipt>();
   const [statusError, setStatusError] = useState(false);
   const path = '/api/client/clubs/' + club + '/news';
@@ -32,7 +34,23 @@ export function ClubNewsComposer({ credential, club, back, reportPending, music,
     return () => reportPending(false);
   }, [pending, reportPending]);
 
+  useEffect(() => {
+    if (!preview || receipt) return;
+    const expire = () => { setExpired(true); approve(false); };
+    const deadline = Date.parse(preview.expiresAt);
+    const remaining = deadline - Date.now();
+    if (!(remaining > 0)) { expire(); return; }
+    const timer = window.setTimeout(expire, remaining);
+    const check = () => { if (Date.now() >= deadline) expire(); };
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [preview, receipt]);
+
   function reset() {
+    setExpired(false);
     setPreview(undefined); approve(false); setReceipt(undefined); setStatusError(false); prepare.reset(); confirm.reset();
   }
 
@@ -44,9 +62,12 @@ export function ClubNewsComposer({ credential, club, back, reportPending, music,
     } catch { setStatusError(true); }
   }
 
+  const noAudience = !preview?.audience;
+  const locked = pending || Boolean(receipt) || expired || noAudience;
   const content = <>
     <section className="po-card ob-card">
       <h2>Уведомление о публикации</h2>
+      <p>Выберите материал. Сначала вы увидите текст и число подписчиков. Отправку нужно подтвердить отдельно.</p>
       <label className="ob-field">Тема
         <select value={topic} disabled={pending} onChange={event => {
           setTopic(event.target.value as NewsTopic); pick(''); reset();
@@ -70,25 +91,39 @@ export function ClubNewsComposer({ credential, club, back, reportPending, music,
         }}>Предпросмотр</button>
       <CommandState command={{ ...prepare, success: false }} />
     </section>
-    {preview && <section className="po-card ob-card">
-      <h2>Предпросмотр</h2>
-      <p>{preview.club} · {clubNewsTopics.find(item => item.id === preview.topic)?.label}</p>
-      <p style={{ whiteSpace: 'pre-line' }}>{preview.text}</p>
+    {preview && <section className="po-card ob-card ob-news-preview">
+      <h2>{receipt ? 'Доставка' : 'Предпросмотр'}</h2>
+      <p className="ob-news-message">{preview.text}</p>
       <p>Подписчиков на момент предпросмотра: {preview.audience}</p>
-      <p>До одного сообщения от клуба за 24 часа. Тихие часы, отписки и публикация проверяются перед отправкой.</p>
-      <label style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', minHeight: '2.75rem' }}>
-        <input type="checkbox" checked={approval} disabled={pending || Boolean(receipt)}
-          onChange={event => approve(event.target.checked)} />
-        <span>Подтверждаю отправку уведомления</span>
-      </label>
-      <button type="button" className="ob-button ob-primary" disabled={!approval || pending || Boolean(receipt)}
-        onClick={() => confirm.run(path + '/confirm', { id: preview.id }, setReceipt)}>
-        Подтвердить постановку в очередь
-      </button>
-      <CommandState command={{ ...confirm, success: false }} />
-      {receipt && <div>
-        <p role="status">Всего: {receipt.total} · Ожидают: {receipt.statuses.QUEUED} · Отправляются: {receipt.statuses.SENDING}</p>
-        <p>Принято Telegram: {receipt.statuses.SENT} · Ошибка: {receipt.statuses.FAILED} · Неизвестно: {receipt.statuses.UNKNOWN} · Пропущено: {receipt.statuses.SKIPPED}</p>
+      {!receipt && <p className="ob-news-caption">Не чаще раза в сутки. Перед отправкой проверим подписку, публикацию и тихие часы гостя.</p>}
+      {!receipt && noAudience && <p role="status">На эту тему пока никто не подписан.</p>}
+      {!receipt && !confirm.blocked && expired && <p role="alert">Предпросмотр устарел. Нажмите «Предпросмотр» ещё раз.</p>}
+      {!receipt && <>
+        <label>
+          <input type="checkbox" checked={approval} disabled={locked}
+            onChange={event => approve(event.target.checked)} />
+          <span>Подтверждаю отправку уведомления</span>
+        </label>
+        <button type="button" className="ob-button ob-primary" disabled={!approval || locked}
+          onClick={() => {
+            if (!(Date.parse(preview.expiresAt) > Date.now())) { setExpired(true); approve(false); return; }
+            confirm.run(path + '/confirm', { id: preview.id }, setReceipt);
+          }}>
+          Подтвердить постановку в очередь
+        </button>
+        <CommandState command={{ ...confirm, success: false }} />
+      </>}
+      {receipt && <div className="ob-news-delivery">
+        <p>{receipt.id === preview.id ? 'Постановка в очередь подтверждена.' : 'Эта публикация уже была в очереди. Повторной отправки нет.'}</p>
+        <div className="ob-news-counts" role="status">
+          <span>Всего: {receipt.total}</span>
+          <span>Ожидают: {receipt.statuses.QUEUED}</span>
+          <span>Отправляются: {receipt.statuses.SENDING}</span>
+          <span>Принято Telegram: {receipt.statuses.SENT}</span>
+          <span>Ошибка: {receipt.statuses.FAILED}</span>
+          <span>Неизвестно: {receipt.statuses.UNKNOWN}</span>
+          <span>Пропущено: {receipt.statuses.SKIPPED}</span>
+        </div>
         <button className="ob-button" onClick={() => void refreshReceipt(receipt.id)}>Обновить статус доставки</button>
         {statusError && <p role="alert">Не удалось обновить статус доставки.</p>}
       </div>}

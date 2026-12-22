@@ -41,9 +41,9 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.DateTimeException
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 internal data class TelegramBookingReply(
     val status: Int,
@@ -175,7 +175,7 @@ internal class GuestBookingNoticeDelivery(
     ): JsonObject =
         buildJsonObject {
             put("chat_id", details.chat)
-            put("text", bookingNoticeText(notice, details))
+            put("text", details.bookingNoticeText(notice.kind))
             put(
                 "reply_markup",
                 buildJsonObject {
@@ -282,43 +282,58 @@ internal fun telegramGuestBookingTransport(
 internal fun JsonObject.number(key: String): Int? =
     (get(key) as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.intOrNull
 
-private fun bookingNoticeText(
-    notice: GuestBookingNotice,
-    details: GuestBookingNoticeDetails,
-): String {
-    val zone = ZoneId.of(details.zone)
+internal fun GuestBookingNoticeDetails.bookingNoticeText(kind: GuestBookingNoticeKind): String {
+    val clubZone = ZoneId.of(zone)
     val heading =
-        when (notice.kind) {
+        when (kind) {
             GuestBookingNoticeKind.CONFIRMED -> "Бронь подтверждена"
             GuestBookingNoticeKind.CANCELLED -> "Бронь отменена"
-            GuestBookingNoticeKind.MOVED -> "Условия брони изменились"
+            GuestBookingNoticeKind.MOVED -> "Бронь изменена"
         }
+    val visit = arrival?.atZone(clubZone)
     return buildString {
-        appendLine("$heading · ${WHEN.format(notice.createdAt.atZone(zone))}")
-        appendLine(details.clubName)
-        appendLine("Операционная ночь: ${DATE.format(LocalDate.parse(details.businessDate))}")
-        appendLine("${WHEN.format(details.start.atZone(zone))} — ${WHEN.format(details.end.atZone(zone))}")
-        append("Стол: ${details.table}")
-        if (notice.kind != GuestBookingNoticeKind.CANCELLED) {
-            details.arrival?.let {
-                append("\nЗаявленное время прихода: ${WHEN.format(it.atZone(zone))}")
-            }
-            details.retentionMinutes?.takeIf { it > 0 }?.let {
-                append("\nОжидание после заявленного времени: $it мин.")
-            }
-            details.agreedMinor?.takeIf { it > 0 }?.let {
-                val amount = BigDecimal.valueOf(it, MONEY_SCALE).stripTrailingZeros().toPlainString()
-                append("\nСогласованный депозит: $amount ₽")
+        appendLine(heading)
+        appendLine("$clubName · стол № $table")
+        if (visit == null) {
+            append("Начало вечеринки — ${VISIT.format(start.atZone(clubZone))}.")
+        } else if (kind == GuestBookingNoticeKind.CANCELLED) {
+            append(VISIT.format(visit))
+        } else {
+            append("Ждём вас ${VISIT.format(visit)}.")
+            waitingRule(clubZone)?.let { append("\n$it") }
+        }
+        if (kind != GuestBookingNoticeKind.CANCELLED) {
+            agreedMinor?.takeIf { it > 0 }?.let {
+                val amount =
+                    BigDecimal
+                        .valueOf(it, MONEY_SCALE)
+                        .stripTrailingZeros()
+                        .toPlainString()
+                        .replace('.', ',')
+                append("\nСогласованный депозит — $amount ₽")
             }
         }
-        append("\nАктуальный статус — в карточке брони.")
+    }
+}
+
+private fun GuestBookingNoticeDetails.waitingRule(clubZone: ZoneId): String? {
+    val minutes = retentionMinutes
+    val visit = arrival
+    if (visit == null || minutes == null || minutes <= 0) return null
+    return if (visit.plusSeconds(minutes * SECONDS_PER_MINUTE) > end) {
+        val closing = end.atZone(clubZone)
+        val format = if (closing.toLocalDate() == visit.atZone(clubZone).toLocalDate()) CLOCK else VISIT
+        "Держим стол до закрытия — ${format.format(closing)}."
+    } else {
+        "Если задержитесь, подождём $minutes мин."
     }
 }
 
 private val noticeLogger = LoggerFactory.getLogger("GuestBookingNoticeDelivery")
 internal val BOT_NAME = Regex("[A-Za-z][A-Za-z0-9_]{4,31}")
-private val DATE = DateTimeFormatter.ofPattern("dd.MM.uuuu")
-private val WHEN = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm")
+private val VISIT = DateTimeFormatter.ofPattern("dd.MM.uuuu 'в' HH:mm", Locale.ROOT)
+private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+private const val SECONDS_PER_MINUTE = 60L
 internal val TELEGRAM_SUCCESS = 200..299
 internal val TELEGRAM_SERVER_ERRORS = 500..599
 internal const val TOO_MANY_REQUESTS = 429
