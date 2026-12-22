@@ -2330,3 +2330,132 @@ test('club manager switches between the same workspace and real guest account un
   expect(await status(manager, root + '/operations')).toBe(404);
   await owner.close();
 });
+
+test.describe('network owner', () => {
+  test.use({ locale: 'ru-RU' });
+  for (const scheme of ['light', 'dark'] as const) {
+    test('owner configuration templates · ' + scheme, async ({ page, request, baseURL }, info) => {
+      test.setTimeout(90_000);
+      expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
+      const platform = await identity(request, 'owner');
+      const owner = await identity(request, 'recipient');
+      const issued = await api(request, platform, '/api/platform/onboarding/invitations', {
+        clientName: 'Север · ' + randomUUID().slice(0, 5),
+        recipientLabel: 'Владелец бизнеса',
+        allowedClubs: 2,
+      });
+      await api(request, owner, '/api/client/invitations/' + issued.id + '/claim', {
+        token: issued.token, expectedVersion: issued.version,
+      });
+      const org = '/api/platform/onboarding/clients/' + issued.clientId;
+      const member = (await api(request, platform, org)).members[0];
+      await api(request, platform, org + '/members/' + member.userId + '/business-owner', {
+        expectedVersion: member.version,
+      });
+      const width = info.project.name === 'webkit' ? 320 : 390;
+      await page.setViewportSize({ width, height: width === 320 ? 690 : 844 });
+      const directory = process.env.CLB_WORKSPACE_SCREENSHOTS ?? info.outputDir;
+      const save = async (name: string, bottom = false) => {
+        await page.evaluate(async end => {
+          await document.fonts.ready;
+          for (const element of [document.scrollingElement, document.querySelector('main'), document.querySelector('.night-work-content')]) {
+            if (element) element.scrollTop = end ? element.scrollHeight : 0;
+          }
+        }, bottom);
+        await expect(page.locator('.po-main')).toBeVisible();
+        expect(await page.locator('.po-main').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await page.screenshot({ path: join(directory, [info.project.name, scheme, name].join('-') + '.png'), animations: 'disabled' });
+      };
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const home = '/app?mode=client&screen=client-space&resource=' + issued.clientId;
+      await open(page, owner, home);
+      await telegramTheme(page, scheme);
+      await button('Шаблоны заведений').click();
+      await button('Новый шаблон').click();
+      await page.getByLabel('Название шаблона').fill('Вечерний бар');
+      await page.getByLabel('Рабочие дни').check();
+      await button('Чт').click();
+      await page.getByLabel('Бронирование', { exact: true }).check();
+      const opens = page.getByLabel('Открытие', { exact: true });
+      const closes = page.getByLabel('Закрытие', { exact: true });
+      expect(await page.evaluate(() => navigator.language.split('-')[0])).toBe('ru');
+      for (const input of [opens, closes]) {
+        await expect(input).toHaveAttribute('type', 'text');
+        await expect(input).toHaveAttribute('inputmode', 'numeric');
+      }
+      await expect(opens).toHaveValue('22:00');
+      await expect(closes).toHaveValue('05:00');
+      await opens.fill('2400');
+      await button('Сохранить черновик').click();
+      expect(await opens.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false);
+      await opens.fill('');
+      await opens.pressSequentially('2230');
+      await closes.fill('05:15');
+      await expect(opens).toHaveValue('22:30');
+      await expect(closes).toHaveValue('05:15');
+      await expect(page.getByText(/Закрытие на следующий день/)).toBeVisible();
+      await save('editor');
+      await page.getByLabel('Зал и столы').check();
+      await page.getByLabel('Минимальный депозит за стол, ₽').fill('3500');
+      await page.getByLabel('Финансовые справочники').check();
+      await page.getByLabel('Группа выручки').fill('Ресторан');
+      await page.getByLabel('Статьи, по одной на строку').fill('Кухня\nБар');
+      await page.getByLabel('Типы браслетов, если нужны').fill('Стандарт\nVIP');
+      await page.getByLabel('Ранний приход', { exact: true }).check();
+      await save('finance', true);
+      await button('Сохранить черновик').click();
+      await expect(button('Опубликовать шаблон')).toBeEnabled();
+      await save('draft');
+      await button('Опубликовать шаблон').click();
+      await expect(button('Подтвердить публикацию')).toBeVisible();
+      await save('publish', true);
+      await button('Подтвердить публикацию').click();
+      await expect(page.getByText('Версия 1 · Опубликована')).toBeVisible();
+      await button('Создать новую версию').click();
+      await expect(opens).toHaveValue('22:30');
+      await expect(closes).toHaveValue('05:15');
+      await page.getByLabel('Столов', { exact: true }).fill('12');
+      await button('Сохранить черновик').click();
+      await expect(page.getByText('Версия 2 · Черновик')).toBeVisible();
+      await save('history', true);
+      await page.evaluate(() => {
+        (window as unknown as {Telegram: {WebView: {receiveEvent: (name: string, data: object) => void}}})
+          .Telegram.WebView.receiveEvent('back_button_pressed', {});
+      });
+      await expect(button('Новый шаблон')).toBeVisible();
+      await expect(page.getByText('Вечерний бар', {exact: true})).toBeVisible();
+      await save('library');
+      await open(page, owner, home);
+      await telegramTheme(page, scheme);
+      await button('Создать заведение').click();
+      await button('Выбрать шаблон').click();
+      const select = page.getByLabel('Опубликованный шаблон');
+      await expect(select.locator('option')).toHaveCount(2);
+      await select.selectOption({ label: 'Вечерний бар · Версия 1' });
+      await page.getByLabel('Название заведения').fill('Линия');
+      await page.getByLabel('Страна', { exact: true }).selectOption('RU');
+      await page.getByLabel('Город', { exact: true }).fill('Москва');
+      await page.getByLabel('Город и регион').selectOption('524901');
+      await page.getByLabel('Полный адрес').fill('ул. Лесная, 12');
+      await save('select');
+      await button('Проверить и продолжить').click();
+      await expect(button('Подтвердить и создать')).toBeEnabled();
+      await expect(page.getByText(/столов 8,/)).toBeVisible();
+      await expect(page.getByText('22:30 — 05:15 следующего дня')).toBeVisible();
+      await save('preview');
+      await save('confirm', true);
+      const applied = page.waitForResponse(r => r.url().endsWith('/templates/apply'));
+      await button('Подтвердить и создать').click();
+      const response = await applied;
+      expect(response.status()).toBe(200);
+      const created = await response.json();
+      expect(created.clientId).toBe(issued.clientId);
+      await expect(page.getByRole('heading', { name: 'Линия', exact: true, level: 1 })).toBeVisible();
+      await save('created');
+      // A clean browser reload has no Telegram launch identity. Reopen with a fresh signed launch.
+      await page.goto('about:blank');
+      await open(page, await identity(request, 'recipient'), '/app?mode=client&screen=club&resource=' + created.id);
+      await expect(page.getByRole('heading', { name: 'Линия', exact: true, level: 1 })).toBeVisible();
+    });
+  }
+});

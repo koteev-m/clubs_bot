@@ -260,6 +260,125 @@ describe('simplified onboarding', () => {
     expect(screen.queryByLabelText('Название заведения')).toBeNull();
   });
 
+  it.each([false, true])('confirms and retries the reviewed version after a prior create refusal %s', async (afterRefusal) => {
+    const revision = {
+      id: '10',
+      family: 'night',
+      name: 'Бар',
+      version: 1,
+      published: true,
+      settings: { tables: { count: 8, capacity: 4, minDeposit: '2000' } },
+    };
+    const fetch = mockApi(() => reply({ code: 'duplicate_application' }, 409));
+    const fallback = fetch.getMockImplementation()!;
+    let applied = 0;
+    fetch.mockImplementation((path, init) => {
+      const url = String(path);
+      if (url.endsWith('/templates'))
+        return reply({
+          clientId: '20',
+          revisions: [
+            revision,
+            { ...revision, id: '11', version: 2, published: false },
+          ],
+        });
+      if (url.endsWith('/templates/preview'))
+        return reply({
+          previewId: '9',
+          revision,
+          venue: {
+            ...profile,
+            venueName: profile.name,
+            ...cities[1],
+            city: 'Москва',
+          },
+        });
+      if (url.endsWith('/templates/apply'))
+        return ++applied === 1
+          ? Promise.reject(new Error('response lost'))
+          : reply(profile);
+      return fallback(path, init);
+    });
+    render(<ClientAccess initialToken={null} />);
+    await fill();
+    if (afterRefusal) {
+      fireEvent.click(screen.getByRole('button', { name: 'Создать заведение' }));
+      await screen.findByRole('alert');
+      fireEvent.change(screen.getByLabelText('Название заведения'), {
+        target: { value: 'Новое заведение' },
+      });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Выбрать шаблон' }));
+    const select = await screen.findByLabelText('Опубликованный шаблон');
+    expect(screen.queryByText(/Версия 2/)).toBeNull();
+    fireEvent.change(select, { target: { value: '10' } });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Проверить и продолжить' }),
+    );
+    await screen.findByText(/столов 8,/);
+    expect(applied).toBe(0);
+    const confirm = screen.getByRole('button', { name: 'Подтвердить и создать' });
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(confirm);
+    await screen.findByText('Результат операции пока неизвестен');
+    expect(applied).toBe(1);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Повторить ту же операцию' }),
+    );
+    await screen.findByText('Владелец бизнеса', { exact: true });
+    const calls = fetch.mock.calls.filter(([url]) =>
+      String(url).endsWith('/templates/apply'),
+    );
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(String(calls[0][1]?.body))).toMatchObject({
+      previewId: '9',
+      revisionId: '10',
+      confirmed: true,
+    });
+    expect(calls[0][1]?.body).toBe(calls[1][1]?.body);
+    expect(calls[0][1]?.headers).toEqual(calls[1][1]?.headers);
+    expect(
+      fetch.mock.calls.some(([url]) => String(url).endsWith('/clubs')),
+    ).toBe(afterRefusal);
+  });
+
+  it('keeps a refusal from one network out of the next creation form', async () => {
+    const fetch = mockApi(() => reply({ code: 'not_found' }, 404));
+    const fallback = fetch.getMockImplementation()!;
+    fetch.mockImplementation((path, init) => {
+      const url = String(path);
+      if (url.endsWith('/clients/21/onboarding')) return reply({ ...context, id: '21' });
+      if (url.endsWith('/clients/21/templates')) return reply({ clientId: '21', revisions: [] });
+      return fallback(path, init);
+    });
+    render(<ClientAccess initialToken={null} />);
+    await fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Создать заведение' }));
+    await screen.findByRole('alert');
+    act(() => {
+      const state = { clientPosition: 2 };
+      history.replaceState(state, '', '/app?mode=client&screen=new-club&resource=21');
+      window.dispatchEvent(new PopStateEvent('popstate', { state }));
+    });
+    const field = await screen.findByLabelText('Название заведения');
+    expect((field as HTMLInputElement).value).toBe('');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Выбрать шаблон' }));
+    await screen.findByText('В сети пока нет опубликованных шаблонов.');
+  });
+
+  it('excludes the library and template selection without business ownership', async () => {
+    const fetch = mockApi(undefined, { ...context, businessOwner: false });
+    render(<ClientAccess initialToken={null} />);
+    await screen.findByText('Можно добавить: 1');
+    expect(screen.queryByText('Шаблоны заведений')).toBeNull();
+    await fill();
+    expect(screen.queryByText('Выбрать шаблон')).toBeNull();
+    expect(
+      fetch.mock.calls.some(([url]) => String(url).includes('/templates')),
+    ).toBe(false);
+  });
+
   it('retains the same pending intent through Back Forward and foreground; retry cannot double-create', async () => {
     let count = 0;
     const fetch = mockApi(() =>

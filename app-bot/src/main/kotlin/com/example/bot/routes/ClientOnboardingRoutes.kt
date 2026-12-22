@@ -167,6 +167,13 @@ private fun Route.clientInvitationEndpoints(api: OnboardingHttp) {
 
 private fun Route.clientApplicationEndpoints(api: OnboardingHttp) {
     patch("/clients/{id}/profile") { api.mutate(call, OnboardingMutation.CLIENT_PROFILE_UPDATE, "id") }
+    route("/clients/{id}/templates") {
+        get { api.read(call, OnboardingRead.CONFIG_TEMPLATES, "id") }
+        post { api.mutate(call, OnboardingMutation.CONFIG_SAVE, "id") }
+        post("/publish") { api.mutate(call, OnboardingMutation.CONFIG_PUBLISH, "id") }
+        post("/preview") { api.mutate(call, OnboardingMutation.CONFIG_PREVIEW, "id") }
+        post("/apply") { api.mutate(call, OnboardingMutation.CONFIG_APPLY, "id") }
+    }
     post("/clients/{id}/clubs") { api.mutate(call, OnboardingMutation.CLUB_CREATE, "id") }
     post("/clients/{id}/applications") { api.mutate(call, OnboardingMutation.APPLICATION_CREATE, "id") }
     post("/clients/{id}/applications/search") {
@@ -418,6 +425,11 @@ private class OnboardingHttp(
                 )
         if (issuesLink && username == null) throw OnboardingFailure(ErrorCodes.INVITATION_LINK_UNAVAILABLE)
         if (operation == OnboardingMutation.CLUB_CREATE) body = OnboardingLocations.creationBody(body)
+        if (operation == OnboardingMutation.CONFIG_PREVIEW || operation == OnboardingMutation.CONFIG_APPLY) {
+            val venue = body["venue"] as? JsonObject ?: invalidOnboardingInput()
+            if ("applicationId" in venue) invalidOnboardingInput()
+            body = JsonObject(body + ("venue" to OnboardingLocations.creationBody(venue)))
+        }
         if (operation == OnboardingMutation.BUSINESS_CLUB_CONFIRM) {
             val clubId = JsonPrimitive(call.positiveId("clubId").toString())
             if (body["clubId"] != null && body["clubId"] != clubId) throw OnboardingFailure("validation_error")

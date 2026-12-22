@@ -163,7 +163,7 @@ internal class ClubLayoutOperations(
         hallId: Long,
     ): DbRow = sql.row("SELECT * FROM halls WHERE id=? AND club_id=?", hallId, clubId) ?: fail("not_found")
 
-    private fun createHall(
+    internal fun createHall(
         clubId: Long,
         body: JsonObject,
         automatic: Boolean,

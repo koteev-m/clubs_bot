@@ -2,7 +2,15 @@ import { useEffect, useState } from 'react';
 import { onboardingRequest, authorityLost } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { CommandState, Field, RemoteState, Shell } from './OnboardingShared';
-import { locationPresentation } from './profilePresentation';
+import TemplateSummary from './TemplateSummary';
+import {
+  keys,
+  sections,
+  latest,
+  type Library,
+  type Revision,
+} from './templateConfig';
+import { locationPresentation, timezoneLabel } from './profilePresentation';
 import {
   ClubApplication,
   ClubProfile,
@@ -27,6 +35,7 @@ export default function NewClub({
   value,
   onChange,
   previous,
+  openTemplates,
   command,
   back,
   saved,
@@ -36,6 +45,7 @@ export default function NewClub({
   value: NewVenueFields;
   onChange: (value: NewVenueFields) => void;
   previous?: ClubApplication;
+  openTemplates: () => void;
   command: ReturnType<typeof useCommand<ClubProfile>>;
   back: () => void;
   saved: (club: ClubProfile) => void;
@@ -48,6 +58,47 @@ export default function NewClub({
     credential,
     '/api/client/clients/' + clientId + '/onboarding',
   );
+  const path = '/api/client/clients/' + clientId + '/templates';
+  const eligible =
+    !previous && context.data?.businessOwner && context.data.id === clientId;
+  const [choosing, setChoosing] = useState(false);
+  const [revisionId, choose] = useState('');
+  const library = useRemote<Library>(
+    credential,
+    choosing && eligible ? path : null,
+  );
+  const options = latest(
+    library.data?.clientId === clientId ? library.data.revisions : [],
+    true,
+  );
+  const selected = options.find((row) => row.id === revisionId);
+  type Preview = {
+    previewId: string;
+    revision: Revision;
+    venue: {
+      venueName: string;
+      address: string;
+      city: string;
+      timezone: string;
+      region: string;
+    };
+  };
+  const preview = useCommand<Preview>(credential);
+  const [review, setReview] = useState<Preview>();
+  const venue = {
+    venueName: value.venueName,
+    countryCode: value.countryCode,
+    cityId: value.cityId,
+    address: value.address,
+  };
+  const blocked = command.blocked || preview.blocked;
+  const toForm = () => {
+    if (blocked) return;
+    setReview(undefined);
+    command.reset();
+    preview.reset();
+    library.refresh();
+  };
   const [cities, setCities] = useState<LocationCity[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(false);
@@ -93,16 +144,93 @@ export default function NewClub({
   }, [credential, value.countryCode, query, value.cityId]);
   if (context.loading || context.error)
     return (
-      <Shell title="Создать заведение" back={back} backDisabled={command.saving}>
+      <Shell
+        title="Создать заведение"
+        back={back}
+        backDisabled={command.saving}
+      >
         <RemoteState {...context} />
       </Shell>
     );
   if (context.data?.canCreate !== true)
     return (
-      <Shell title="Создать заведение" back={back} backDisabled={command.saving}>
-        <p>Для создания нового заведения владелец платформы должен подтвердить владельца бизнеса.</p>
+      <Shell
+        title="Создать заведение"
+        back={back}
+        backDisabled={command.saving}
+      >
+        <p>
+          Для создания нового заведения владелец платформы должен подтвердить
+          владельца бизнеса.
+        </p>
       </Shell>
     );
+  if (
+    choosing &&
+    (!eligible || authorityLost(command.error) || authorityLost(preview.error))
+  )
+    return (
+      <Shell title="Создать заведение" back={back}>
+        <p role="alert">
+          Доступ к шаблону изменился. Вернитесь в кабинет владельца.
+        </p>
+      </Shell>
+    );
+  if (review) {
+    const target = review.venue;
+    const fresh =
+      selected?.id === review.revision.id &&
+      !library.stale &&
+      !library.loading &&
+      !library.error;
+    return (
+      <Shell title="Проверьте настройки" back={toForm} backDisabled={blocked}>
+        <div className="ct">
+          <section className="po-card ob-card">
+            <span className="ct-tag">Новое заведение · Черновик</span>
+            <h2>{target.venueName}</h2>
+            <p>
+              {locationPresentation(target.city, target.region).label},{' '}
+              {target.address}
+            </p>
+            <small className="po-muted">{timezoneLabel(target.timezone)}</small>
+          </section>
+          <RemoteState {...library} />
+          {fresh && <TemplateSummary revision={review.revision} />}
+          {!fresh && !library.loading && !library.error && (
+            <p role="alert">Шаблон изменился. Выберите версию заново.</p>
+          )}
+          <p className="ct-hint">
+            Создастся отдельный непубличный клуб. Публикация для гостей и
+            бронирование останутся выключены. Изменения шаблона не затронут этот
+            клуб. Проверка действует 15 минут.
+          </p>
+          <button
+            className="po-primary"
+            disabled={blocked || !fresh || Boolean(command.error)}
+            onClick={() =>
+              command.run(
+                path + '/apply',
+                {
+                  revisionId: review.revision.id,
+                  venue,
+                  previewId: review.previewId,
+                  confirmed: true,
+                },
+                saved,
+              )
+            }
+          >
+            {command.saving ? 'Создаём…' : 'Подтвердить и создать'}
+          </button>
+          <button className="ob-button" disabled={blocked} onClick={toForm}>
+            Изменить выбор
+          </button>
+          <CommandState command={command} />
+        </div>
+      </Shell>
+    );
+  }
   return (
     <Shell
       title="Создать заведение"
@@ -117,12 +245,88 @@ export default function NewClub({
           из справочника.
         </p>
       )}
+      {eligible && (
+        <section className="po-card ob-card ct">
+          <h2>Начальные настройки</h2>
+          {!choosing ? (
+            <>
+              <p className="ct-hint">
+                Можно начать с нуля или использовать готовые настройки сети.
+              </p>
+              <button
+                className="ob-button"
+                disabled={blocked}
+                onClick={() => {
+                  if (blocked) return;
+                  command.reset();
+                  setValidation('');
+                  setChoosing(true);
+                }}
+              >
+                Выбрать шаблон
+              </button>
+            </>
+          ) : (
+            <>
+              <RemoteState {...library} />
+              {library.data && options.length > 0 && (
+                <Field label="Опубликованный шаблон">
+                  <select
+                    value={revisionId}
+                    disabled={blocked}
+                    onChange={(e) => {
+                      choose(e.target.value);
+                      preview.reset();
+                    }}
+                  >
+                    <option value="">Выберите версию</option>
+                    {options.map((row) => (
+                      <option key={row.id} value={row.id}>
+                        {row.name} · Версия {row.version}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {library.data && !options.length && (
+                <p>В сети пока нет опубликованных шаблонов.</p>
+              )}
+              {selected && (
+                <p className="ct-hint">
+                  {keys
+                    .filter((key) => selected.settings[key])
+                    .map((key) => sections[key])
+                    .join(' · ')}
+                </p>
+              )}
+              <button
+                className="ob-button"
+                disabled={blocked}
+                onClick={openTemplates}
+              >
+                Шаблоны заведений
+              </button>
+              <button
+                className="ob-button"
+                disabled={blocked}
+                onClick={() => {
+                  setChoosing(false);
+                  choose('');
+                  preview.reset();
+                }}
+              >
+                Начать с нуля
+              </button>
+            </>
+          )}
+        </section>
+      )}
       <RemoteState {...countries} />
       <form
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (command.blocked) return;
+          if (blocked) return;
           if (
             !value.venueName.trim() ||
             !value.address.trim() ||
@@ -135,20 +339,26 @@ export default function NewClub({
             return;
           }
           setValidation('');
+          if (choosing) {
+            if (!selected || !eligible || library.stale) {
+              setValidation(
+                'Выберите опубликованный шаблон или начните с нуля.',
+              );
+              return;
+            }
+            preview.run(path + '/preview', { revisionId, venue }, (result) =>
+              setReview(result),
+            );
+            return;
+          }
           command.run(
             '/api/client/clients/' + clientId + '/clubs',
-            {
-              venueName: value.venueName,
-              countryCode: value.countryCode,
-              cityId: value.cityId,
-              address: value.address,
-              ...(previous ? { applicationId: previous.id } : {}),
-            },
+            { ...venue, ...(previous ? { applicationId: previous.id } : {}) },
             saved,
           );
         }}
       >
-        <fieldset className="ob-fields" disabled={command.blocked}>
+        <fieldset className="ob-fields" disabled={blocked}>
           <Field label="Название заведения">
             <input
               value={value.venueName}
@@ -265,11 +475,16 @@ export default function NewClub({
             {validation}
           </p>
         )}
-        <button className="po-primary" type="submit" disabled={command.blocked}>
-          {command.saving ? 'Создаём заведение…' : 'Создать заведение'}
+        <button className="po-primary" type="submit" disabled={blocked}>
+          {choosing
+            ? 'Проверить и продолжить'
+            : command.saving
+              ? 'Создаём заведение…'
+              : 'Создать заведение'}
         </button>
         <CommandState command={command} />
       </form>
+      {choosing && <CommandState command={preview} refresh={library.refresh} />}
       <p className="po-muted">
         Города и часовые пояса:{' '}
         <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">

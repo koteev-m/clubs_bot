@@ -98,6 +98,7 @@ open class ManagedBotPilotRoutesTest : ManagedClubBotPreviewFixture() {
                 source.scalar("SELECT version FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1"),
             )
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "118"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "119"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
         }
 

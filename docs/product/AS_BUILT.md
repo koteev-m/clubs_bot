@@ -1,5 +1,12 @@
 # AS_BUILT: repository snapshot
 
+## Шаблоны заведений · DEC-035 · локальный кандидат V119
+
+Владелец сети создаёт и публикует версии настроек. Подтверждённый предпросмотр
+позволяет создать новый непубличный клуб с независимой конфигурацией.
+[Состав, проверки и границы первого выпуска](../ops/club-config-templates.md).
+Копирование действующего клуба и новые полномочия в этот срез не входят.
+
 ## Control-head operator correction — local, unwired, 2026-11-12
 
 [Standalone P1 fix/evidence](../ops/role-target-db-control-head-foundation.md#role_target_control_operator_p1_fix--local-correction-2026-11-12)

@@ -1,0 +1,153 @@
+.ct {
+  overflow-wrap: anywhere;
+}
+.ct fieldset {
+  border: 0;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+}
+.ct .po-primary,
+.ct > .ob-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 12px 0;
+  width: 100%;
+}
+.ct-hint,
+.ct-fields p,
+.ct-summary p,
+.ct-row small {
+  color: var(--po-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ct-hint {
+  margin: 6px 0 18px;
+}
+.ct-row,
+.ct-switch {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 21px minmax(0, 1fr) auto;
+  width: 100%;
+  gap: 12px;
+  text-align: left;
+  padding: 16px;
+  font-size: 16px;
+  color: var(--ob-text);
+}
+.ct-row,
+.ct-part {
+  margin: 10px 0;
+}
+.ct-row small {
+  display: block;
+  margin-top: 4px;
+}
+.ct-switch {
+  cursor: pointer;
+}
+.ct-switch input {
+  width: 21px;
+  height: 21px;
+  accent-color: var(--po-accent);
+}
+.ct-part:has(input:checked) {
+  border-color: var(--po-accent);
+}
+.ct-fields {
+  padding: 0 16px 16px;
+}
+.ct-pair {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+.ct-pair input {
+  padding-inline: 7px;
+}
+.ct-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.ct-days button {
+  background: var(--po-bg);
+  font-size: 14px;
+  border-radius: 10px;
+  min-height: 44px;
+  color: var(--ob-text);
+  padding: 0;
+}
+.ct-days button[aria-pressed='true'] {
+  background: var(--po-accent);
+  color: var(--ob-primary-text);
+  font-weight: 600;
+}
+.ct-tag {
+  display: inline-block;
+  font-size: 13px;
+  color: var(--po-accent);
+  background: var(--ob-soft);
+  border-radius: 9px;
+  padding: 5px 10px;
+  margin-bottom: 10px;
+}
+.ct-summary h2 {
+  font-size: 21px;
+  line-height: 1.25;
+}
+.ct-line {
+  display: flex;
+  gap: 12px;
+  padding: 13px 0;
+  border-top: 1px solid var(--ob-line);
+}
+.ct-line:last-child {
+  padding-bottom: 0;
+}
+.ct-line div {
+  min-width: 0;
+}
+.ct-line strong,
+.ct-row strong,
+.ct-switch strong {
+  font-weight: 600;
+}
+.ct-line svg,
+.ct-switch svg,
+.ct-row svg {
+  flex-shrink: 0;
+  color: var(--po-accent);
+  margin-top: 2px;
+}
+.ct-line p {
+  margin: 3px 0 0;
+}
+.ct-history {
+  margin-top: 20px;
+}
+.ct-history h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+@media (max-width: 350px) {
+  .ct-switch,
+  .ct-row,
+  .ct-summary {
+    padding: 13px;
+  }
+  .ct-fields {
+    padding: 0 11px 13px;
+  }
+  .ct-days button {
+    font-size: 13px;
+  }
+  .ct-pair {
+    gap: 6px;
+  }
+}
