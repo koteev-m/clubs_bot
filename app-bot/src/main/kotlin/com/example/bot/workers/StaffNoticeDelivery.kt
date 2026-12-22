@@ -25,8 +25,10 @@ import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.DateTimeException
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -175,7 +177,7 @@ internal fun Application.installStaffNoticeDelivery(
     monitor.subscribe(ApplicationStopped) { client.close() }
 }
 
-private fun StaffNoticeAttempt.payload(bot: String): JsonObject {
+internal fun StaffNoticeAttempt.noticeText(): String {
     val label =
         when (kind) {
             StaffNoticeKind.CONFIRMED -> "Бронь подтверждена"
@@ -185,17 +187,20 @@ private fun StaffNoticeAttempt.payload(bot: String): JsonObject {
             StaffNoticeKind.GUEST_MESSAGE -> "Новое сообщение гостя"
         }
     val local = occurredAt.atZone(ZoneId.of(zone))
-    return buildJsonObject {
+    return buildString {
+        appendLine("$label · ${staffNoticeTime.format(local)}")
+        append(clubName)
+        if (table != null) append(" · стол № $table")
+        appendLine()
+        val date = businessDate?.let { staffNoticeDate.format(LocalDate.parse(it)) }
+        append(if (date == null) "Клубная ночь не определена" else "Клубная ночь · $date")
+    }
+}
+
+private fun StaffNoticeAttempt.payload(bot: String): JsonObject =
+    buildJsonObject {
         put("chat_id", telegram)
-        put(
-            "text",
-            buildString {
-                appendLine(clubName)
-                appendLine("$label · ${staffNoticeTime.format(local)}")
-                appendLine(businessDate?.let { "Операционная ночь $it" } ?: "Операционная ночь не определена")
-                if (table != null) append("Текущий стол $table")
-            }.trimEnd(),
-        )
+        put("text", noticeText())
         put(
             "reply_markup",
             buildJsonObject {
@@ -226,9 +231,9 @@ private fun StaffNoticeAttempt.payload(bot: String): JsonObject {
             },
         )
     }
-}
 
-private val staffNoticeTime = DateTimeFormatter.ofPattern("dd.MM HH:mm")
+private val staffNoticeTime = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm", Locale.ROOT)
+private val staffNoticeDate = DateTimeFormatter.ofPattern("dd.MM.uuuu", Locale.ROOT)
 private val staffNoticeLogger = LoggerFactory.getLogger("StaffNoticeDelivery")
 
 private const val STAFF_MAX_ATTEMPTS = 3

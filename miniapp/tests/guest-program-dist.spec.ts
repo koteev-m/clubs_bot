@@ -1062,7 +1062,7 @@ test('club news manager previews, confirms and reads delivery at 320 px', async 
       case path + '/EVENTS': return route.fulfill({ json: { items: [{ id: '18', title: '04.12.2026 23:00 · ' + night.title }] } });
       case path + '/preview':
         expect(req.postDataJSON()).toEqual({ topic: 'EVENTS', material: '18' });
-        return route.fulfill({ json: { id, topic: 'EVENTS', club, text: club + '\nМероприятие: Глубокий звук', audience,
+        return route.fulfill({ json: { id, topic: 'EVENTS', club, text: club + '\nГлубокий звук\nНачало — 04.12.2026 23:00', audience,
           expiresAt: new Date(Date.now() + remaining).toISOString() } });
       case path + '/confirm':
         confirmations++;
@@ -1091,6 +1091,7 @@ test('club news manager previews, confirms and reads delivery at 320 px', async 
   await preview.click();
   await expect(approval).toBeEnabled();
   await expect(page.getByText('Подписчиков на момент предпросмотра: 3')).toBeVisible();
+  await expect(page.getByText(/Начало — 04\.12\.2026 23:00/)).toBeVisible();
   expect(confirmations).toBe(0);
   await screenshot(page, 'news-staff-preview');
   await approval.evaluate(node => node.scrollIntoView({ block: 'center' }));

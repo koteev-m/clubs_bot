@@ -26,6 +26,7 @@ internal data class GuestNewsMaterial(
     val revision: String,
     val musicRevision: Long? = null,
     val localStart: String? = null,
+    private val fingerprintTitle: String = title,
 ) {
     fun view() =
         buildJsonObject {
@@ -36,13 +37,17 @@ internal data class GuestNewsMaterial(
     fun fingerprint(clubName: String): String =
         MessageDigest
             .getInstance("SHA-256")
-            .digest(listOf(clubName, id, title, revision).joinToString("\u0000").toByteArray())
+            .digest(listOf(clubName, id, fingerprintTitle, revision).joinToString("\u0000").toByteArray())
             .joinToString("") { "%02x".format(it) }
 
     fun text(
         clubName: String,
         topic: GuestNewsTopic,
-    ) = "$clubName\n${topic.label}: $title"
+    ): String =
+        when (topic) {
+            GuestNewsTopic.EVENTS -> "$clubName\n$title\nНачало — ${checkNotNull(localStart)}"
+            GuestNewsTopic.PHOTOS, GuestNewsTopic.MUSIC -> "$clubName\n${topic.label}: $title"
+        }
 }
 
 private val CLUB_TIME = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm", Locale.ROOT)
@@ -93,12 +98,14 @@ internal class GuestNewsContent(
                 night?.takeIf { it.id == row.long("id") && it.end > now }?.let {
                     val zone = clubNewsZone(club["timezone"]) ?: return@let null
                     val showcase = ShowcaseRecords(sql, ShowcaseScope(clubId, it.id)).published()
-                    val title = showcase?.title ?: row["title"] ?: "Ночь ${row["business_date"]}"
+                    val title = showcase?.title ?: row["title"]
                     GuestNewsMaterial(
                         it.id.toString(),
-                        title,
+                        title?.takeIf(String::isNotBlank) ?: "Вечеринка",
                         listOf(it.legacyStart, it.end, club["timezone"], showcase).joinToString("|"),
                         localStart = CLUB_TIME.format(it.legacyStart.atZone(zone)),
+                        // Keep the existing deduplication key even for a night without a published title.
+                        fingerprintTitle = title ?: "Ночь ${row["business_date"]}",
                     )
                 }
             }

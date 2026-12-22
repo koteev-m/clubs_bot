@@ -3,6 +3,7 @@ package com.example.bot.workers
 import com.example.bot.data.client.onboarding.GuestNewsOutcome
 import com.example.bot.data.client.onboarding.GuestNewsQueue
 import com.example.bot.data.client.onboarding.GuestNewsSend
+import com.example.bot.data.client.onboarding.GuestNewsTopic
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStarted
 import io.ktor.server.application.ApplicationStopped
@@ -48,8 +49,9 @@ internal class GuestClubNewsDelivery(
         queue.finish(send, result.outcome, result.messageId, result.wait, result.throttled)
     }
 
-    private fun payload(send: GuestNewsSend) =
-        buildJsonObject {
+    private fun payload(send: GuestNewsSend): JsonObject {
+        val button = if (send.topic == GuestNewsTopic.EVENTS) "Открыть вечеринку" else "Открыть в Night Concierge"
+        return buildJsonObject {
             put("chat_id", send.chat)
             put("text", send.text)
             put(
@@ -62,7 +64,7 @@ internal class GuestClubNewsDelivery(
                                 buildJsonArray {
                                     add(
                                         buildJsonObject {
-                                            put("text", "Открыть в Night Concierge")
+                                            put("text", button)
                                             put("url", "https://t.me/$botName?startapp=${send.startParam}")
                                         },
                                     )
@@ -73,6 +75,7 @@ internal class GuestClubNewsDelivery(
                 },
             )
         }
+    }
 }
 
 private data class Result(
