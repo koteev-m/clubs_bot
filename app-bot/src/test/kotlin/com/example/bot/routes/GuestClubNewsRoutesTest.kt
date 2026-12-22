@@ -1,10 +1,12 @@
 package com.example.bot.routes
 
+import com.example.bot.data.client.onboarding.GuestBookingNoticeQueue
 import com.example.bot.data.client.onboarding.GuestClubNews
 import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.PersonalNoticePacing
 import com.example.bot.data.client.onboarding.StaffNoticeQueue
 import com.example.bot.webapp.TEST_BOT_TOKEN
+import com.example.bot.workers.GuestBookingNoticeDelivery
 import com.example.bot.workers.GuestClubNewsDelivery
 import com.example.bot.workers.PersonalNoticeSendBudget
 import com.example.bot.workers.StaffNoticeDelivery
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.sql.DataSource
@@ -49,6 +52,67 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
+    @Test
+    fun `isolated rehearsal limits all three queues to one guest and one opted in employee`() =
+        scenario { source, fixture, news, time ->
+            for (table in listOf("guest_booking_notices", "guest_news_deliveries", "staff_notices")) {
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM $table"))
+            }
+            val staff = staffPath(fixture.club)
+            val root = "/api/guest-cabinet/clubs/${fixture.club}"
+            assertEquals(HttpStatusCode.OK, settings(prefs(fixture), 0, listOf("EVENTS")).first)
+            assertEquals(HttpStatusCode.OK, settings(prefs(fixture), 0, listOf("MUSIC"), user = FOREIGN).first)
+            val draft = preview(staff, fixture.night)
+            assertEquals("1", draft.string("audience"))
+            assertEquals("1", confirm(staff, draft.string("id")).string("total"))
+            ok(
+                "$C/clubs/${fixture.club}/staff-notices/settings",
+                THIRD_MANAGER,
+                JsonObject(obj("category" to "BOOKINGS") + ("enabled" to JsonPrimitive(true))),
+            )
+            val hold = ok("$root/holds", CABINET_GUEST, obj("nightId" to fixture.night, "tableId" to fixture.table))
+            val booking = ok("$root/bookings", CABINET_GUEST, confirmation(fixture, hold, 2))
+            time.time = fixture.start
+            val clubs = setOf(fixture.club.toLong())
+            val captured = mutableListOf<JsonObject>()
+            val sink: suspend (JsonObject) -> TelegramBookingReply = { payload ->
+                captured += payload
+                check(captured.size <= 3 && payload.string("chat_id") in setOf("$CABINET_GUEST", "$THIRD_MANAGER"))
+                SENT
+            }
+            val guests =
+                GuestBookingNoticeDelivery(
+                    GuestBookingNoticeQueue(source, time),
+                    GuestPublication(clubs, setOf(CABINET_GUEST)),
+                    Instant.EPOCH,
+                    "synthetic_bot",
+                    time,
+                    sink,
+                )
+            val team =
+                StaffNoticeDelivery(
+                    StaffNoticeQueue(source, clubs, time),
+                    Instant.EPOCH,
+                    "synthetic_bot",
+                    time,
+                    PersonalNoticeSendBudget(),
+                    sink,
+                )
+            assertTrue(guests.runOnce())
+            assertTrue(team.runOnce())
+            assertTrue(worker(news, sink).runOnce())
+            val expected = listOf("$CABINET_GUEST", "$THIRD_MANAGER", "$CABINET_GUEST")
+            assertEquals(expected, captured.map { it.string("chat_id") })
+            assertTrue(captured[0].toString().contains("gc_${fixture.club}_b_${booking.string("id")}"))
+            assertTrue(captured[1].toString().contains("wn_"))
+            assertTrue(captured[2].toString().contains("gc_${fixture.club}_e_${fixture.night}"))
+            time.time = time.time.plusSeconds(61)
+            assertFalse(guests.runOnce())
+            assertFalse(team.runOnce())
+            assertFalse(worker(news, sink).runOnce())
+            assertEquals(3, captured.size)
+        }
+
     @Test
     fun `club news and canonical booking share Telegram cooldown and keep recipients separate`() =
         scenario { source, fixture, news, time ->
@@ -160,6 +224,11 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals(HttpStatusCode.BadRequest, settings(recipient, 0, listOf("EVENTS"), quiet = 30 to 30).first)
             assertEquals(HttpStatusCode.OK, settings(recipient, 0, listOf("EVENTS")).first)
             assertEquals("0", ok(recipient, FOREIGN).string("version"))
+            val events = ok("$staff/EVENTS", SECOND_MANAGER).getValue("items").jsonArray
+            val option = events.single { it.jsonObject.string("id") == fixture.night.toString() }
+            val zone = ZoneId.of(source.scalar("SELECT timezone FROM clubs WHERE id=${fixture.club}"))
+            val start = fixture.start.atZone(zone).format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
+            assertTrue(option.jsonObject.string("title").startsWith("$start · "))
             val draft = preview(staff, fixture.night)
             assertEquals("1", draft.string("audience"))
             assertFalse(draft.toString().contains(CABINET_GUEST.toString()))
@@ -201,6 +270,13 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             ensureLegacyConsent(source, fixture.club.toLong())
             val empty = preview(staff, fixture.night)
             assertEquals("0", empty.string("audience"))
+            val emptyId = empty.string("id")
+            val response = requestAs("$staff/confirm", SECOND_MANAGER, obj("id" to emptyId))
+            assertEquals(HttpStatusCode.Conflict, response.status)
+            assertEquals("0", source.scalar("SELECT COUNT(*) FROM guest_news_campaigns WHERE confirmed_at IS NOT NULL"))
+            // Existing empty receipts remain readable but must not consume the material's duplicate key.
+            source.exec("UPDATE guest_news_campaigns SET confirmed_at=created_at WHERE id='$emptyId'")
+            assertEquals("0", confirm(staff, emptyId).string("total"))
             val version = settings(recipient, 0, listOf("EVENTS")).second.string("version")
             val draft = preview(staff, fixture.night)
             time.time = time.time.plusSeconds(1)
@@ -375,6 +451,34 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             source.exec("UPDATE clubs SET timezone='Europe/Moscow' WHERE id=${fixture.club}")
             assertTrue(worker(news) { SENT }.runOnce())
             assertEquals("1", source.scalar("SELECT attempts FROM guest_news_deliveries"))
+        }
+
+    @Test
+    fun `a prepared campaign never sends to a superseded Telegram account`() =
+        scenario { source, fixture, news, _ ->
+            val staff = staffPath(fixture.club)
+            assertEquals(HttpStatusCode.OK, settings(prefs(fixture), 0, listOf("EVENTS")).first)
+            confirm(staff, preview(staff, fixture.night).string("id"))
+            val prepared = checkNotNull(news.queue.begin(checkNotNull(news.queue.claim(Instant.EPOCH))))
+            assertEquals(CABINET_GUEST, prepared.chat)
+            source.exec("UPDATE users SET telegram_user_id=765432109 WHERE telegram_user_id=$CABINET_GUEST")
+            assertFalse(news.queue.canStart(prepared))
+            assertEquals("SKIPPED", source.scalar("SELECT status FROM guest_news_deliveries WHERE id=${prepared.id}"))
+        }
+
+    @Test
+    fun `campaign expiry after preparation prevents sending within the last start window`() =
+        scenario { source, fixture, news, time ->
+            val staff = staffPath(fixture.club)
+            val release = addRelease(source, fixture, time)
+            assertEquals(HttpStatusCode.OK, settings(prefs(fixture), 0, listOf("MUSIC")).first)
+            confirm(staff, preview(staff, release, "MUSIC").string("id"))
+            time.time = time.time.plusSeconds(3 * 86_400L - 1)
+            val prepared = checkNotNull(news.queue.begin(checkNotNull(news.queue.claim(Instant.EPOCH))))
+            time.time = time.time.plusSeconds(1)
+            assertTrue(time.time < prepared.validUntil)
+            assertFalse(news.queue.canStart(prepared))
+            assertEquals("SKIPPED", source.scalar("SELECT status FROM guest_news_deliveries WHERE id=${prepared.id}"))
         }
 
     @Test

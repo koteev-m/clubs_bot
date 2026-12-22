@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { CalendarDays, Camera, ChevronLeft, Music2 } from 'lucide-react';
 import axios from 'axios';
+import { useNoticeLeaveGuard } from '../../shared/noticeNavigation';
 import { guestApi } from './guest-api';
 import { clubNewsTopics, type NewsTopic } from '../../shared/clubNews';
 import './GuestClubNewsSettings.css';
@@ -15,8 +16,10 @@ const minutes = (value: string) => {
   return hours * 60 + mins;
 };
 
-export function GuestClubNewsSettings({ club, name, request, enabled, back }: {
-  club: string; name: string; request: ReturnType<typeof guestApi>; enabled: boolean; back: () => void;
+const topicIcons = { EVENTS: CalendarDays, PHOTOS: Camera, MUSIC: Music2 };
+
+export function GuestClubNewsSettings({ club, name, zone, request, enabled, back }: {
+  club: string; name: string; zone: string; request: ReturnType<typeof guestApi>; enabled: boolean; back: () => void;
 }) {
   const [saved, setSaved] = useState<Preference>();
   const [topics, setTopics] = useState<NewsTopic[]>([]);
@@ -26,6 +29,7 @@ export function GuestClubNewsSettings({ club, name, request, enabled, back }: {
   const [error, setError] = useState('');
   const [needsReload, setNeedsReload] = useState(false);
   const [status, setStatus] = useState('');
+  const [reading, setReading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [attempt, retry] = useState(0);
   const write = useRef<AbortController>();
@@ -42,20 +46,29 @@ export function GuestClubNewsSettings({ club, name, request, enabled, back }: {
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    setError('');
+    setError(''); setReading(true); setStatus('');
     void request<Preference>(path, { signal: controller.signal }).then(value => {
       if (!controller.signal.aborted) {
         if (installedVersion.current !== value.version) restore(value);
-        setNeedsReload(false);
+        setNeedsReload(false); setReading(false);
       }
     }, () => {
-      if (!controller.signal.aborted) { setNeedsReload(true); setError('Не удалось загрузить подписки.'); }
+      if (!controller.signal.aborted) { setReading(false); setNeedsReload(true); setError('Не удалось загрузить подписки.'); }
     });
     return () => { controller.abort(); write.current?.abort(); write.current = undefined; setBusy(false); };
   }, [path, request, enabled, attempt]);
 
+  const locked = busy || reading || !enabled || needsReload;
+  const windowInvalid = quiet === 'yes' && (!start || !end || start === end);
+  const dirty = saved && (topics.length !== saved.topics.length || topics.some(id => !saved.topics.includes(id)) ||
+    (topics.length > 0 && (quiet === 'yes'
+      ? minutes(start) !== saved.quietStart || minutes(end) !== saved.quietEnd
+      : saved.quietStart != null)));
+  useNoticeLeaveGuard(() => ({ pending: busy, dirty: Boolean(dirty) }));
+  const canSave = !locked && dirty && (!topics.length || (quiet && !windowInvalid));
+
   async function save(next: NewsTopic[]) {
-    if (!saved || !enabled || write.current) return;
+    if (!saved || locked || write.current || (next.length ? !canSave : !saved.topics.length)) return;
     const controller = new AbortController();
     write.current = controller;
     setError(''); setStatus(''); setBusy(true);
@@ -82,36 +95,52 @@ export function GuestClubNewsSettings({ club, name, request, enabled, back }: {
 
   return <section className="gc-card gc-news-settings">
     <button type="button" className="gc-link" onClick={back}><ChevronLeft size={16} />К профилю</button>
-    <p className="gc-muted">{name} · до одного сообщения за 24 часа</p>
-    {!saved && !error && <p role="status">Загружаем подписки…</p>}
-    {error && <p role="alert">{error} <button className="gc-link" onClick={() => { installedVersion.current = undefined; retry(n => n + 1); }}>Обновить</button></p>}
-    {status && <p role="status">{status}</p>}
-    {saved && <form onSubmit={event => { event.preventDefault(); void save(topics); }}>
-      <fieldset disabled={busy || !enabled || needsReload}>
+    <p><strong>{name}</strong> · до одного сообщения за 24 часа</p>
+    <p className="gc-muted">Подтверждения и отмены брони не зависят от подписки и тихих часов.</p>
+    {reading && <p role="status">Загружаем подписки…</p>}
+    {error && <p role="alert">{error} <button className="gc-link" onClick={() => {
+      installedVersion.current = undefined; setReading(true); retry(n => n + 1);
+    }}>Обновить</button></p>}
+    {saved && <form onSubmit={event => { event.preventDefault(); if (canSave) void save(topics); }}
+      onChange={() => { setStatus(''); setError(''); }}>
+      <fieldset disabled={locked}>
         <legend>Что получать</legend>
-        {clubNewsTopics.map(({ id, label }) => <label className="gc-consent" key={id}>
-          <input type="checkbox" checked={topics.includes(id)}
-            onChange={event => setTopics(old => event.target.checked ? [...old, id] : old.filter(topic => topic !== id))} />
-          {label}
-        </label>)}
+        {clubNewsTopics.map(({ id, label }) => {
+          const Icon = topicIcons[id];
+          return <label className="gc-news-option" key={id}>
+            <Icon size={19} aria-hidden="true" />
+            {label}
+            <input type="checkbox" checked={topics.includes(id)}
+              onChange={event => setTopics(event.target.checked ? [...topics, id] : topics.filter(topic => topic !== id))} />
+          </label>;
+        })}
       </fieldset>
-      {!!topics.length && <fieldset disabled={busy || !enabled || needsReload}>
+      {!!topics.length && <fieldset disabled={locked}>
         <legend>Когда получать</legend>
-        <p className="gc-muted">Тихие часы указаны по времени клуба</p>
-        <label className="gc-consent"><input type="radio" name="quiet" checked={quiet === 'no'} onChange={() => setQuiet('no')} />Без тихих часов</label>
-        <label className="gc-consent"><input type="radio" name="quiet" checked={quiet === 'yes'} onChange={() => setQuiet('yes')} />Тихие часы</label>
-        {quiet === 'yes' && <div className="gc-news-hours">
-          {start && end && <p className="gc-muted" aria-live="polite">{start}–{end}</p>}
-          <label>С <input type="time" required value={start} onChange={event => setStart(event.target.value)} /></label>
-          <label>До <input type="time" required value={end} onChange={event => setEnd(event.target.value)} /></label>
-        </div>}
+        <div className="gc-news-options">
+          <label><input type="radio" name="quiet" checked={quiet === 'no'} onChange={() => setQuiet('no')} />Без тихих часов</label>
+          <label><input type="radio" name="quiet" checked={quiet === 'yes'} onChange={() => setQuiet('yes')} />Тихие часы</label>
+        </div>
+        <p className="gc-muted">Тихие часы указаны по времени клуба · {zone}</p>
+        {quiet === 'yes' && <>
+          <div className="gc-news-hours">
+            <label>С <input type="time" required value={start} onChange={event => setStart(event.target.value)} /></label>
+            <label>До <input type="time" required value={end} onChange={event => setEnd(event.target.value)} /></label>
+          </div>
+          {windowInvalid
+            ? <p role="alert">Укажите разное время начала и окончания.</p>
+            : <p className="gc-muted" aria-live="polite">Без новостей · {start}–{end}{start > end && ' (до следующего дня)'}</p>}
+        </>}
       </fieldset>}
-      <button className="gc-primary" disabled={busy || !enabled || needsReload ||
-        (!topics.length && !saved.topics.length) ||
-        (!!topics.length && (!quiet || (quiet === 'yes' && (!start || !end || start === end))))}>
+      {status && <p role="status" className="gc-news-result">{status}</p>}
+      {!status && !locked && !error && <p className="gc-muted" role="status">
+        {dirty ? (topics.length && !quiet ? 'Выберите режим тихих часов.' : 'Изменения ещё не сохранены.')
+          : saved.topics.length ? 'Подписка активна' : 'Вы пока не подписаны на новости.'}
+      </p>}
+      <button className="gc-primary" disabled={!canSave}>
         {busy ? 'Сохраняем…' : 'Сохранить подписки'}
       </button>
-      {saved.topics.length > 0 && <button type="button" className="gc-secondary" disabled={busy || !enabled || needsReload}
+      {saved.topics.length > 0 && <button type="button" className="gc-secondary" disabled={locked}
         onClick={() => void save([])}>Отключить все новости клуба</button>}
     </form>}
   </section>;

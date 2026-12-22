@@ -6,6 +6,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 enum class GuestNewsTopic(
@@ -23,11 +25,12 @@ internal data class GuestNewsMaterial(
     val title: String,
     val revision: String,
     val musicRevision: Long? = null,
+    val localStart: String? = null,
 ) {
     fun view() =
         buildJsonObject {
             put("id", id)
-            put("title", title)
+            put("title", localStart?.let { "$it · $title" } ?: title)
         }
 
     fun fingerprint(clubName: String): String =
@@ -41,6 +44,8 @@ internal data class GuestNewsMaterial(
         topic: GuestNewsTopic,
     ) = "$clubName\n${topic.label}: $title"
 }
+
+private val CLUB_TIME = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm", Locale.ROOT)
 
 internal class GuestNewsContent(
     private val sql: OnboardingSql,
@@ -86,12 +91,14 @@ internal class GuestNewsContent(
             GuestNewsTopic.EVENTS -> {
                 val night = sql.verifiedLinkedCanonicalNight(clubId, row.long("event_id"), club["timezone"])
                 night?.takeIf { it.id == row.long("id") && it.end > now }?.let {
+                    val zone = clubNewsZone(club["timezone"]) ?: return@let null
                     val showcase = ShowcaseRecords(sql, ShowcaseScope(clubId, it.id)).published()
                     val title = showcase?.title ?: row["title"] ?: "Ночь ${row["business_date"]}"
                     GuestNewsMaterial(
                         it.id.toString(),
                         title,
                         listOf(it.legacyStart, it.end, club["timezone"], showcase).joinToString("|"),
+                        localStart = CLUB_TIME.format(it.legacyStart.atZone(zone)),
                     )
                 }
             }

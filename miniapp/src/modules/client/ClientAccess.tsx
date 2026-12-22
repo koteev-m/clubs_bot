@@ -2,6 +2,7 @@ import type { ClientAuthorityFailure } from './onboarding.api';
 import { invitationRole, invitationScope } from './InvitationDelivery';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useInitData } from '../auth/hooks/useInitData';
+import { useNoticeLeaveGuard } from '../../shared/noticeNavigation';
 import { FilePickerSession } from '../../shared/ui/FilePickerInput';
 import NewClub, { blankNewVenue } from './NewClub';
 import { authorityLost, bindClientSession, endWorkingSession, trackWorkingActivity } from './onboarding.api';
@@ -310,6 +311,10 @@ function ClientWorkspace({
   const offerInitialShortcut = useRef(screen.type === 'home');
   const approvedBack = useRef<number | null>(null);
   const sectionPending = useRef(false);
+  useNoticeLeaveGuard(() => ({
+    pending: sectionPending.current || createClub.blocked || invitationCommand.blocked,
+    dirty: dirty.current,
+  }));
   const reportSectionPending = useCallback((value: boolean) => {
     sectionPending.current = value;
   }, []);

@@ -15,6 +15,7 @@ import ClientAccess from '../modules/client/ClientAccess';
 import { readClientEntry, readStaffNoticeStart } from '../modules/client/clientEntry';
 import { useTelegram } from './providers/TelegramProvider';
 import CabinetEntry from './CabinetEntry';
+import { noticeNavigation } from '../shared/noticeNavigation';
 import { FilePickerSession } from '../shared/ui/FilePickerInput';
 
 const ManagedPilotGuest = lazy(() => import('../modules/managed-bot/ManagedPilotGuest'));
@@ -73,20 +74,25 @@ export default function App() {
       const query = guestQueryStart(params);
       const previous = observedGuestLaunch.current;
       const sdk = webApp.initData ? webApp.initDataUnsafe?.start_param : previous.sdk;
-      observedGuestLaunch.current = { query, sdk };
       const staffUrl = readClientEntry(location.search, location.hash).staffNotice;
       const staff = staffUrl && staffUrl !== observedStaffUrl.current
         ? staffUrl
         : sdk !== previous.sdk ? readStaffNoticeStart(sdk) : undefined;
+      const explicit = query && query !== previous.query ? query : sdk && sdk !== previous.sdk ? sdk : undefined;
+      const guest = explicit && guestStart.test(explicit) ? explicit : undefined;
+      const decision = staff || guest ? noticeNavigation() : 'open';
+      // Reconsider the same link on foreground after the original command has been resolved.
+      if (decision === 'defer') return;
+      observedGuestLaunch.current = { query, sdk };
       observedStaffUrl.current = staffUrl;
+      if (decision === 'cancel') return;
       if (staff) {
         setStaffLaunch(staff);
         return;
       }
-      const explicit = query && query !== previous.query ? query : sdk && sdk !== previous.sdk ? sdk : undefined;
-      if (explicit && guestStart.test(explicit)) {
+      if (guest) {
         setStaffLaunch(undefined);
-        setGuestIntent((value) => ({ start: explicit, sequence: value.sequence + 1 }));
+        setGuestIntent((value) => ({ start: guest, sequence: value.sequence + 1 }));
       }
     }
     observeGuestLaunch();
@@ -162,7 +168,11 @@ export default function App() {
         setStaffLaunch(undefined);
       }} />;
   }
-  if (workingMode === 'guest' || mode === 'guest-cabinet' || ((!mode || mode === 'cabinet') && guestLaunch && guestStart.test(guestLaunch))) {
+  // A later notification can arrive while the WebView still has the initial staff cabinet URL.
+  const warmGuestNotice = mode === 'client' && guestIntent.sequence > 0 && !clientEntry.token &&
+    /^gc_[1-9][0-9]*_[berm]_/.test(guestLaunch ?? '');
+  if (workingMode === 'guest' || mode === 'guest-cabinet' ||
+    ((!mode || mode === 'cabinet' || warmGuestNotice) && guestLaunch && guestStart.test(guestLaunch))) {
     return <Suspense fallback={<main lang="ru" aria-busy="true">Загружаем гостевой кабинет…</main>}>
       <GuestCabinet key={guestIntent.sequence} start={guestLaunch} onOwner={() => setWorkingMode('platform-owner')} />
     </Suspense>;

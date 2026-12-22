@@ -822,7 +822,7 @@ test('Telegram notice launch opens the current own booking and hides a missing b
   let owner = true;
   const booking = {
     ...night, id: uuid, nightId: night.id, hallName: 'Зал', tableNumber: 2, guests: 3,
-    status: 'CANCELLED', upcoming: false, canCancel: false,
+    status: 'CANCELLED', upcoming: false, canCancel: false, minDeposit: '0', receivedMinor: '0',
   };
   await page.route('**/api/**', (route) => {
     const pathname = new URL(route.request().url()).pathname;
@@ -841,6 +841,9 @@ test('Telegram notice launch opens the current own booking and hides a missing b
   const url = '/app?mode=cabinet#' + telegram;
   await page.goto(url);
   await expect(page.getByText('Отменена', { exact: true })).toBeVisible();
+  await expect(page.getByText('Без минимального депозита')).toBeVisible();
+  await expect(page.getByText(/не число|NaN/i)).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('guest-booking.png') });
 
   owner = false;
   await page.goto('about:blank');

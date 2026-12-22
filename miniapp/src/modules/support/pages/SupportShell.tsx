@@ -1,3 +1,4 @@
+import { useNoticeLeaveGuard } from '../../../shared/noticeNavigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   closeSupportTicket,
@@ -121,7 +122,9 @@ function removeSupportMode() {
 }
 
 /** Operational support surface. Server responses are the only source of authorization scope. */
-export default function SupportShell({ credential: initData, clubId, initialTicketId, onExit = removeSupportMode }: { credential?: string; clubId?: string; initialTicketId?: number; onExit?: () => void } = {}) {
+export default function SupportShell({
+  credential: initData, clubId, initialTicketId, noticeRead, onExit = removeSupportMode,
+}: { credential?: string; clubId?: string; initialTicketId?: number; noticeRead?: object; onExit?: () => void } = {}) {
   const credential = useMemo(() => initData && clubId ? { initData, clubId } : initData, [initData, clubId]);
   const [clubs, setClubs] = useState<SupportClub[]>([]);
   const [clubsStatus, setClubsStatus] = useState<RequestStatus>('loading');
@@ -152,6 +155,7 @@ export default function SupportShell({ credential: initData, clubId, initialTick
   const ticketsRequestId = useRef(0);
   const threadRequestId = useRef(0);
   const mutationInFlight = useRef(false);
+  useNoticeLeaveGuard(() => ({ pending: mutationInFlight.current || mutationAction !== null, dirty: Boolean(replyText.trim()) }));
 
   const clearThread = useCallback(() => {
     threadRequestId.current += 1;
@@ -226,7 +230,7 @@ export default function SupportShell({ credential: initData, clubId, initialTick
       });
 
     return () => controller.abort();
-  }, [clubsRefresh, credential, forbidden, handleForbidden]);
+  }, [clubsRefresh, credential, forbidden, handleForbidden, noticeRead]);
 
   useEffect(() => {
     if (clubsStatus !== 'ready' || selectedClubId === null) return;
@@ -295,7 +299,7 @@ export default function SupportShell({ credential: initData, clubId, initialTick
       });
 
     return () => controller.abort();
-  }, [credential, forbidden, handleForbidden, selectedTicketId, threadRefresh]);
+  }, [credential, forbidden, handleForbidden, selectedTicketId, threadRefresh, noticeRead]);
 
   const handleSelectClub = useCallback(
     (clubId: number | null) => {

@@ -104,7 +104,8 @@ class GuestNewsQueue internal constructor(
             pacing()
             val candidate =
                 sql.row(
-                    "SELECT d.user_id,d.consent_version,c.topic,c.client_id,c.author_id,c.material_id,c.fingerprint " +
+                    "SELECT d.user_id,d.consent_version,c.topic,c.client_id,c.author_id," +
+                        "c.material_id,c.fingerprint,c.confirmed_at " +
                         "FROM guest_news_deliveries d " +
                         "JOIN guest_news_campaigns c ON c.id=d.campaign_id AND c.club_id=d.club_id " +
                         "WHERE d.id=? AND d.club_id=? AND d.status='SENDING' AND d.claim_id=?",
@@ -119,7 +120,13 @@ class GuestNewsQueue internal constructor(
                 return@transaction false
             }
             val pref = preference(send.clubId, candidate.long("user_id"), lock = true)
-            if (!consented(pref, topic, candidate.long("consent_version"))) {
+            val recipient = sql.row("SELECT telegram_user_id FROM users WHERE id=?", candidate.long("user_id"))
+            val currentChat = recipient?.get("telegram_user_id")?.toLongOrNull()
+            val sameRecipient = currentChat == send.chat && acceptsTelegram(send.chat)
+            if (!sameRecipient ||
+                !consented(pref, topic, candidate.long("consent_version")) ||
+                candidate.instant("confirmed_at").plusSeconds(CAMPAIGN_SECONDS) <= now
+            ) {
                 skip(send.id)
                 return@transaction false
             }
@@ -324,7 +331,7 @@ private fun quietHours(pref: DbRow): GuestNewsQuiet? =
         GuestNewsQuiet(start, checkNotNull(pref["quiet_end"]).toInt())
     }
 
-private fun clubNewsZone(value: String?): ZoneId? = value?.takeIf(CLUB_ZONE_IDS::contains)?.let(ZoneId::of)
+internal fun clubNewsZone(value: String?): ZoneId? = value?.takeIf(CLUB_ZONE_IDS::contains)?.let(ZoneId::of)
 
 private val CLUB_ZONE_IDS = ZoneId.getAvailableZoneIds()
 

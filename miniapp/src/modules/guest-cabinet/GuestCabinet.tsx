@@ -401,6 +401,9 @@ export function GuestSession({
   useEffect(() => {
     if (onManage) return;
     const hash = () => {
+      // Telegram launch parameters belong to App, including a refused or deferred transition.
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      if (fragment.has('tgWebAppStartParam') || fragment.has('tgWebAppData')) return;
       const next = initialRoute(first);
       if (next.startsWith('e/')) setFloor(undefined);
       setError('');
@@ -738,7 +741,7 @@ export function GuestSession({
     {(page === 'playlists' || page === 'pl') && <GuestPlaylists key={route} clubId={home.clubId}
       playlistId={page === 'pl' ? selected : undefined} credential={credential} request={request} enabled={enabled}
       open={id => go('pl/' + id)} back={back} />}
-    {page === 'news' && <GuestClubNewsSettings club={home.clubId} name={home.name} request={request} enabled={enabled} back={back} />}
+    {page === 'news' && <GuestClubNewsSettings key={home.clubId + "/" + home.guestId} club={home.clubId} name={home.name} zone={home.timezone} request={request} enabled={enabled} back={back} />}
     {page === 'signup' && registrationToken && <GuestRegistration key={registrationToken} request={request}
       club={home.clubId} credential={credential} token={registrationToken} name={home.guestName ?? ''} enabled={enabled}
       invitations={() => go('invitations')} />}

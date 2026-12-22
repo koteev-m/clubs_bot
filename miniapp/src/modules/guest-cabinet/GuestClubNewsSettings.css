@@ -1,20 +1,33 @@
-.gc-news-settings form,
-.gc-news-settings fieldset { display: grid; gap: 0.75rem; min-width: 0; }
-.gc-news-settings fieldset { border: 0; padding: 0; margin: 0 0 0.5rem; }
-.gc-news-settings legend { font-weight: 600; margin-bottom: 0.5rem; }
-.gc-news-settings label { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }
-.gc-news-settings input { font: inherit; max-width: 100%; }
-.gc-news-hours { display: flex; gap: 0.75rem; flex-wrap: wrap; }
-
-.gc-shell .gc-news-settings .gc-consent { min-height: 2.75rem; }
-.gc-shell .gc-news-settings .gc-consent input {
-  width: 1.2rem;
-  height: 1.2rem;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
+.gc-news-settings form, .gc-news-settings fieldset { display: grid; gap: 8px; min-width: 0; }
+.gc-news-settings fieldset { border: 0; padding: 0; margin: 4px 0 0; }
+.gc-news-settings legend { font-size: 1.1rem; font-weight: 700; margin-bottom: 10px; }
+.gc-shell .gc-news-settings p { margin: 0; }
+.gc-news-settings .gc-muted { font-size: .92rem; }
+.gc-shell .gc-news-settings > .gc-muted { margin-top: 6px; }
+.gc-shell .gc-news-option, .gc-shell .gc-news-options label {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--nc-line);
+  border-radius: var(--nc-control-radius);
+  min-height: 48px;
+  cursor: pointer;
 }
-.gc-news-hours label { flex: 1 1 7rem; }
-.gc-news-hours input { width: 100%; }
-
-.gc-news-hours p { flex-basis: 100%; margin: 0; }
+.gc-news-option svg, .gc-news-result { color: var(--nc-accent); }
+.gc-news-option:has(:checked), .gc-news-options label:has(:checked) {
+  background: var(--nc-tint);
+  border-color: var(--nc-accent);
+}
+.gc-shell .gc-news-settings :is([type="checkbox"], [type="radio"]) {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--nc-accent);
+}
+.gc-news-options, .gc-news-hours { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.gc-shell .gc-news-options label { grid-template-columns: auto minmax(0, 1fr); font-size: .93rem; }
+.gc-shell .gc-news-hours label { min-width: 0; gap: 4px; }
+.gc-news-settings :is(label, button, input) { scroll-margin-block: 12px calc(80px + var(--gc-nav-bottom-inset)); }
+.gc-news-settings [role="alert"] { color: var(--nc-danger); }

@@ -1,4 +1,4 @@
-import { Bot, Bell, AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart3, ChevronRight, ClipboardList, Copy, Image, Images, Map, Music, Settings, Store, Users, Wallet } from 'lucide-react';
+import { Bot, Bell, Send, AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart3, ChevronRight, ClipboardList, Copy, Image, Images, Map, Music, Settings, Store, Users, Wallet } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { businessRoleNames, type ClubProfile } from './onboarding.types';
@@ -31,9 +31,9 @@ function GuestLink({ link, busy }: { link: string; busy: boolean }) {
   </section>;
 }
 
-export default function ClubManagement({ profile, open, back, busy, guestProgram, showcase, photoReports, news, music, managedBot }: {
+export default function ClubManagement({ profile, open, back, busy, guestProgram, showcase, photoReports, news, notices, music, managedBot }: {
   profile: ClubProfile; open: (section: Section) => void; back: () => void;
-  busy: boolean; guestProgram?: () => void; showcase?: () => void; photoReports?: () => void; news?: () => void; music?: () => void; managedBot?: () => void;
+  busy: boolean; guestProgram?: () => void; showcase?: () => void; photoReports?: () => void; news?: () => void; notices?: () => void; music?: () => void; managedBot?: () => void;
 }) {
   const can = (code: string) => profile.permissions.includes('client.club.' + code);
   const role = profile.businessRole;
@@ -92,7 +92,7 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
       </details>
     </header>
     <h2>Управление клубом</h2>
-    {(main.length > 0 || showcase || photoReports || news || music || managedBot) && <nav aria-label="Управление клубом" className="club-ux-main">
+    {(main.length > 0 || showcase || photoReports || notices || news || music || managedBot) && <nav aria-label="Управление клубом" className="club-ux-main">
       {main.map(row)}
       {managedBot && <button type="button" disabled={busy} className="club-ux-row" onClick={managedBot}>
         <span className="club-ux-icon" aria-hidden="true"><Bot /></span>
@@ -113,9 +113,14 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
         <Music size={18} aria-hidden="true" /><span><strong>Музыка</strong><small>Треки и DJ-сеты</small></span>
         <ChevronRight size={17} aria-hidden="true" />
       </button>}
-      {news && <button type="button" disabled={busy} className="club-ux-row" onClick={news}>
+      {notices && <button type="button" disabled={busy} className="club-ux-row" onClick={notices}>
         <span className="club-ux-icon" aria-hidden="true"><Bell /></span>
-        <span><strong>Новости клуба</strong><small>Уведомления об опубликованных материалах</small></span>
+        <span><strong>Рабочие уведомления</strong><small>Что получать в личный чат</small></span>
+        <ChevronRight className="club-ux-chevron" aria-hidden="true" />
+      </button>}
+      {news && <button type="button" disabled={busy} className="club-ux-row" onClick={news}>
+        <span className="club-ux-icon" aria-hidden="true"><Send /></span>
+        <span><strong>Новости клуба</strong><small>Отправить новость подписчикам</small></span>
         <ChevronRight className="club-ux-chevron" aria-hidden="true" />
       </button>}
     </nav>}
@@ -124,6 +129,6 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
       <h3>Настройки заведения</h3>
       {settings.map(row)}
     </nav>}
-    {!main.length && !settings.length && !showcase && !photoReports && !news && !music && <p>Разделы настройки пока не делегированы.</p>}
+    {!main.length && !settings.length && !showcase && !photoReports && !notices && !news && !music && <p>Разделы настройки пока не делегированы.</p>}
   </section>;
 }

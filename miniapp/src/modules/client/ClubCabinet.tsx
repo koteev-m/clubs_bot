@@ -11,6 +11,7 @@ import type { ClientLayout } from './layout.api';
 import { PreparationView } from './preparation.types';
 import ClubPreparation from './ClubPreparation';
 import ClubNightDesk from './ClubNightDesk';
+import { useNoticeLeaveGuard } from '../../shared/noticeNavigation';
 import StaffNoticeSettings from './StaffNoticeSettings';
 import StaffTasks, { StaffTasksEntry } from './StaffTasks';
 import type { WorkspaceLocation } from './ClubNightWorkspaceViews';
@@ -412,6 +413,7 @@ function Cabinet({
     },
     [reportPending],
   );
+  useNoticeLeaveGuard(() => ({ pending, dirty: dirty.current }));
   const canLeave = () =>
     !pending &&
     (!dirty.current ||
@@ -614,7 +616,7 @@ function Cabinet({
   if (profile && noticeSettingsOpen && canConfigureNotices) {
     return <Shell title="Рабочие уведомления" subtitle={profile.name} backDisabled={pending}
       back={() => { if (canLeave()) setNoticeSettingsOpen(false); }}>
-      <StaffNoticeSettings credential={credential} clubId={id} reportPending={trackPending} />
+      <StaffNoticeSettings key={id} credential={credential} clubId={id} reportPending={trackPending} />
     </Shell>;
   }
   if (profile && guestProgramOpen && hasGuestProgram) {
@@ -695,6 +697,7 @@ function Cabinet({
             showcase={canEditShowcase ? () => { if (canLeave()) setShowcaseOpen(true); } : undefined}
             photoReports={photoReportsAccess ? () => { if (canLeave()) setPhotoReportsOpen(true); } : undefined}
             music={canManageMusic ? () => { if (canLeave()) setMusicOpen(true); } : undefined}
+            notices={canConfigureNotices ? openNoticeSettings : undefined}
             news={canSendNews ? () => { if (canLeave()) setNewsOpen(true); } : undefined}
             guestProgram={hasGuestProgram ? () => setGuestProgramOpen(true) : undefined} />)}
       {backgroundRefresh && <RemoteState {...remote} />}

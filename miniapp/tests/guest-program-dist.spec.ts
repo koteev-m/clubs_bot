@@ -925,6 +925,7 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'ligh
     });
     let stored = { version: '0', topics: [] as string[], quietStart: null, quietEnd: null };
     const event = { ...night, businessDate: night.date, cutoffAt: night.endsAt };
+    let loseReply = false;
     await page.route('**/api/**', (route) => {
       const req = route.request();
       const path = new URL(req.url()).pathname;
@@ -938,6 +939,7 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'ligh
           if (topics.length) expect(quietMode).toBe(quietStart == null ? 'NONE' : 'WINDOW');
           expect(version).toBe(stored.version);
           stored = { version: String(Number(version) + 1), topics, quietStart, quietEnd };
+          if (loseReply) return route.abort();
         }
         return route.fulfill({ json: stored });
       }
@@ -962,10 +964,31 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'ligh
     await page.getByRole('button', { name: 'Профиль', exact: true }).click();
     await page.getByRole('button', { name: 'Новости клуба', exact: true }).click();
     await page.getByLabel('Мероприятия и афиши').check();
+    const leave = page.waitForEvent('dialog');
+    page.once('dialog', dialog => dialog.dismiss());
+    await page.evaluate(() => {
+      history.replaceState(history.state, '', '/app?startapp=gc_1_e_18');
+      dispatchEvent(new Event('pageshow'));
+    });
+    expect((await leave).type()).toBe('confirm');
+    const hashLeave = page.waitForEvent('dialog');
+    page.once('dialog', dialog => dialog.dismiss());
+    await page.evaluate(() => {
+      location.hash = 'tgWebAppStartParam=wn_00000000-0000-4000-8000-000000000001';
+    });
+    expect((await hashLeave).type()).toBe('confirm');
+    await expect(page.getByLabel('Мероприятия и афиши')).toBeChecked();
     await expect(page.getByRole('button', { name: 'Сохранить подписки' })).toBeDisabled();
     await expect(page.getByText('Тихие часы указаны по времени клуба')).toBeVisible();
     await expect(page.getByLabel('Часовой пояс', { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/по времени клуба · Europe\/Moscow/)).toBeVisible();
     await page.getByLabel('Тихие часы', { exact: true }).check();
+    const end = page.getByLabel('До', { exact: true });
+    await end.fill('23:00');
+    await expect(page.getByText('Укажите разное время начала и окончания.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Сохранить подписки' })).toBeDisabled();
+    await end.fill('09:00');
+    await expect(page.getByText(/до следующего дня/)).toBeVisible();
     await page.getByRole('button', { name: 'Сохранить подписки' }).click();
     await expect(page.getByText('Подписки сохранены.')).toBeVisible();
     expect(stored.quietStart).toBe(1380);
@@ -975,6 +998,14 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'ligh
     await expect(page.getByLabel('Мероприятия и афиши')).toBeChecked();
     await expect(page.getByText('23:00–09:00')).toBeVisible();
     expect(await page.locator('.gc-news-settings').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const capture = (label: string) => page.screenshot({ path: test.info().outputPath(label + '.png') });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await capture('topics');
+    const unsubscribe = page.getByRole('button', { name: 'Отключить все новости клуба' });
+    await unsubscribe.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    await expect(unsubscribe).toBeInViewport({ ratio: 1 });
+    await unsubscribe.click({ trial: true });
+    await capture('hours');
     await screenshot(page, 'news-guest-' + variant.theme);
     await page.getByRole('button', { name: 'Отключить все новости клуба' }).click();
     await expect(page.getByText('Новости клуба отключены.')).toBeVisible();
@@ -983,11 +1014,22 @@ for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'ligh
     await page.getByRole('button', { name: 'Сохранить подписки' }).click();
     await expect(page.getByText('Подписки сохранены.')).toBeVisible();
     expect(stored.quietStart).toBeNull();
+    await page.getByLabel('Новые фотоотчёты').check();
+    await expect(page.getByText('Подписки сохранены.')).toHaveCount(0);
+    loseReply = true;
+    await page.getByRole('button', { name: 'Сохранить подписки' }).click();
+    await expect(page.getByText(/Подтверждение сохранения не получено/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Сохранить подписки' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+    await expect(page.getByLabel('Новые фотоотчёты')).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Сохранить подписки' })).toBeDisabled();
+    expect(stored.version).toBe('4');
 
     for (const [start, title] of [[`gc_1_e_18`, 'Глубокий звук'], [`gc_1_r_${album}`, 'Альбом вечеринки'], ['gc_1_m_22', 'DJ Severn']]) {
       await page.goto('about:blank');
       await page.goto('/app?mode=cabinet#' + launch(start));
       await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
+      if (start === 'gc_1_e_18') await capture('event');
     }
   });
 }
@@ -1005,6 +1047,9 @@ test('club news manager previews, confirms and reads delivery at 320 px', async 
     guestLink: 'https://t.me/synthetic_bot?startapp=gc_1',
   };
   let confirmations = 0;
+  let loseConfirmation = false;
+  let audience = 0;
+  let remaining = 900_000;
   const receipt = (sent: number) => ({ id, total: 3, statuses: {
     QUEUED: 3 - sent, SENDING: 0, SENT: sent, FAILED: 0, UNKNOWN: 0, SKIPPED: 0,
   } });
@@ -1014,13 +1059,15 @@ test('club news manager previews, confirms and reads delivery at 320 px', async 
     switch (pathname) {
       case '/api/client/clubs/1/profile': return route.fulfill({ json: profile });
       case '/api/client/clubs/1/operations': return route.fulfill({ json: { clubId: '1', clientId: '7', blocked: 'no_current_night' } });
-      case path + '/EVENTS': return route.fulfill({ json: { items: [{ id: '18', title: night.title }] } });
+      case path + '/EVENTS': return route.fulfill({ json: { items: [{ id: '18', title: '04.12.2026 23:00 · ' + night.title }] } });
       case path + '/preview':
         expect(req.postDataJSON()).toEqual({ topic: 'EVENTS', material: '18' });
-        return route.fulfill({ json: { id, topic: 'EVENTS', club, text: 'Клуб\nМероприятие: Глубокий звук', audience: 3 } });
+        return route.fulfill({ json: { id, topic: 'EVENTS', club, text: club + '\nМероприятие: Глубокий звук', audience,
+          expiresAt: new Date(Date.now() + remaining).toISOString() } });
       case path + '/confirm':
         confirmations++;
         expect(req.postDataJSON()).toEqual({ id });
+        if (loseConfirmation) return route.abort();
         return route.fulfill({ json: receipt(0) });
       case path + '/receipt/' + id: return route.fulfill({ json: receipt(2) });
       default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
@@ -1030,18 +1077,55 @@ test('club news manager previews, confirms and reads delivery at 320 px', async 
   await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
   await page.getByRole('button', { name: /Новости клуба/ }).click();
   await page.getByLabel('Опубликованный материал').selectOption('18');
-  await page.getByRole('button', { name: 'Предпросмотр' }).click();
+  const preview = page.getByRole('button', { name: 'Предпросмотр' });
+  const approval = page.getByLabel('Подтверждаю отправку уведомления');
+  await preview.click();
+  await expect(page.getByText('На эту тему пока никто не подписан.')).toBeVisible();
+  await expect(approval).toBeDisabled();
+  audience = 3;
+  remaining = -1;
+  await preview.click();
+  await expect(page.getByText(/Предпросмотр устарел/)).toBeVisible();
+  await expect(approval).toBeDisabled();
+  remaining = 900_000;
+  await preview.click();
+  await expect(approval).toBeEnabled();
   await expect(page.getByText('Подписчиков на момент предпросмотра: 3')).toBeVisible();
   expect(confirmations).toBe(0);
   await screenshot(page, 'news-staff-preview');
-  await page.getByLabel('Подтверждаю отправку уведомления').check();
+  await approval.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: test.info().outputPath('preview.png') });
+  await approval.check();
   await page.getByRole('button', { name: 'Подтвердить постановку в очередь' }).click();
   await expect(page.getByText(/Ожидают: 3/)).toBeVisible();
   await page.getByRole('button', { name: 'Обновить статус доставки' }).click();
   await expect(page.getByText(/Принято Telegram: 2/)).toBeVisible();
   await page.getByText(/Принято Telegram: 2/).scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Обновить статус доставки' }).evaluate(node => node.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: test.info().outputPath('receipt.png') });
   await screenshot(page, 'news-manager-status');
   expect(confirmations).toBe(1);
+
+  // An already confirmed campaign can still return its receipt after a lost response and expiry.
+  loseConfirmation = true;
+  await preview.click();
+  await approval.check();
+  await page.getByRole('button', { name: 'Подтвердить постановку в очередь' }).click();
+  const retry = page.getByRole('button', { name: 'Повторить ту же операцию' });
+  await expect(retry).toBeEnabled();
+  await page.clock.setFixedTime(new Date(Date.now() + 901_000));
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    history.replaceState(history.state, '', '/app?startapp=gc_1_e_18');
+    dispatchEvent(new Event('pageshow'));
+  });
+  await expect(retry).toBeEnabled();
+  await expect(page.getByText(/Предпросмотр устарел/)).toHaveCount(0);
+  await expect(preview).toBeDisabled();
+  loseConfirmation = false;
+  await retry.click();
+  await expect(page.getByText(/Ожидают: 3/)).toBeVisible();
+  expect(confirmations).toBe(3);
 });
 
 for (const variant of [{ width: 320, theme: 'dark' }, { width: 390, theme: 'light' }]) {
@@ -1128,6 +1212,7 @@ test('music manager opens a revision-bound news preview and returns to the relea
         expect(req.postDataJSON()).toEqual({ topic: 'MUSIC', material: '22', expectedMusicRevision: '1' });
         return route.fulfill({ json: {
           id: 'efdf530d-4b61-44a9-888f-3792a97eec29', topic: 'MUSIC', club, text: track.title, audience: 3,
+          expiresAt: new Date(Date.now() + 900_000).toISOString(),
         } });
       case news + '/confirm': throw new Error('Opening a release preview must not confirm delivery');
       default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
