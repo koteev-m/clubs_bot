@@ -33,7 +33,7 @@ internal class ClubBookingRulesOperations(
         val previous = stored(clubId, clientId)
         body.only(RULE_FIELDS + "expectedVersion")
         if (body.id("expectedVersion") != previous.version) fail("version_conflict")
-        val next = StoredBookingRules(previous.version + 1, body.rules())
+        val next = StoredBookingRules(previous.version + 1, body.bookingRules())
         save(clubId, clientId, next)
         sql.audit(
             checkNotNull(session.userId),
@@ -138,7 +138,7 @@ private data class StoredBookingRules(
     val rules: CabinetBookingRules,
 )
 
-private fun JsonObject.rules(): CabinetBookingRules {
+internal fun JsonObject.bookingRules(): CabinetBookingRules {
     // Older clients still send this retired setting. Validate its wire format without
     // applying a limit or overwriting the historical value in client_club_booking_rules.
     if ("arrivalMinutes" in this) minutes("arrivalMinutes", CabinetBookingRules.OFFSET_RANGE)

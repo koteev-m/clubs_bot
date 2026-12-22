@@ -47,6 +47,7 @@ class JdbcClientOnboardingRepository(
                 readOnly =
                     operation !in
                         setOf(
+                            OnboardingRead.CONFIG_TEMPLATES,
                             OnboardingRead.CLUB_MANAGERS_GET,
                             OnboardingRead.MANAGER_INVITATION_RESOLVE,
                             OnboardingRead.MANAGER_INVITATION_STATUS,
@@ -97,6 +98,7 @@ class JdbcClientOnboardingRepository(
                     OnboardingRead.MANAGER_INVITATION_RESOLVE -> ClubManagers(session).resolve(body)
                     OnboardingRead.INVITATION_RESOLVE -> invitations.resolve(body)
                     OnboardingRead.INVITATION_STATUS -> invitations.get(required(resourceId), platform = false)
+                    OnboardingRead.CONFIG_TEMPLATES -> ClubTemplates(session, required(resourceId)).library()
                     OnboardingRead.CLIENT_ONBOARDING -> clients.onboarding(required(resourceId))
                     OnboardingRead.CLIENT_APPLICATION_SEARCH ->
                         applications.search(
@@ -450,6 +452,10 @@ class JdbcClientOnboardingRepository(
             OnboardingMutation.CLIENT_LIMIT_UPDATE -> ClientLimitOperations(session).update(required(resourceId), body)
             OnboardingMutation.CLIENT_ARCHIVE, OnboardingMutation.CLIENT_RESTORE ->
                 ClientLifecycleOperations(session).change(required(resourceId), operation, body)
+            OnboardingMutation.CONFIG_SAVE -> ClubTemplates(session, required(resourceId)).save(body)
+            OnboardingMutation.CONFIG_PUBLISH -> ClubTemplates(session, required(resourceId)).publish(body)
+            OnboardingMutation.CONFIG_PREVIEW -> ClubTemplates(session, required(resourceId)).preview(body)
+            OnboardingMutation.CONFIG_APPLY -> ClubTemplates(session, required(resourceId)).applyPreview(body)
             OnboardingMutation.CLUB_CREATE -> DirectClubOperations(session).create(required(resourceId), body)
             OnboardingMutation.CLUB_BOOKING_RULES_UPDATE ->
                 ClubBookingRulesOperations(session).update(required(resourceId), body)
@@ -531,6 +537,8 @@ class JdbcClientOnboardingRepository(
             "client_profile" -> NetworkProfile(session).read(command.long("client_id"))
             "client_limit", "client_lifecycle" -> ClientAccessOperations(session).get(command.long("client_id"))
             "member" -> ClientAccessOperations(session).memberView(command.long("client_id"), command.long("result_id"))
+            "config_revision", "config_preview", "config_create" ->
+                ClubTemplates(session, command.long("client_id")).receipt(command, body)
             "club_create" -> ClubOnboardingOperations(session).replayCreate(command.long("result_id"))
             "club_profile" -> {
                 val clubId = command.long("result_id")

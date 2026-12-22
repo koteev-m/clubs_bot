@@ -18,6 +18,7 @@ internal class DirectClubOperations(
     fun create(
         clientId: Long,
         body: JsonObject,
+        initial: TemplateSettings? = null,
     ): MutationResult {
         body.only(
             listOf("venueName", "countryCode", "city", "cityId", "region", "address", "timezone", "applicationId"),
@@ -38,6 +39,7 @@ internal class DirectClubOperations(
             )
         val existing = previous ?: duplicate?.long("club_id")
         if (existing != null) {
+            if (initial != null) fail("duplicate_application")
             return result(existing, ClubOnboardingOperations(session).replayCreate(existing))
         }
         val confirmedOwner = session.requireClubCreationAuthority(clientId)
@@ -93,6 +95,10 @@ internal class DirectClubOperations(
             }
         } else {
             session.bootstrapLegacyCreator(clientId, clubId)
+        }
+        if (initial != null) {
+            check(confirmedOwner)
+            initial.initialize(session, clientId, clubId)
         }
         session.audit("client.club.create", clientId, clubId, 1)
         return result(clubId, get(clubId))
@@ -190,7 +196,7 @@ internal class DirectClubOperations(
         return MutationResult("club_profile", clubId, profile.long("client_id"), get(clubId))
     }
 
-    private fun fields(body: JsonObject): Map<String, String> {
+    internal fun fields(body: JsonObject): Map<String, String> {
         val values =
             mapOf(
                 "venueName" to body.text("venueName", NAME_LIMIT, required = true),

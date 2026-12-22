@@ -7,6 +7,7 @@ import { FilePickerSession } from '../../shared/ui/FilePickerInput';
 import NewClub, { blankNewVenue } from './NewClub';
 import { authorityLost, bindClientSession, endWorkingSession, trackWorkingActivity } from './onboarding.api';
 import ClubProfile from './ClubProfile';
+import ClubTemplates from './ClubTemplates';
 import NetworkProfile from './NetworkProfile';
 import ClubCabinet from './ClubCabinet';
 import StaffNoticeLink from './StaffNoticeLink';
@@ -47,6 +48,7 @@ type Screen =
   | { type: 'home' }
   | { type: 'space'; id: string }
   | { type: 'network-profile'; id: string }
+  | { type: 'templates'; id: string }
   | { type: 'application'; id: string }
   | { type: 'club'; id: string }
   | { type: 'profile'; id: string }
@@ -106,6 +108,7 @@ function savedScreen(): Screen {
   for (const type of [
     'profile',
     'network-profile',
+    'templates',
     'settings',
     'table-conditions',
     'management',
@@ -288,7 +291,7 @@ function ClientWorkspace({
   const previouslyListedClubs = useRef(new Set<string>());
   const listedClubs = initialClients && new Set(initialClients.flatMap(({ clubs = [] }) => clubs.map(({ id }) => id)));
   const revokedClub = Boolean(listedClubs && 'id' in screen && screen.id &&
-    !['space', 'network-profile', 'new', 'application', 'invitation', 'manager-invitation'].includes(screen.type) &&
+    !['space', 'network-profile', 'templates', 'new', 'application', 'invitation', 'manager-invitation'].includes(screen.type) &&
     previouslyListedClubs.current.has(screen.id) && !listedClubs.has(screen.id));
   listedClubs?.forEach((id) => previouslyListedClubs.current.add(id));
   const [draftClient, setDraftClient] = useState(
@@ -297,6 +300,12 @@ function ClientWorkspace({
   const [draft, setDraft] = useState<NewVenueFields>(blankNewVenue);
   const [previous, setPrevious] = useState<ClubApplication>();
   const createClub = useCommand<Profile>(credential);
+  const commandClient = useRef(draftClient);
+  useLayoutEffect(() => {
+    if (commandClient.current === draftClient || createClub.blocked) return;
+    commandClient.current = draftClient;
+    if (createClub.error) createClub.reset();
+  }, [draftClient, createClub]);
   const invitationCommand = useCommand<Invitation>(credential);
   const drafts = useRef(
     new Map<string, { fields: NewVenueFields; previous?: ClubApplication }>(),
@@ -492,6 +501,11 @@ function ClientWorkspace({
         }}
       />
     );
+  if (screen.type === 'templates')
+    return <ClubTemplates key={credential + ':' + screen.id} credential={credential} clientId={screen.id}
+      back={() => goBack(window.history.state?.clientTrail?.at(-1) === 'new:' + screen.id + ':'
+        ? { type: 'new', id: screen.id } : { type: 'space', id: screen.id })}
+      reportDirty={reportDirty} reportPending={reportSectionPending} />;
   if (screen.type === 'network-profile') {
     const parent = window.history.state?.clientTrail?.at(-1);
     const club = typeof parent === 'string' && /^club:([1-9]\d*):$/.exec(parent);
@@ -512,6 +526,8 @@ function ClientWorkspace({
   if (screen.type === 'new')
     return (
       <NewClub
+        key={credential + ':' + screen.id}
+        openTemplates={() => navigate({ type: 'templates', id: screen.id })}
         credential={credential}
         clientId={screen.id}
         value={draft}
@@ -1101,6 +1117,11 @@ function ClientSpace({
           {remote.data.businessOwner && remote.data.nameVersion && remote.data.id === id && (
             <button className="ob-button" onClick={() => navigate({ type: 'network-profile', id })}>
               Изменить название сети
+            </button>
+          )}
+          {remote.data.businessOwner && remote.data.id === id && (
+            <button className="ob-button" onClick={() => navigate({ type: 'templates', id })}>
+              Шаблоны заведений
             </button>
           )}
           {remote.data.businessOwnerRequired &&
