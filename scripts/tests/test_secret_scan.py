@@ -107,7 +107,7 @@ class WrapperUnitTest(unittest.TestCase):
                 SCAN.validate_ignore(self.report)
         SCAN.validate_ignore(ROOT / '.gitleaksignore')
         entries = [s for s in (ROOT / '.gitleaksignore').read_text().splitlines() if s and not s.startswith('#')]
-        self.assertEqual(len(entries), 4)
+        self.assertEqual(len(entries), 6)
 
     def test_repository_historical_fingerprints_are_exact(self):
         SCAN.validate_ignore(ROOT / '.gitleaksignore')
@@ -118,6 +118,8 @@ class WrapperUnitTest(unittest.TestCase):
             '119181e921c19f177dad97120a42c3bc3af66d35:core-data/src/test/kotlin/com/example/bot/data/client/onboarding/OnboardingFoundationContract.kt:generic-api-key:63',
             'f06af8dfcbb301d0cb037a9960347ef3e5430435:core-data/src/test/kotlin/com/example/bot/data/repo/PaymentsRepositoryH2Test.kt:generic-api-key:80',
             'f88a089df8b0b78874bc069592a40d472cfe4108:scripts/dev-env.sh:telegram-bot-api-token:5',
+            '91683210bc776488a3f2ff13c675807a04f630b9:miniapp/tests/channel-posts.spec.ts:generic-api-key:6',
+            '91683210bc776488a3f2ff13c675807a04f630b9:miniapp/tests/channel-posts.spec.ts:generic-api-key:73',
         }
         self.assertEqual(set(entries), expected)
         self.assertEqual(len(entries), len(expected))
@@ -281,36 +283,50 @@ class WrapperDockerTest(unittest.TestCase):
             self.scan(linked)
 
     def test_exact_historical_fingerprints_do_not_hide_future_or_current(self):
-        # Match the four real file/rule/line shapes using only generated test values.
+        # Match all six historical file/rule/line shapes using only generated test values.
         specs = [('docs/product/CONCEPT_CODE_GAP.md', 424, False),
                  ('core-data/src/test/kotlin/com/example/bot/data/client/onboarding/OnboardingFoundationContract.kt', 63, False),
                  ('core-data/src/test/kotlin/com/example/bot/data/repo/PaymentsRepositoryH2Test.kt', 80, False),
-                 ('scripts/dev-env.sh', 5, True)]
+                 ('scripts/dev-env.sh', 5, True),
+                 ('miniapp/tests/channel-posts.spec.ts', 6, False),
+                 ('miniapp/tests/channel-posts.spec.ts', 73, False)]
 
         def write_canaries(generation):
+            by_path = {}
             for name, line, telegram in specs:
-                value = hashlib.sha256((name + str(generation)).encode()).hexdigest()
+                value = hashlib.sha256(f'{name}:{line}:{generation}'.encode()).hexdigest()
                 if telegram:
                     value = '1000000000' + ':' + 'A' + value[:34]
-                path = self.repo / name; path.parent.mkdir(parents=True, exist_ok=True)
                 key = 'synthetic_telegram_token' if telegram else 'synthetic_api_key'
-                path.write_text('\n' * (line - 1) + key + ' = "' + value + '"\n')
+                rows = by_path.setdefault(self.repo / name, [])
+                rows.extend([''] * (line - len(rows)))
+                rows[line - 1] = key + ' = "' + value + '"'
+            for path, rows in by_path.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('\n'.join(rows) + '\n')
+
+        def check_all(findings):
+            self.assertCountEqual(
+                [(f['File'], f['StartLine'], f['RuleID']) for f in findings],
+                [(name, line, 'telegram-bot-api-token' if telegram else 'generic-api-key')
+                 for name, line, telegram in specs],
+            )
 
         write_canaries(1); commit(self.repo)
         first = self.scan()
-        self.assertEqual(len(first['history']['findings']), 4)
+        check_all(first['history']['findings'])
         (self.repo / '.gitleaksignore').write_text('\n'.join(f['Fingerprint'] for f in first['history']['findings']) + '\n')
         still_current = self.scan()
         self.assertEqual(still_current['history']['findings'], [])
-        self.assertEqual(len(still_current['current-source']['findings']), 4)
-        for name, _, _ in specs:
+        check_all(still_current['current-source']['findings'])
+        for name in {name for name, _, _ in specs}:
             (self.repo / name).unlink()
         commit(self.repo)
         self.assertEqual(self.scan()['verdict'], 'PASS')
         write_canaries(2); commit(self.repo)
         future = self.scan()
-        self.assertEqual(len(future['history']['findings']), 4)
-        self.assertEqual(len(future['current-source']['findings']), 4)
+        check_all(future['history']['findings'])
+        check_all(future['current-source']['findings'])
         self.assertIn('telegram-bot-api-token', [f['RuleID'] for f in future['history']['findings']])
         self.assertTrue(set(f['Fingerprint'] for f in first['history']['findings']).isdisjoint(
             f['Fingerprint'] for f in future['history']['findings']))

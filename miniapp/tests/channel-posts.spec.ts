@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { telegramTheme } from './telegram-theme';
 
-const key = 'a5c23eaa-537c-4fa6-a31d-765080c1328a';
 const base = '/api/client/clubs/42/channel-posts';
 const title = 'Контур · Афиша';
 const username = 'kontur_music';
@@ -33,6 +33,8 @@ for (const scheme of ['dark', 'light'] as const) {
     const width = scheme === 'dark' ? 390 : 360;
     await page.setViewportSize({ width, height: 830 });
     const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const key = randomUUID();
+    const privateBinding = randomUUID();
     let connected = false;
   let duplicates = false;
   let previews = 0;
@@ -70,7 +72,7 @@ for (const scheme of ['dark', 'light'] as const) {
         const other = duplicates ? [
           { ...privateChannel, key: '11112222-aaaa' },
           { ...privateChannel, key: '11112222-bbbb', title: 'Ночной  канал' },
-          { ...privateChannel, key: '12345678-cdef', title: 'Один закрытый канал' },
+          { ...privateChannel, key: privateBinding, title: 'Один закрытый канал' },
         ] : [];
         return route.fulfill({ json: { owner, published: true,
           selection: !connected && selected ? { key, title, username, network: false } : undefined,
@@ -116,7 +118,7 @@ for (const scheme of ['dark', 'light'] as const) {
     await button('Подтвердить подключение').click();
     await expect(button('Подготовить пост')).toBeVisible();
     await expect(page.getByText('Канал клуба · @kontur_music')).toBeVisible();
-    await expect(page.getByText(/A5C23EAA/i)).toHaveCount(0);
+    await expect(page.locator('.cp-flow')).not.toContainText(key.slice(0, 8), { ignoreCase: true });
     await shot('ready');
     await button('Кто публикует').click();
     await button('Разрешить публикацию').click();
@@ -169,7 +171,7 @@ for (const scheme of ['dark', 'light'] as const) {
     await button('Назад').first().click();
     await expect(page.getByText('Канал клуба · 11112222-A')).toBeVisible();
     await expect(page.getByText('Канал клуба · 11112222-B')).toBeVisible();
-    await expect(page.getByText(/12345678/)).toHaveCount(0);
+    await expect(page.locator('.cp-flow')).not.toContainText(privateBinding.slice(0, 8), { ignoreCase: true });
     duplicates = false;
     expect(confirmations).toBe(1);
     role = 'CLUB_MANAGER';
