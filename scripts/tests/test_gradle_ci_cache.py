@@ -9,6 +9,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RETRY = ROOT / "scripts/retry-command.sh"
+HELP = ("./gradlew help --dependency-verification=strict --no-configuration-cache "
+        "--no-build-cache --console=plain").split()
 VERIFY = ("./gradlew verifyResolvedProductionDependencyGraph --dependency-verification=strict "
           "--no-configuration-cache --console=plain").split()
 INSTALL = ("./gradlew --no-daemon :app-bot:installDist -x test --dependency-verification=strict "
@@ -102,6 +104,30 @@ class GradleCacheTest(unittest.TestCase):
         self.assertNotIn("--mount=", source[:distribution])
         self.assertIn("target=/root/.gradle/caches ", source)
         self.assertIn("scripts/retry-command.sh --maven-429 " + " ".join(INSTALL), source)
+
+    def test_docker_shares_only_the_verified_module_cache_before_source_changes(self):
+        source = (ROOT / "Dockerfile").read_text().replace("\\\n", " ")
+        seed, build = source.split("FROM wrapper AS gradle-config\n")[1].split("FROM wrapper AS builder\n")
+        self.assertTrue(build.startswith("COPY . .\n"))
+        self.assertNotIn("--mount=", seed)
+        self.assertEqual(seed.split("RUN ", 1)[0].split(), [
+            "COPY", "--parents", "gradle/", "buildSrc/", "settings.gradle.kts", "build.gradle.kts",
+            "gradle.properties", "*/build.gradle.kts", "tools/perf/build.gradle.kts", "scripts/retry-command.sh", "./",
+        ])
+        self.assertIn("scripts/retry-command.sh --maven-429 " + " ".join(HELP) + " &&",
+                      " ".join(seed.split()))
+        self.assertIn("mv /root/.gradle/caches/modules-2 /opt/modules-2", seed)
+        self.assertIn("--mount=type=bind,from=gradle-config,source=/opt/modules-2,target=/opt/gradle-ro/modules-2",
+                      build.split())
+        self.assertIn("GRADLE_RO_DEP_CACHE=/opt/gradle-ro scripts/retry-command.sh --maven-429 " +
+                      " ".join(INSTALL), build)
+
+    def test_docker_config_retry_is_bounded_and_rejects_mixed_errors(self):
+        self.assertEqual(self.run_fixture(FAILURE, HELP, failures=2), (0, 3))
+        self.assertEqual(self.run_fixture(FAILURE, HELP, failures=3), (39, 3))
+        self.assertEqual(self.run_fixture(FAILURE + "Dependency verification failed\n", HELP), (39, 1))
+        self.assertEqual(self.run_fixture("> Task :buildSrc:compileKotlin\n" + FAILURE, HELP), (39, 1))
+        self.assertEqual(self.run_fixture(FAILURE, HELP + ["--refresh-dependencies"]), (2, 0))
 
     def run_fixture(self, diagnostic, args=INSTALL, attempts="3", failures=1, mode=("--maven-429",)):
         with tempfile.TemporaryDirectory() as directory:

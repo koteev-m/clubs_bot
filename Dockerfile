@@ -2,20 +2,33 @@
 
 # ---------- build stage ----------
 # builder: docker.io/library/eclipse-temurin:21.0.11_10-jdk-noble
-FROM docker.io/library/eclipse-temurin:21.0.11_10-jdk-noble@sha256:a871f3e3caddad75608fd4531ed8bbca5cc42a27dc1da3ea3a2e554772b0ee15 AS builder
+FROM docker.io/library/eclipse-temurin:21.0.11_10-jdk-noble@sha256:a871f3e3caddad75608fd4531ed8bbca5cc42a27dc1da3ea3a2e554772b0ee15 AS wrapper
 WORKDIR /app
 
-# Keep the verified wrapper distribution in an ordinary BuildKit layer. A GHA
-# cache hit on RUN does not restore the contents of a mutable cache mount.
+# Keep the verified wrapper distribution in an ordinary BuildKit layer.
 COPY gradlew ./
 COPY gradle/wrapper ./gradle/wrapper
 RUN chmod +x ./gradlew && ./gradlew --version
 
+# GHA mode=max exports layers, not mutable cache mounts. Resolve the plugin
+# classpath before copying application sources. Share only Gradle module data.
+FROM wrapper AS gradle-config
+COPY --parents gradle/ buildSrc/ settings.gradle.kts build.gradle.kts gradle.properties \
+    */build.gradle.kts tools/perf/build.gradle.kts scripts/retry-command.sh ./
+RUN GRADLE_OPTS=-Dorg.gradle.daemon=false scripts/retry-command.sh --maven-429 \
+    ./gradlew help --dependency-verification=strict --no-configuration-cache --no-build-cache --console=plain && \
+    mv /root/.gradle/caches/modules-2 /opt/modules-2 && \
+    find /opt/modules-2 -type f \( -name '*.lock' -o -name gc.properties \) -delete && \
+    rm -rf /root/.gradle/caches /root/.gradle/daemon
+
+# Read-only seed for fresh builders. Local downloads stay architecture-specific.
+FROM wrapper AS builder
 COPY . .
 ARG TARGETARCH
 RUN --mount=type=cache,id=gradle-caches-${TARGETARCH},target=/root/.gradle/caches \
+    --mount=type=bind,from=gradle-config,source=/opt/modules-2,target=/opt/gradle-ro/modules-2 \
     bash scripts/validate-miniapp-dist.sh miniapp/dist && \
-    scripts/retry-command.sh --maven-429 ./gradlew --no-daemon :app-bot:installDist -x test --dependency-verification=strict --no-configuration-cache --console=plain
+    GRADLE_RO_DEP_CACHE=/opt/gradle-ro scripts/retry-command.sh --maven-429 ./gradlew --no-daemon :app-bot:installDist -x test --dependency-verification=strict --no-configuration-cache --console=plain
 
 # ---------- runtime stage ----------
 # runtime: docker.io/library/eclipse-temurin:21.0.11_10-jre-noble
