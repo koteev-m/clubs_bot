@@ -967,7 +967,7 @@ module WorkflowCapabilityPolicy
             "platforms" => "linux/${{ matrix.arch }}",
             "outputs" => "type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true",
             "labels" => "${{ steps.meta.outputs.labels }}",
-            "cache-from" => "type=gha,scope=release-image-${{ matrix.arch }}\ntype=gha,scope=buildkit\n",
+            "cache-from" => "type=gha,scope=release-image-${{ matrix.arch }}",
             "cache-to" => "type=gha,mode=max,scope=release-image-${{ matrix.arch }}",
             "provenance" => true,
           },

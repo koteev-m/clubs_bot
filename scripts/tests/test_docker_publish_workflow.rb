@@ -59,6 +59,16 @@ class DockerPublishWorkflowTest < Minitest::Test
     rejects("build-and-push")
   end
 
+  def test_publisher_accepts_only_the_architecture_specific_release_cache
+    build = step("build-and-push", "Build & Push")["with"]
+    release = "type=gha,scope=release-image-${{ matrix.arch }}"
+    assert_equal release, build.fetch("cache-from")
+    ["buildkit", "pr-image-${{ matrix.arch }}", "release-image-amd64", "release-image-arm64"].each do |scope|
+      build["cache-from"] = "#{release}\ntype=gha,scope=#{scope}\n"
+      rejects("build-and-push")
+    end
+  end
+
   def test_failed_build_cannot_be_bypassed
     @jobs.fetch("assemble-index")["if"] = "always()"
     rejects("assemble-index")
