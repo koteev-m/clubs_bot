@@ -396,6 +396,7 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
                     }
                 }
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "120"))
+            assertEquals(1, migrateBookingRulesFixture(source, vendor, "121"))
             assertEquals(0, migrateBookingRulesFixture(source, vendor))
             withGuestApp(source, fixture) {
                 val settings = ok(settings(fixture), THIRD_MANAGER)

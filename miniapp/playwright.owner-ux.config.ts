@@ -28,6 +28,7 @@ export default defineConfig({
     'guest-program-dist.spec.ts',
     'staff-notices.spec.ts',
     'staff-tasks.spec.ts',
+    'channel-posts.spec.ts',
     'managed-bot.spec.ts',
     'managed-bot-pilot.spec.ts',
   ],

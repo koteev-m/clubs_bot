@@ -1,4 +1,4 @@
-import { Network, Store } from 'lucide-react';
+import { Network, Store, Megaphone } from 'lucide-react';
 import { PromoterCabinet, PROMOTER_BOOKING_PERMISSION } from './PromoterCabinet';
 import { EntranceCabinet } from './EntranceCabinet';
 import { ClubGuestProgramStaff } from './ClubGuestProgramStaff';
@@ -32,6 +32,7 @@ import TableDepositSettings from './TableDepositSettings';
 import './club-management.css';
 import { ClubMusicWorkspace } from './ClubMusicWorkspace';
 import { ClubNewsComposer } from './ClubNewsComposer';
+import { ChannelPosts, channelPath } from './ChannelPosts';
 import './cabinet.css';
 
 const WorkspaceGuest = lazy(() => import('../guest-cabinet/GuestCabinet').then(({ WorkspaceGuest }) => ({ default: WorkspaceGuest })));
@@ -435,6 +436,7 @@ function Cabinet({
   const [financeShiftOpen, setFinanceShiftOpen] = useState(false);
   const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [photoReportsOpen, setPhotoReportsOpen] = useState(false);
+  const [channelOpen, setChannelOpen] = useState(false);
   const [newsOpen, setNewsOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [botOpen, setBotOpen] = useState(false);
@@ -484,6 +486,13 @@ function Cabinet({
     setAsGuest(false);
   }, [reloadProfile]);
   const businessRole = profile?.businessRole;
+  const channels = useRemote<{ allowed: boolean }>(credential,
+    businessRole && ['BUSINESS_OWNER', 'NETWORK_MANAGER', 'CLUB_MANAGER', 'FLOOR_MANAGER'].includes(businessRole)
+      ? channelPath(id) + '/access' : null, undefined, { retainOnForeground: true });
+  const openChannels = () => { if (canLeave()) setChannelOpen(true); };
+  const channelEntry = channels.data?.allowed && <button className="ob-button task-entry" onClick={openChannels}>
+    <Megaphone size={18} aria-hidden /> Публикации в каналах
+  </button>;
   const clubManager = businessRole === 'CLUB_MANAGER';
   const floorManager = businessRole === 'FLOOR_MANAGER';
   const limitedStaff = businessRole === 'ENTRANCE_MANAGER' || businessRole === 'FINANCE_MANAGER';
@@ -581,6 +590,10 @@ function Cabinet({
     return <ManagedBotEntry key={profile.clientId + ':' + id} credential={credential} club={profile}
       back={closeBot} reportPending={trackPending} />;
   }
+  if (profile && channelOpen && channels.data?.allowed) {
+    return <ChannelPosts key={id + ':' + credential} credential={credential} club={id} name={profile.name}
+      back={() => { setChannelOpen(false); channels.refresh(); }} reportPending={trackPending} />;
+  }
   if (profile && typeof profile.staffTaskPendingCount === 'number' && staffTasksOpen) {
     return <StaffTasks initialTask={initialTask} key={id + ':' + credential} credential={credential} club={id} name={profile.name}
       leave={() => { setStaffTasksOpen(false); revalidateProfile(); }} reportPending={trackPending} reportDirty={trackDirty} />;
@@ -631,6 +644,7 @@ function Cabinet({
   if (profile && (mode === 'overview' || mode === 'choice') && permits('read')) {
     const switchable = clubManager && profile.guestPublished === true;
     const menu = [
+      ...(channels.data?.allowed ? [{ label: 'Публикации в каналах', run: openChannels }] : []),
       ...(canConfigureNotices ? [{ label: 'Рабочие уведомления', run: openNoticeSettings }] : []),
       ...(entranceEntry ? [{ label: 'Кабинет входа', run: openEntrance }] : []),
       ...(promoterEntry ? [{ label: 'Кабинет промоутера', run: openPromoter }] : []),
@@ -690,7 +704,7 @@ function Cabinet({
     return <Shell title={profile?.name ?? 'Кабинет клуба'} minimal={Boolean(profile)} compact
       back={() => { if (mode === 'table-conditions' && tableBack.current) tableBack.current(); else close(); }} backDisabled={pending}>
       {!backgroundRefresh && <RemoteState {...remote} />}
-      {mode === 'management' && taskEntry}
+      {mode === 'management' && <>{taskEntry}{channelEntry}</>}
       {profile && (mode === 'table-conditions'
         ? profile.permissions.includes('client.club.layout.write')
           ? <TableDepositSettings credential={credential} club={id} clubName={profile.name} browse back={close}
@@ -762,7 +776,7 @@ function Cabinet({
                   <Network size={18} aria-hidden="true" /> Изменить название сети
                 </button>}
               </div>}
-              {taskEntry}
+              {taskEntry}{channelEntry}
               {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
               {entranceEntry && <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}
               {mode === 'choice' && !businessRole && preparation?.canManage && (
