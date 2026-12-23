@@ -60,6 +60,8 @@ type Props = {
   credential: string;
   sessionEpoch?: number;
   id: string;
+  initialTask?: string;
+  initialTable?: { nightId: string; tableId: string };
   initialBooking?: { nightId: string; bookingId: string };
   mode?: 'table-conditions' | 'overview' | 'settings' | 'management' | 'management-reports' | 'readiness' | 'choice';
   back: (clientId?: string) => void;
@@ -386,7 +388,7 @@ function Cabinet({
   sessionEpoch,
   id,
   mode = 'overview',
-  initialBooking,
+  initialTask, initialTable, initialBooking,
   back,
   leaveClub,
   openClub,
@@ -426,7 +428,7 @@ function Cabinet({
   const [asGuest, setAsGuest] = useState(false);
   useLayoutEffect(() => asGuest ? pauseWorkingActivity() : undefined, [asGuest]);
   const [noticeSettingsOpen, setNoticeSettingsOpen] = useState(false);
-  const [staffTasksOpen, setStaffTasksOpen] = useState(false);
+  const [staffTasksOpen, setStaffTasksOpen] = useState(Boolean(initialTask));
   const [promoterOpen, setPromoterOpen] = useState(false);
   const [entranceOpen, setEntranceOpen] = useState(false);
   const [guestProgramOpen, setGuestProgramOpen] = useState(false);
@@ -554,6 +556,16 @@ function Cabinet({
   const openFinanceShift = () => { if (canLeave()) setFinanceShiftOpen(true); };
   const openPromoter = () => { if (canLeave()) setPromoterOpen(true); };
   const openEntrance = () => { if (canLeave()) setEntranceOpen(true); };
+  const canConfigureNotices = Boolean(profile?.staffNoticeCategories?.length);
+  const openNoticeSettings = () => { if (canLeave()) setNoticeSettingsOpen(true); };
+  if (profile && noticeSettingsOpen && canConfigureNotices) {
+    return <Shell title="Рабочие уведомления" subtitle={profile.name} backDisabled={pending}
+      back={() => { if (canLeave()) setNoticeSettingsOpen(false); }}>
+      <StaffNoticeSettings key={id} credential={credential} clubId={id} reportPending={trackPending} />
+    </Shell>;
+  }
+  const noticeEntry = canConfigureNotices && <button type="button" className="ob-button"
+    disabled={pending} onClick={openNoticeSettings}>Рабочие уведомления</button>;
   const taskEntry = profile && typeof profile.staffTaskPendingCount === 'number' && <StaffTasksEntry due={profile.staffTaskPendingCount}
     open={() => { if (canLeave()) setStaffTasksOpen(true); }} />;
   if (asGuest) {
@@ -570,7 +582,7 @@ function Cabinet({
       back={closeBot} reportPending={trackPending} />;
   }
   if (profile && typeof profile.staffTaskPendingCount === 'number' && staffTasksOpen) {
-    return <StaffTasks key={id + ':' + credential} credential={credential} club={id} name={profile.name}
+    return <StaffTasks initialTask={initialTask} key={id + ':' + credential} credential={credential} club={id} name={profile.name}
       leave={() => { setStaffTasksOpen(false); revalidateProfile(); }} reportPending={trackPending} reportDirty={trackDirty} />;
   }
   if (profile && entranceEntry && (entranceOpen ||
@@ -580,7 +592,7 @@ function Cabinet({
       backLabel={entranceOpen ? 'Назад к клубу' : 'Другие кабинеты'}
       reportPending={trackPending}
       otherWorkspaces={<>
-        {taskEntry}
+        {taskEntry}{noticeEntry}
         {!entranceOpen && promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
         {!entranceOpen && managesFinanceShift && <button className="ob-button" type="button" onClick={openFinanceShift}>Финансовая смена</button>}
       </>} />;
@@ -589,7 +601,7 @@ function Cabinet({
     return <PromoterCabinet key={id + ':' + profile.permissions.includes(PROMOTER_BOOKING_PERMISSION)} credential={credential} profile={profile}
       leave={promoterOpen ? () => setPromoterOpen(false) : leaveClub ?? back}
       backLabel={promoterOpen ? 'Назад к клубу' : undefined}
-      staffTasks={taskEntry}
+      staffTasks={<>{taskEntry}{noticeEntry}</>}
       reportPending={trackPending} reportDirty={trackDirty} />;
   }
   if (profile && (mode === 'overview' || mode === 'choice') && managesFinanceShift &&
@@ -602,21 +614,13 @@ function Cabinet({
     const backLabel = financeShiftOpen ? 'Назад к клубу' : 'Другие кабинеты';
     return <Shell compact title="Финансовая смена" backDisabled={pending}
       back={leaveFinanceShift} backLabel={backLabel}>
-      {taskEntry}
+      {taskEntry}{noticeEntry}
       {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
       {entranceEntry && businessRole !== 'ENTRANCE_MANAGER' &&
         <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}
       <FinanceShiftWorkspace key={id} credential={credential} clubId={id} clubName={profile.name}
         back={leaveFinanceShift} backLabel={backLabel} backDisabled={pending}
         reportDirty={trackDirty} reportPending={trackPending} />
-    </Shell>;
-  }
-  const canConfigureNotices = Boolean(profile?.staffNoticeCategories?.length);
-  const openNoticeSettings = () => { if (canLeave()) setNoticeSettingsOpen(true); };
-  if (profile && noticeSettingsOpen && canConfigureNotices) {
-    return <Shell title="Рабочие уведомления" subtitle={profile.name} backDisabled={pending}
-      back={() => { if (canLeave()) setNoticeSettingsOpen(false); }}>
-      <StaffNoticeSettings key={id} credential={credential} clubId={id} reportPending={trackPending} />
     </Shell>;
   }
   if (profile && guestProgramOpen && hasGuestProgram) {
@@ -647,7 +651,7 @@ function Cabinet({
       }}>
         <RemoteState {...remote} />
         {!switchable && taskEntry}
-        <ClubNightDesk credential={credential} profile={profile} initialBooking={initialBooking} reportDirty={trackDirty}
+        <ClubNightDesk credential={credential} profile={profile} initialTable={initialTable} initialBooking={initialBooking} reportDirty={trackDirty}
           reportPending={trackPending} reportBack={(handler) => { deskBack.current = handler; }}
           openClub={openClub ? (clubId) => { if (canLeave()) openClub(clubId); } : undefined}
           openManagement={managementEntry ? () => safeOpen('management') : undefined}

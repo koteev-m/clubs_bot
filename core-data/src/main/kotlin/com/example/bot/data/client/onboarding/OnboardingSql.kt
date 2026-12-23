@@ -29,6 +29,14 @@ internal class OnboardingSql(
         ) != null
     }
 
+    val staffNoticeV2: Boolean by lazy {
+        staffNoticesPresent &&
+            row(
+                "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                    "AND LOWER(TABLE_NAME)='staff_notices' AND LOWER(COLUMN_NAME)='shift_opt_in'",
+            ) != null
+    }
+
     val guestProgramPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +

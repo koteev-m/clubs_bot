@@ -135,6 +135,7 @@ internal class ClubDeskReservations(
                     id,
                     club,
                 )
+                recordChange(id)
             }
             else -> fail("validation_error")
         }
@@ -223,7 +224,15 @@ internal class ClubDeskReservations(
             club,
         )
         val oldArrival = booking["arrival_by"]?.let { booking.instant("arrival_by") }
-        if (arrival != oldArrival) recordMove(id)
+        // Re-encrypting an unchanged legacy E.164 value is not an edit.
+        val contactChanged = phoneChanged && booking.contactChanged(newPhone, phoneHash)
+        val termsChanged = guests != oldGuests || agreed != previous || source != originalSource
+        val detailsChanged = name != booking["guest_name"] || note != booking["staff_note"] || contactChanged
+        if (arrival != oldArrival) {
+            recordMove(id)
+        } else if (termsChanged || detailsChanged) {
+            recordChange(id)
+        }
         return DeskResult(
             bookingId = id,
             auditDetails =
@@ -280,6 +289,11 @@ internal class ClubDeskReservations(
                     put("toArrivalBy", newArrival?.toString())
                 },
         )
+    }
+
+    private fun recordChange(id: UUID) {
+        val change = "${session.userId}/${session.correlation}"
+        sql.enqueueStaffBookingNotice(id, club, StaffNoticeKind.CHANGED, now, change)
     }
 
     private fun recordMove(id: UUID) {
@@ -391,6 +405,16 @@ internal class ClubDeskReservations(
     }
 
     private fun plannedGuests(body: JsonObject): Int? = body.optionalCount("guests", MAX_BOOKING_CAPACITY)
+
+    private fun DbRow.contactChanged(
+        newPhone: String?,
+        newHash: String?,
+    ): Boolean =
+        if (this["encrypted_phone"] != null) {
+            newPhone == null || newHash != this["phone_hash"]
+        } else {
+            newPhone != this["phone_e164"]?.trim()?.ifEmpty { null }
+        }
 
     private fun phone(body: JsonObject): String? =
         body.text("phone", MAX_PHONE).ifBlank { null }?.also {

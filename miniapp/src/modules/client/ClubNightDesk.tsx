@@ -85,6 +85,7 @@ type Draft = {
 type Props = {
   credential: string;
   profile: ClubProfile;
+  initialTable?: { nightId: string; tableId: string };
   initialBooking?: { nightId: string; bookingId: string };
   reportDirty?: (dirty: boolean) => void;
   reportPending?: (pending: boolean) => void;
@@ -349,12 +350,13 @@ export default function ClubNightDesk(props: Props) {
 
 function NightDesk({
   credential, profile, reportDirty, reportPending, reportBack, openClub, openLayout, openCalendar, openManagement, guestMode,
-  menu = [], financialReport, workspaceMemory, initialBooking,
+  menu = [], financialReport, workspaceMemory, initialTable, initialBooking,
 }: Props) {
   const path = '/api/client/clubs/' + profile.id + '/operations';
   const scope = useClubRequestScope();
   const savedLocation = workspaceMemory?.get(profile.id);
   const [selectedNight, setSelectedNight] = useState(() => {
+    if (initialTable) return initialTable.nightId;
     if (initialBooking) return initialBooking.nightId;
     const query = new URLSearchParams(window.location.search);
     const night = query.get('night');
@@ -376,9 +378,9 @@ function NightDesk({
   const [bookingDraft, setBookingDraft] = useState<BookingDraft>();
   const [findingTable, setFindingTable] = useState<'seat' | 'booking'>();
   const pickerOrigin = useRef<WorkspaceTab>('shift');
-  const [tab, setTab] = useState<WorkspaceTab>(initialBooking ? 'bookings' : savedLocation?.tab ?? 'shift');
+  const [tab, setTab] = useState<WorkspaceTab>(initialBooking ? 'bookings' : initialTable ? 'tables' : savedLocation?.tab ?? 'shift');
   const [statusFilter, setStatusFilter] = useState<TableStatus | undefined>(savedLocation?.status);
-  const [tableId, setTableId] = useState(savedLocation?.tableId);
+  const [tableId, setTableId] = useState(initialTable?.tableId ?? savedLocation?.tableId);
   const [tableMap, setTableMap] = useState(savedLocation?.tableMap ?? false);
   const [hallId, setHallId] = useState(savedLocation?.hallId ?? '');
   const tableScroll = useRef(0);
@@ -434,6 +436,7 @@ function NightDesk({
       if (selectedNight && error instanceof OnboardingError && error.status === 404) {
         delete nightChoices.current[tab];
         setSelectedNight('');
+        setTableId(undefined);
         setBookingId(undefined);
         return;
       }

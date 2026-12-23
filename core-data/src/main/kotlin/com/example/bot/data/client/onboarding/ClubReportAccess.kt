@@ -112,22 +112,30 @@ internal class ClubReportAccess(
         return MutationResult(result, clubId, client, list())
     }
 
-    fun granted(client: Long): Boolean =
-        sql.row(
-            "SELECT 1 AS present FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
-                "AND LOWER(TABLE_NAME)='client_club_financial_report_access'",
-        ) != null &&
+    fun granted(client: Long): Boolean = grantBasis(client) != null
+
+    fun grantBasis(client: Long): String? =
+        if (
             sql.row(
-                "SELECT 1 AS present FROM ($sources AND a.user_id=?) s " +
-                    "JOIN $table g ON g.assignment_id=s.id AND " +
-                    "g.client_id=s.client_id AND g.club_id=s.club_id " +
-                    "WHERE g.active=TRUE AND EXISTS (SELECT 1 FROM permissions WHERE code=?) LIMIT 1",
-                session.now,
-                client,
-                clubId,
-                session.userId,
-                READ_FINANCIAL_REPORTS,
-            ) != null
+                "SELECT 1 AS present FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                    "AND LOWER(TABLE_NAME)='client_club_financial_report_access'",
+            ) == null
+        ) {
+            null
+        } else {
+            sql
+                .row(
+                    "SELECT s.id,g.version FROM ($sources AND a.user_id=?) s " +
+                        "JOIN $table g ON g.assignment_id=s.id AND " +
+                        "g.client_id=s.client_id AND g.club_id=s.club_id " +
+                        "WHERE g.active=TRUE AND EXISTS (SELECT 1 FROM permissions WHERE code=?) ORDER BY s.id LIMIT 1",
+                    session.now,
+                    client,
+                    clubId,
+                    session.userId,
+                    READ_FINANCIAL_REPORTS,
+                )?.let { "grant:${it["id"]}:${it["version"]}" }
+        }
 
     fun activeCorrectionAssignment(client: Long): java.util.UUID? {
         if (!corrections || !sql.closedCorrectionsPresent) return null

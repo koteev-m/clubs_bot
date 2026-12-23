@@ -2,6 +2,7 @@ package com.example.bot.workers
 
 import com.example.bot.data.client.onboarding.PersonalNoticePacing
 import com.example.bot.data.client.onboarding.StaffNoticeAttempt
+import com.example.bot.data.client.onboarding.StaffNoticeCategory
 import com.example.bot.data.client.onboarding.StaffNoticeKind
 import com.example.bot.data.client.onboarding.StaffNoticeQueue
 import com.example.bot.data.client.onboarding.StaffNoticeStatus
@@ -86,7 +87,12 @@ internal class StaffNoticeDelivery(
 ) {
     suspend fun runOnce(): Boolean =
         budget.send {
-            val attempt = queue.begin(from) ?: return@send false
+            val claim = queue.begin(from) ?: return@send false
+            val attempt = queue.prepareSend(claim)
+            if (attempt == null) {
+                queue.finish(claim, StaffNoticeStatus.DISCARDED)
+                return@send false
+            }
             val message =
                 try {
                     attempt.payload(bot)
@@ -94,10 +100,6 @@ internal class StaffNoticeDelivery(
                     queue.finish(attempt, StaffNoticeStatus.FAILED)
                     return@send false
                 }
-            if (!queue.stillAllowed(attempt)) {
-                queue.finish(attempt, StaffNoticeStatus.DISCARDED)
-                return@send false
-            }
             val reply =
                 try {
                     transport(message).also { budget.recordRateLimit(it) }
@@ -183,6 +185,14 @@ internal fun StaffNoticeAttempt.noticeText(): String {
             StaffNoticeKind.CONFIRMED -> "Бронь подтверждена"
             StaffNoticeKind.CANCELLED -> "Бронь отменена"
             StaffNoticeKind.MOVED -> "Изменён стол или время прихода"
+            StaffNoticeKind.CHANGED -> "Бронь изменена"
+            StaffNoticeKind.SEATED -> "Гости за столом"
+            StaffNoticeKind.LATE -> "Гости пришли с опозданием"
+            StaffNoticeKind.RELEASED -> "Стол освобождён"
+            StaffNoticeKind.SHIFT_OPENED -> "Смена открыта"
+            StaffNoticeKind.SHIFT_CLOSED -> "Смена закрыта"
+            StaffNoticeKind.REPORT_READY -> "Финансовый отчёт за смену готов"
+            StaffNoticeKind.TASK_ASSIGNED -> "Вам поручена новая задача"
             StaffNoticeKind.TICKET_CREATED -> "Новое обращение гостя"
             StaffNoticeKind.GUEST_MESSAGE -> "Новое сообщение гостя"
         }
@@ -190,6 +200,7 @@ internal fun StaffNoticeAttempt.noticeText(): String {
     return buildString {
         appendLine("$label · ${staffNoticeTime.format(local)}")
         append(clubName)
+        if (kind == StaffNoticeKind.TASK_ASSIGNED) return@buildString
         if (table != null) append(" · стол № $table")
         appendLine()
         val date = businessDate?.let { staffNoticeDate.format(LocalDate.parse(it)) }
@@ -213,12 +224,18 @@ private fun StaffNoticeAttempt.payload(bot: String): JsonObject =
                                     buildJsonObject {
                                         put(
                                             "text",
-                                            if (kind.category ==
-                                                com.example.bot.data.client.onboarding.StaffNoticeCategory.BOOKINGS
-                                            ) {
-                                                "Открыть бронь"
-                                            } else {
-                                                "Открыть обращение"
+                                            when (kind.category) {
+                                                StaffNoticeCategory.BOOKINGS -> "Открыть бронь"
+                                                StaffNoticeCategory.TABLES ->
+                                                    if (kind == StaffNoticeKind.LATE) {
+                                                        "Открыть бронь"
+                                                    } else {
+                                                        "Открыть стол"
+                                                    }
+                                                StaffNoticeCategory.SHIFTS -> "Состояние смены"
+                                                StaffNoticeCategory.REPORTS -> "Открыть отчёт"
+                                                StaffNoticeCategory.TASKS -> "Открыть поручение"
+                                                StaffNoticeCategory.SUPPORT -> "Открыть обращение"
                                             },
                                         )
                                         put("url", "https://t.me/$bot?startapp=wn_$link")

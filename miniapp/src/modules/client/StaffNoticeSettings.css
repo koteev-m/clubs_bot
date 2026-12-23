@@ -1,9 +1,9 @@
 .ob-notices > label {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 12px;
+  gap: 10px;
   align-items: center;
-  padding: 18px 0;
+  padding: 14px 0;
   border-bottom: 1px solid var(--ob-line);
   cursor: pointer;
 }
@@ -22,3 +22,22 @@
   accent-color: var(--po-accent);
 }
 .ob-notices .ob-notices-note { margin-top: 16px; }
+.ob-notices-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ob-notices-heading h2 { margin: 0; }
+.ob-notices-heading span {
+  color: var(--po-accent);
+  font-size: .87rem;
+  font-weight: 600;
+}
+.ob-notices > label strong { overflow-wrap: anywhere; }
+.ob-notices > label:focus-within {
+  outline: 2px solid var(--po-accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}

@@ -46,7 +46,7 @@ export interface Club {
 export interface ClubProfile {
   clubBotService?: boolean;
   managedBotAccess?: boolean;
-  staffNoticeCategories?: ('BOOKINGS' | 'SUPPORT')[];
+  staffNoticeCategories?: ('BOOKINGS' | 'TABLES' | 'SUPPORT' | 'SHIFTS' | 'REPORTS' | 'TASKS')[];
   staffTaskPendingCount?: number;
   businessRole?: BusinessRole | null;
   promoterAssigned?: boolean;

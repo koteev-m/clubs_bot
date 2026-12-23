@@ -221,6 +221,7 @@ internal class ClubStaffTasks(
                 now,
             )
         audit(if (parent == null) "created" else "delegated", id, 1)
+        sql.enqueueStaffNotice(club, StaffNoticeKind.TASK_ASSIGNED, id.toString(), "", now, recipient = target)
         return receipt(id, 1)
     }
 

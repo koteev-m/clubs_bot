@@ -1,5 +1,6 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.assignments.READ_REPORTS
 import com.example.bot.data.client.assignments.loadManagerSources
 import com.example.bot.data.client.assignments.managerSourcePermissions
 import com.example.bot.data.client.assignments.managerSourceRef
@@ -15,7 +16,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 
-enum class StaffNoticeCategory { BOOKINGS, SUPPORT }
+enum class StaffNoticeCategory { BOOKINGS, TABLES, SUPPORT, SHIFTS, REPORTS, TASKS }
 
 internal fun OnboardingSql.noticeClient(club: Long): Long? =
     row(
@@ -48,10 +49,62 @@ internal class StaffNoticeAccess(
             Clock.fixed(now, ZoneOffset.UTC),
         )
 
+    private val assignments by lazy {
+        client
+            ?.takeIf { policySession.targetManagerTuple(it, club) }
+            ?.let { policySession.loadManagerSources(it, club, user) }
+            .orEmpty()
+            .filter { READ_CLUB in policySession.managerSourcePermissions(it) }
+    }
+
+    private fun reportAuthority(clientId: Long): String? {
+        val owner = policySession.businessOwnerRef(clientId, club)
+        val network = assignments.firstOrNull { READ_REPORTS in policySession.managerSourcePermissions(it) }
+        return owner ?: network?.managerSourceRef() ?: assignments
+            .firstOrNull { it["role_code"] == "CLUB_MANAGER" }
+            ?.let { ClubReportAccess(policySession, club).grantBasis(clientId) }
+    }
+
+    private fun taskAuthority(): String? =
+        assignments
+            .filter { isTaskRecipient(it["role_code"]) }
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(",") { it.managerSourceRef() }
+
+    fun taskRecipient(task: DbRow): Boolean =
+        task.long("assignee_id") == user && assignments.any { it.taskAssignment().source == task["assignee_source"] }
+
+    fun readableDeskNight(id: Long): Boolean =
+        client?.let { ClubNightDesk(policySession, club).readableBookingNight(it, id) } != null
+
+    fun historicalSeating(id: Long): Boolean {
+        val clientId = client ?: return false
+        val allowed =
+            if (policySession.targetManagerTuple(clientId, club)) {
+                assignments.any {
+                    val permissions = policySession.managerSourcePermissions(it)
+                    READ_TABLE_MONEY in permissions || SEAT_TABLE in permissions
+                }
+            } else {
+                sql.row(
+                    "SELECT 1 FROM client_club_grants WHERE client_id=? AND club_id=? AND user_id=? " +
+                        "AND is_active=TRUE AND permission_code IN (?,?)",
+                    clientId,
+                    club,
+                    user,
+                    READ_TABLE_MONEY,
+                    SEAT_TABLE,
+                ) != null
+            }
+        return allowed && ClubNightDesk(policySession, club).historicalNight(clientId, id) != null
+    }
+
     fun fingerprint(category: StaffNoticeCategory): String? {
         val clientId = client
         val account = telegram
-        if (clientId == null || account == null) return null
+        val legacy = category == StaffNoticeCategory.BOOKINGS || category == StaffNoticeCategory.SUPPORT
+        val supported = legacy || sql.staffNoticeV2
+        if (clientId == null || account == null || !supported) return null
         val membership =
             sql.row(
                 "SELECT version FROM client_memberships WHERE client_id=? AND user_id=? AND is_active=TRUE",
@@ -60,7 +113,14 @@ internal class StaffNoticeAccess(
             )
         val basis =
             when (category) {
-                StaffNoticeCategory.BOOKINGS -> bookingAuthority(clientId)
+                StaffNoticeCategory.BOOKINGS, StaffNoticeCategory.TABLES -> bookingAuthority(clientId)
+                StaffNoticeCategory.REPORTS -> reportAuthority(clientId)
+                StaffNoticeCategory.TASKS -> taskAuthority()
+                StaffNoticeCategory.SHIFTS ->
+                    bookingAuthority(clientId) ?: assignments
+                        .firstOrNull {
+                            it["role_code"] == "FINANCE_MANAGER" && sql.financialShiftInstalled()
+                        }?.managerSourceRef()
                 StaffNoticeCategory.SUPPORT -> supportAuthority(clientId)
             }
         return if (membership != null && basis != null) {

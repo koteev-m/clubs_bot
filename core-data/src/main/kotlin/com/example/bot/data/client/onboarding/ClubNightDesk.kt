@@ -220,18 +220,20 @@ internal class ClubNightDesk(
         id: Long,
     ): DbRow? {
         readableBookingNight(client, id)?.let { return it }
-        return if (canReadHistory(client)) {
-            sql.row(
-                NIGHT_SELECT + " AND n.end_at<=? AND n.id=? AND l.event_id IS NOT NULL",
-                client,
-                clubId,
-                session.now,
-                id,
-            )
-        } else {
-            null
-        }
+        return if (canReadHistory(client)) historicalNight(client, id) else null
     }
+
+    internal fun historicalNight(
+        client: Long,
+        id: Long,
+    ): DbRow? =
+        sql.row(
+            NIGHT_SELECT + " AND n.end_at<=? AND n.id=? AND l.event_id IS NOT NULL",
+            client,
+            clubId,
+            session.now,
+            id,
+        )
 
     private fun canReadHistory(client: Long): Boolean =
         session.hasClubGrant(client, clubId, READ_TABLE_MONEY) || session.hasClubGrant(client, clubId, SEAT_TABLE)
@@ -295,6 +297,7 @@ internal class ClubNightDesk(
             )
         }
         booking?.let { DeskBookingAdmission(state).linkSeat(it) }
+        sql.enqueueStaffNotice(clubId, StaffNoticeKind.SEATED, id.toString(), "", session.now, state.night.id)
         val operation = payment?.let { state.ledger.record(table.bookingId, id, bookingId, it, topUp = false) }
         return DeskResult(
             id,
@@ -380,6 +383,7 @@ internal class ClubNightDesk(
                 bookingId,
             )
         }
+        sql.enqueueStaffNotice(clubId, StaffNoticeKind.RELEASED, id.toString(), "", session.now, state.night.id)
         return DeskResult(id, bookingId = bookingId)
     }
 

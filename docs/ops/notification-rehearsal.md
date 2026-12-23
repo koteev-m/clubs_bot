@@ -11,9 +11,9 @@
 
 ```sh
 ./gradlew --offline --dependency-verification=strict :app-bot:test \
-  --tests '*GuestBookingNoticeRoutesTest' --tests '*GuestClubNewsRoutesTest' --tests '*StaffNoticeRoutesTest'
+  --tests '*GuestBookingNoticeRoutesTest' --tests '*GuestClubNewsRoutesTest' --tests '*StaffNoticeRoutesTest' --tests '*StaffNoticeV2RoutesTest'
 ./gradlew --offline --dependency-verification=strict :app-bot:test -PrunIT=true \
-  --tests '*GuestBookingNoticePostgresIT' --tests '*GuestClubNewsPostgresIT' --tests '*StaffNoticePostgresIT'
+  --tests '*GuestBookingNoticePostgresIT' --tests '*GuestClubNewsPostgresIT' --tests '*StaffNoticePostgresIT' --tests '*StaffNoticeV2PostgresIT'
 ```
 
 Сценарий `isolated rehearsal limits all three queues` проверяет пустые очереди,

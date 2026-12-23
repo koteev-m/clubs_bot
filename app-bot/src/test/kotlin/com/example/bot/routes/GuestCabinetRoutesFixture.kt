@@ -72,6 +72,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         currentNight: Boolean = false,
         customer: Long = RECIPIENT,
         eventId: Long = 8801,
+        currentNightSeconds: Long = 6 * 3600L,
     ): Fixture {
         lateinit var fixture: Fixture
         withApp(source) {
@@ -116,7 +117,7 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                 }
             val end =
                 if (currentNight) {
-                    start.plusSeconds(6 * 3600L)
+                    start.plusSeconds(currentNightSeconds)
                 } else {
                     date.plusDays(1).atTime(6, 0).toInstant(ZoneOffset.UTC)
                 }
