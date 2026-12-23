@@ -336,7 +336,8 @@ export default function FinancialPeriodReports({
   );
 }
 
-function ClosedShiftDetail({
+export function ClosedShiftDetail({
+  fromNotice,
   credential,
   clubId,
   path,
@@ -347,6 +348,7 @@ function ClosedShiftDetail({
   credential: string;
   clubId: string;
   path: string;
+  fromNotice?: boolean;
   reportId: string;
   timezone: string;
   onBack: () => void;
@@ -376,20 +378,20 @@ function ClosedShiftDetail({
       }
     },
   });
-  const view = remote.data;
+  const view = remote.error || remote.stale || remote.revalidating ? undefined : remote.data;
   return (
     <section
       className="po-card ob-card period-finance"
       aria-label="Детализация закрытой смены"
     >
-      <button
+      {!fromNotice && <button
         ref={back}
         type="button"
         className="ob-button period-finance-back"
         onClick={onBack}
       >
         <ArrowLeft size={18} aria-hidden="true" /> К итогам периода
-      </button>
+      </button>}
       {isFinancialReportDenial(remote.error, path) ? (
         <p className="po-notice">Отчёт недоступен для текущего назначения.</p>
       ) : (

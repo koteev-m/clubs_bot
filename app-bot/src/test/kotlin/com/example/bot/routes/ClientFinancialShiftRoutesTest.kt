@@ -24,7 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
+open class ClientFinancialShiftRoutesTest : FinancialShiftFixture() {
     @Test
     fun `V099 keeps earlier command receipts and enables the new result type`() =
         databaseAt("98") { source ->
@@ -64,6 +64,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "117"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "118"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "119"))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "120"))
                 assertEquals(0, migrateBookingRulesFixture(source, dialect))
                 assertEquals(
                     "1",
@@ -405,10 +406,12 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
             put("revision", view.string("revision"))
             put("confirmed", true)
         }
+}
 
-    private fun JsonObject.reconciliation() = getValue("reconciliation").jsonObject
+open class FinancialShiftFixture : ClientManagerRoutesFixture() {
+    protected fun JsonObject.reconciliation() = getValue("reconciliation").jsonObject
 
-    private fun draft(
+    protected fun draft(
         view: JsonObject,
         amount: String,
         includeRevenue: Boolean = true,
@@ -434,7 +437,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
         )
     }
 
-    private fun close(
+    protected fun close(
         view: JsonObject,
         reason: String? = null,
     ) = JsonObject(
@@ -447,7 +450,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
             ("confirmed" to JsonPrimitive(true)) + ("reason" to JsonPrimitive(reason)),
     )
 
-    private fun DataSource.seedFinanceNight(club: String): FinanceNight {
+    protected fun DataSource.seedFinanceNight(club: String): FinanceNight {
         val start =
             Instant
                 .now()
@@ -509,7 +512,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
         return FinanceNight(club, start, actor)
     }
 
-    private fun DataSource.receipt(
+    protected fun DataSource.receipt(
         night: FinanceNight,
         amount: Int,
         method: String,
@@ -519,7 +522,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
         appendReceipt(night, amount, method, split)
     }
 
-    private fun DataSource.depositHeader(
+    protected fun DataSource.depositHeader(
         night: FinanceNight,
         amount: Int,
     ) {
@@ -535,7 +538,7 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
         )
     }
 
-    private fun DataSource.appendReceipt(
+    protected fun DataSource.appendReceipt(
         night: FinanceNight,
         amount: Int,
         method: String?,
@@ -556,17 +559,17 @@ open class ClientFinancialShiftRoutesTest : ClientManagerRoutesFixture() {
         )
     }
 
-    private fun DataSource.statement(sql: String) {
+    protected fun DataSource.statement(sql: String) {
         connection.use { connection -> connection.createStatement().use { it.executeUpdate(sql) } }
     }
 
-    private data class FinanceNight(
+    protected data class FinanceNight(
         val club: String,
         val start: Instant,
         val actor: Long,
     )
 
-    private companion object {
+    protected companion object {
         const val NIGHT = 9_201L
         const val BRACELET = 9_202L
         const val INDICATOR = 9_203L

@@ -37,6 +37,7 @@ internal class DeskBookingAdmission(
             now,
         )
         if (guest != null) saveVisit(bookingId, guest, now, staff)
+        if (result == "LATE") sql.enqueueStaffBookingNotice(bookingId, club, StaffNoticeKind.LATE, now)
     }
 
     fun requiresCorrection(booking: DbRow): Boolean =

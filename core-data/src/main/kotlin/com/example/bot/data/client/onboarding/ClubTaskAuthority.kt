@@ -15,6 +15,8 @@ private val taskHierarchy =
         "CLUB_MANAGER" to setOf("FLOOR_MANAGER", "ENTRANCE_MANAGER", "FINANCE_MANAGER", "PROMOTER"),
     )
 
+internal fun isTaskRecipient(role: String?): Boolean = taskHierarchy.values.any { role in it }
+
 internal data class ClubTaskAssignment(
     val actor: Long,
     val role: String,
@@ -99,7 +101,7 @@ internal fun OnboardingSql.staffTasksPresent(): Boolean =
             "AND LOWER(TABLE_NAME)='club_staff_tasks'",
     ) != null
 
-private fun DbRow.taskAssignment() =
+internal fun DbRow.taskAssignment() =
     ClubTaskAssignment(long("user_id"), checkNotNull(this["role_code"]), "assignment:" + checkNotNull(this["id"]))
 
 internal fun OnboardingSession.staffTaskProfile(

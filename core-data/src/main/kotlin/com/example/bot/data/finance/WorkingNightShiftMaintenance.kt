@@ -2,7 +2,9 @@ package com.example.bot.data.finance
 
 import com.example.bot.data.booking.core.lockBookingAdmission
 import com.example.bot.data.client.onboarding.OnboardingSql
+import com.example.bot.data.client.onboarding.StaffNoticeKind
 import com.example.bot.data.client.onboarding.automaticWorkingClub
+import com.example.bot.data.client.onboarding.enqueueStaffNotice
 import com.example.bot.data.client.onboarding.hasClassifiedRevenueSources
 import com.example.bot.data.client.onboarding.instant
 import com.example.bot.data.client.onboarding.lockLinkedCanonicalNight
@@ -197,6 +199,7 @@ private fun OnboardingSql.insertPreparedShift(
             report.long("id"),
             "client-finance-auto-open-$clubId-${night.id}",
         )
+        enqueueStaffNotice(clubId, StaffNoticeKind.SHIFT_OPENED, report.long("id").toString(), "", now, night.id)
     }
 }
 

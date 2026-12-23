@@ -85,6 +85,7 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "117"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "118"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "119"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "120"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             clock.time = start.plusSeconds(30)
             val maintenance = ClientWorkingNightMaintenance(source, clock)
@@ -440,12 +441,32 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
                 )
                 assertEquals("false", ok(operations, THIRD_MANAGER).string("future"))
                 assertEquals("0", source.scalar("SELECT COUNT(*) FROM shift_reports"))
+                val settings = operations.removeSuffix("/operations") + "/staff-notices/settings"
+                for (category in listOf("TABLES", "SHIFTS")) {
+                    assertEquals("false", ok(settings, THIRD_MANAGER).string(category))
+                    ok(
+                        settings,
+                        THIRD_MANAGER,
+                        JsonObject(
+                            obj("category" to category) + ("enabled" to JsonPrimitive(true)),
+                        ),
+                    )
+                }
                 val key = UUID.randomUUID().toString()
                 val receipt = ok(operations, THIRD_MANAGER, deposit, key = key)
                 assertEquals("1000000", receipt.string("cardMinor"))
                 assertEquals(receipt, ok(operations, THIRD_MANAGER, deposit, key = key))
                 assertEquals("1", source.scalar("SELECT COUNT(*) FROM shift_reports WHERE status='DRAFT'"))
                 assertEquals("AUTOMATIC", source.scalar("SELECT reporting_model FROM shift_reports"))
+                assertEquals("2", source.scalar("SELECT COUNT(*) FROM staff_notices"))
+
+                suspend fun target(kind: String): JsonObject {
+                    val link = source.scalar("SELECT link_id FROM staff_notices WHERE kind='$kind'")
+                    assertEquals(HttpStatusCode.NotFound, requestAs("$C/staff-notices/$link", SECOND_MANAGER).status)
+                    return ok("$C/staff-notices/$link", THIRD_MANAGER)
+                }
+                assertEquals("DRAFT", target("SHIFT_OPENED").string("shiftStatus"))
+                assertEquals(table, target("SEATED").string("tableId"))
                 val sessionId = receipt.string("sessionId")
                 val existing =
                     baseCommand + obj("sessionId" to sessionId, "expectedLastSessionId" to sessionId)
@@ -461,7 +482,12 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
                             ("extras" to JsonObject(emptyMap())),
                     )
                 ok(operations, SECOND_MANAGER, topUp)
-                ok(operations, THIRD_MANAGER, JsonObject(existing + obj("action" to "release")))
+                val releaseBody = JsonObject(existing + obj("action" to "release"))
+                val releaseKey = UUID.randomUUID().toString()
+                ok(operations, THIRD_MANAGER, releaseBody, key = releaseKey)
+                ok(operations, THIRD_MANAGER, releaseBody, key = releaseKey)
+                assertEquals("3", source.scalar("SELECT COUNT(*) FROM staff_notices"))
+                assertEquals(table, target("RELEASED").string("tableId"))
                 val again =
                     ok(
                         operations,
@@ -475,6 +501,8 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
                 assertEquals("1500500", source.scalar("SELECT SUM(amount_minor) FROM table_deposit_operations"))
                 assertEquals("0", source.scalar("SELECT COUNT(*) FROM checkins"))
                 clock.time = editedEnd.plusSeconds(1)
+                assertEquals("true", target("RELEASED").string("history"))
+                assertEquals(night, target("RELEASED").string("nightId"))
                 val history = ok("$operations/nights/$night", THIRD_MANAGER)
                 assertEquals("true", history.string("historical"))
                 assertTrue(history["bookings"]!!.jsonArray.isEmpty())
@@ -582,44 +610,44 @@ open class AutomaticClubOperationsRoutesTest : ClientManagerRoutesFixture() {
         )
         assertEquals(newArrival, readBooking(booking).string("arrivalBy"))
     }
+}
 
-    private suspend fun assertGuestSeparation(
-        source: DataSource,
-        clientClub: Long,
-        start: Instant,
-        end: Instant,
-    ) {
-        val legacy = 8181L
-        source.connection.use { connection ->
-            connection.createStatement().use { statement ->
-                statement.executeUpdate(
-                    "INSERT INTO clubs(id,name,timezone,is_active) VALUES ($legacy,'Public fixture','UTC',TRUE)",
-                )
-                statement.executeUpdate("INSERT INTO events(club_id,start_at,end_at) VALUES ($legacy,'$start','$end')")
-                statement.executeUpdate(
-                    "INSERT INTO tables(club_id,table_number,capacity,min_deposit,active) VALUES ($legacy,1,4,0,TRUE)",
-                )
-            }
+private suspend fun assertGuestSeparation(
+    source: DataSource,
+    clientClub: Long,
+    start: Instant,
+    end: Instant,
+) {
+    val legacy = 8181L
+    source.connection.use { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeUpdate(
+                "INSERT INTO clubs(id,name,timezone,is_active) VALUES ($legacy,'Public fixture','UTC',TRUE)",
+            )
+            statement.executeUpdate("INSERT INTO events(club_id,start_at,end_at) VALUES ($legacy,'$start','$end')")
+            statement.executeUpdate(
+                "INSERT INTO tables(club_id,table_number,capacity,min_deposit,active) VALUES ($legacy,1,4,0,TRUE)",
+            )
         }
-        val guest =
-            DefaultAvailabilityService(
-                Database.connect(source),
-                Clock.fixed(start.minusSeconds(18000), ZoneOffset.UTC),
-                legacyClubAccess = JdbcLegacyClubAccess(source),
-            )
-        assertTrue(guest.listOpenNights(clientClub).isEmpty())
-        assertTrue(guest.listFreeTables(clientClub, start).isEmpty())
-        assertEquals(1, guest.listOpenNights(legacy).size)
-        assertEquals(1, guest.listFreeTables(legacy, start).size)
-        val stalePreflight =
-            DefaultAvailabilityService(
-                Database.connect(source),
-                Clock.fixed(start.minusSeconds(18000), ZoneOffset.UTC),
-                legacyClubAccess = { false },
-            )
-        assertTrue(stalePreflight.listOpenNights(clientClub).isEmpty())
-        assertTrue(stalePreflight.listFreeTables(clientClub, start).isEmpty())
     }
+    val guest =
+        DefaultAvailabilityService(
+            Database.connect(source),
+            Clock.fixed(start.minusSeconds(18000), ZoneOffset.UTC),
+            legacyClubAccess = JdbcLegacyClubAccess(source),
+        )
+    assertTrue(guest.listOpenNights(clientClub).isEmpty())
+    assertTrue(guest.listFreeTables(clientClub, start).isEmpty())
+    assertEquals(1, guest.listOpenNights(legacy).size)
+    assertEquals(1, guest.listFreeTables(legacy, start).size)
+    val stalePreflight =
+        DefaultAvailabilityService(
+            Database.connect(source),
+            Clock.fixed(start.minusSeconds(18000), ZoneOffset.UTC),
+            legacyClubAccess = { false },
+        )
+    assertTrue(stalePreflight.listOpenNights(clientClub).isEmpty())
+    assertTrue(stalePreflight.listFreeTables(clientClub, start).isEmpty())
 }
 
 @Tag("it")

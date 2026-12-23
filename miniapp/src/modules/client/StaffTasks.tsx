@@ -60,12 +60,13 @@ function wallClockDate(value: string, zone: string): string {
   return new Date(matches[0]).toISOString();
 }
 
-export default function StaffTasks({ credential, club, name, leave, reportDirty, reportPending }: {
+export default function StaffTasks({ credential, club, name, leave, reportDirty, reportPending, initialTask }: {
+  initialTask?: string;
   credential: string; club: string; name: string; leave: () => void;
   reportDirty: (dirty: boolean) => void; reportPending: (pending: boolean) => void;
 }) {
   const root = staffTasksPath(club);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(initialTask);
   const [parents, setParents] = useState<string[]>([]);
   const [compose, setCompose] = useState(false);
   const [returning, setReturning] = useState(false);

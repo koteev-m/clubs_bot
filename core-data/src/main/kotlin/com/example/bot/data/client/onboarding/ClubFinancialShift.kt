@@ -19,7 +19,7 @@ internal fun OnboardingSession.hasFinancialShiftAssignment(
     clubId: Long,
 ): Boolean = sql.financialShiftInstalled() && StaffRole.FINANCE_MANAGER.name in managerRoleCodes(clientId, clubId)
 
-private fun OnboardingSql.financialShiftInstalled(): Boolean =
+internal fun OnboardingSql.financialShiftInstalled(): Boolean =
     row("SELECT code FROM permissions WHERE code=?", MANAGE_FINANCIAL_SHIFT) != null
 
 /** The same scoped boundary is used by the client command and the existing admin writer. */
@@ -88,7 +88,10 @@ internal class ClubFinancialShift(
                 if (current.automatic) fail("validation_error")
                 save(current, body)
             }
-            "close" -> close(current, body)
+            "close" -> {
+                close(current, body)
+                sql.enqueueStaffClosing(clubId, current.reportId, night, session.now)
+            }
             else -> fail("validation_error")
         }
         val updated = load(client, night)

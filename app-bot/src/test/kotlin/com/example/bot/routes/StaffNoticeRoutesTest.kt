@@ -8,6 +8,7 @@ import com.example.bot.workers.TelegramBookingReply
 import com.example.bot.workers.telegramGuestBookingTransport
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.request.receiveText
@@ -19,6 +20,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -360,6 +362,165 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
                     HttpStatusCode.NotFound,
                     requestAs(settings(fixture), FOREIGN, preference("BOOKINGS")).status,
                 )
+            }
+        }
+
+    @Test
+    fun `V120 preserves a queued V119 notice its original preference and the staff command receipt`() =
+        databaseAt("119") { source ->
+            val fixture = prepare(source, currentNight = true)
+            val path = "$C/clubs/${fixture.club}/operations"
+            val command = UUID.randomUUID().toString()
+            val booking =
+                obj(
+                    "action" to "create_booking",
+                    "nightId" to fixture.night,
+                    "tableId" to fixture.table,
+                    "guestName" to "Synthetic",
+                    "bookingDepositMinor" to "0",
+                )
+            withGuestApp(source, fixture) {
+                ok(settings(fixture), THIRD_MANAGER, preference("BOOKINGS"))
+                ok(path, THIRD_MANAGER, booking, key = command)
+            }
+            val before = source.scalar("SELECT opt_in FROM staff_notice_preferences")
+            val link = source.scalar("SELECT link_id FROM staff_notices")
+            val vendor =
+                source.connection.use {
+                    if (it.metaData.databaseProductName ==
+                        "PostgreSQL"
+                    ) {
+                        "postgresql"
+                    } else {
+                        "h2"
+                    }
+                }
+            assertEquals(1, migrateBookingRulesFixture(source, vendor, "120"))
+            assertEquals(0, migrateBookingRulesFixture(source, vendor))
+            withGuestApp(source, fixture) {
+                val settings = ok(settings(fixture), THIRD_MANAGER)
+                assertEquals("true", settings.string("BOOKINGS"))
+                assertEquals("false", settings.string("TABLES"))
+                assertEquals("false", settings.string("TASKS"))
+                assertFalse("REPORTS" in settings)
+                ok(path, THIRD_MANAGER, booking, key = command)
+                assertEquals(before, source.scalar("SELECT opt_in FROM staff_notices WHERE status='QUEUED'"))
+                assertEquals(before, source.scalar("SELECT opt_in FROM staff_notice_preferences"))
+                assertEquals(link, source.scalar("SELECT link_id FROM staff_notices"))
+                val queue = StaffNoticeQueue(source, emptySet(), DeskClock())
+                assertEquals(link, queue.begin(Instant.EPOCH)?.link.toString())
+            }
+        }
+
+    @Test
+    fun `phone and note changes trigger once each and late admission is a separate table event`() =
+        database { source ->
+            val nightSeconds = 300L
+            val fixture = prepare(source, currentNight = true, currentNightSeconds = nightSeconds)
+            val deskTime = DeskClock()
+            withGuestApp(source, fixture, deskClock = deskTime) {
+                val rules = "$C/clubs/${fixture.club}/booking-rules"
+                ok(
+                    rules,
+                    SECOND_MANAGER,
+                    JsonObject(
+                        obj("expectedVersion" to ok(rules, SECOND_MANAGER).string("version")) +
+                            mapOf(
+                                "cutoffMinutes" to JsonPrimitive(0),
+                                "arrivalMinutes" to JsonPrimitive(0),
+                                "holdMinutes" to JsonNull,
+                                "retentionMinutes" to JsonPrimitive(1),
+                            ),
+                    ),
+                    HttpMethod.Patch,
+                )
+                val path = "$C/clubs/${fixture.club}/operations"
+                val base = obj("nightId" to fixture.night, "tableId" to fixture.table)
+                val booking =
+                    JsonObject(
+                        base +
+                            obj(
+                                "action" to "create_booking",
+                                "guestName" to "Synthetic",
+                                "phone" to "+79990000002",
+                                "arrivalBy" to fixture.arrival.toString(),
+                                "bookingDepositMinor" to "0",
+                            ),
+                    )
+                val id = ok(path, THIRD_MANAGER, booking).string("bookingId")
+                ok(settings(fixture), THIRD_MANAGER, preference("BOOKINGS"))
+                ok(settings(fixture), THIRD_MANAGER, preference("TABLES"))
+
+                suspend fun change(
+                    field: String,
+                    value: String,
+                ) {
+                    val command =
+                        JsonObject(
+                            base +
+                                obj(
+                                    "action" to "update_booking",
+                                    "bookingId" to id,
+                                    "expectedUpdatedAt" to updatedAt(path, fixture),
+                                    field to value,
+                                ),
+                        )
+                    val key = UUID.randomUUID().toString()
+                    ok(path, THIRD_MANAGER, command, key = key)
+                    ok(path, THIRD_MANAGER, command, key = key)
+                }
+                assertEquals("+79990000002", source.scalar("SELECT phone_e164 FROM bookings"))
+                change("phone", "+79990000002")
+                assertEquals("1", source.scalar("SELECT COUNT(*) FROM bookings WHERE encrypted_phone IS NOT NULL"))
+                assertEquals("0", source.scalar("SELECT COUNT(*) FROM staff_notices"))
+                change("phone", "+79990000001")
+                change("phone", "+79990000001")
+                change("note", "private request")
+                assertEquals("2", source.scalar("SELECT COUNT(*) FROM staff_notices WHERE kind='CHANGED'"))
+                val seat =
+                    JsonObject(
+                        base + obj("action" to "seat", "mode" to "BILL", "bookingId" to id) +
+                            ("expectedLastSessionId" to JsonNull),
+                    )
+                ok(path, THIRD_MANAGER, seat)
+                source.connection.use { connection ->
+                    connection.createStatement().use {
+                        it.executeUpdate("UPDATE bookings SET guest_retention_minutes=0,arrival_by=slot_start")
+                    }
+                }
+                val mark =
+                    JsonObject(
+                        base +
+                            obj(
+                                "action" to "mark_arrived",
+                                "bookingId" to id,
+                                "expectedUpdatedAt" to updatedAt(path, fixture),
+                            ),
+                    )
+                ok(path, THIRD_MANAGER, mark)
+                ok(path, THIRD_MANAGER, mark)
+                assertEquals("1", source.scalar("SELECT COUNT(*) FROM staff_notices WHERE kind='LATE'"))
+                val sent = mutableListOf<String>()
+                val link = "$C/staff-notices/" + source.scalar("SELECT link_id FROM staff_notices WHERE kind='LATE'")
+                assertEquals(id, ok(link, THIRD_MANAGER).string("subjectId"))
+                val clock = DeskClock().apply { time = fixture.start.plusSeconds(nightSeconds - 1) }
+                repeat(4) { index ->
+                    if (index == 3) clock.time = fixture.start.plusSeconds(nightSeconds + 1)
+                    val worker =
+                        worker(source, fixture, clock) { message ->
+                            sent += message.string("text")
+                            SUCCESS
+                        }
+                    assertTrue(worker.runOnce())
+                }
+                assertTrue(sent.none { it.contains("79990000001") || it.contains("private request") })
+                assertTrue(sent.last().contains("пришли с опозданием"))
+                deskTime.time = clock.time
+                val history = ok(link, THIRD_MANAGER)
+                assertEquals("true", history.string("history"))
+                assertEquals("LATE", history.string("event"))
+                assertFalse(history.toString().contains(id))
+                assertEquals(HttpStatusCode.NotFound, requestAs(link, SECOND_MANAGER).status)
             }
         }
 

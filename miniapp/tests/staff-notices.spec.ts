@@ -177,3 +177,129 @@ test('manager changes only personal support alerts and loses the switch after re
   await expect(settingsButton).toBeVisible();
   expect(changes).toEqual([{ category: 'SUPPORT', enabled: true }]);
 });
+
+for (const { scheme, width } of [
+  { scheme: 'light', width: 390 }, { scheme: 'dark', width: 320 },
+] as const) {
+  test(`personal work topics and protected links ${scheme}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    const preferences: Record<string, boolean> = {
+      BOOKINGS: true, TABLES: false, SUPPORT: true, SHIFTS: false, REPORTS: false, TASKS: false,
+    };
+    const report = {
+      id: '19', businessDate: '2026-12-08', closedAt: '2026-12-09T03:00:00Z',
+      people: 88, revenueMinor: '21840000', originalReceiptsMinor: '5200000', currentReceiptsMinor: '5200000',
+    };
+    const task = {
+      id: '21', title: 'Подготовить малый зал', status: 'PENDING', version: '1',
+      author: 'Елена', assignee: 'Иван', authorAvailable: true, assigneeAvailable: true,
+      overdue: false, returned: false,
+    };
+    let historySeat = '';
+    let reports = 0;
+    let denied = false;
+    const venue = { clubId: club.id, clubName: 'Тестовый клуб', timezone: club.timezone };
+    await page.route('**/api/**', route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      const json = (data: unknown) => route.fulfill({ json: data });
+      if (path.endsWith('/context')) return json({ clients: [] });
+      if (path.endsWith('/profile')) return json({ ...club, businessRole: 'CLUB_MANAGER',
+        permissions: [...permissions, 'client.club.operations.financial_reports.read'],
+        staffNoticeCategories: Object.keys(preferences), staffTaskPendingCount: 1 });
+      if (path.endsWith('/staff-notices/settings')) {
+        if (req.method() === 'POST') {
+          const { category, enabled } = req.postDataJSON();
+          expect(req.headers()['idempotency-key']).toBeTruthy();
+          preferences[category] = enabled;
+        }
+        return json(preferences);
+      }
+      if (path.endsWith('/staff-notices/' + first)) {
+        if (denied) return route.fulfill({ status: 404, json: { code: 'not_found' } });
+        return json({ ...venue, category: 'REPORTS', subjectId: '19', nightId: '8', shiftStatus: 'CLOSED' });
+      }
+      if (path.endsWith('/staff-notices/' + second)) return json({ ...venue, category: 'TASKS', subjectId: '21' });
+      if (path.endsWith('/staff-notices/' + third)) return json({ ...venue, category: 'TABLES',
+        subjectId: '24', tableId: '3', nightId: '8',
+        ...(historySeat ? { history: true, event: historySeat, tableNumber: '14', businessDate: report.businessDate } : {}) });
+      if (path.endsWith('/staff-notices/' + bookingId)) return json({ ...venue, category: 'SHIFTS',
+        subjectId: '19', shiftStatus: 'DRAFT', businessDate: report.businessDate, nightId: '8' });
+      if (path.endsWith('/financial-reports/19')) {
+        reports++;
+        expect(path).toBe('/api/client/clubs/42/operations/financial-reports/19');
+        return json({ ...venue, report, people: { women: 52, men: 36, rejected: 0 }, bracelets: [], articles: [] });
+      }
+      if (path.endsWith('/staff-tasks')) return json({ mine: [task], issued: [], recipients: [], timezone: club.timezone });
+      if (path.endsWith('/staff-tasks/21')) return json({ task, timezone: club.timezone, description: 'Проверить свет и расстановку столов.',
+        isAssignee: true, isAuthor: false, children: [], events: [], recipients: [] });
+      if (path.includes('/operations')) return json(desk);
+      return json({});
+    });
+    const capture = async (name: string) => {
+      await page.evaluate(() => document.fonts.ready);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+      await page.screenshot({ path: info.outputPath(name + '-' + width + '.png'), animations: 'disabled' });
+    };
+    const open = async (id: string) => {
+      await page.goto('/app?startapp=wn_' + id + telegram);
+      await telegramTheme(page, scheme);
+    };
+    const settings = async () => {
+      await page.goto('about:blank');
+      await page.goto('/app?mode=client&screen=club&resource=42' + telegram);
+      await page.getByRole('button', { name: 'Меню кабинета' }).click();
+      await page.getByRole('button', { name: 'Рабочие уведомления' }).click();
+      await telegramTheme(page, scheme);
+      await expect(page.getByRole('checkbox')).toHaveCount(6);
+    };
+    await settings();
+    await expect(page.getByText('Включено 2 из 6')).toBeVisible();
+    await capture('topics-initial');
+    for (const name of ['Гости и столы', 'Смены', 'Финансовые отчёты', 'Новые поручения']) {
+      const toggle = page.getByRole('checkbox', { name });
+      await expect(toggle).not.toBeChecked();
+      await toggle.click();
+      await expect(toggle).toBeChecked();
+    }
+    await page.getByText('О закрытии смены', { exact: false }).scrollIntoViewIfNeeded();
+    await capture('topics-scroll');
+    await settings();
+    await expect(page.getByText('Включено 6 из 6')).toBeVisible();
+    await capture('topics');
+    await page.getByRole('checkbox', { name: 'Гости и столы' }).click();
+    await expect(page.getByText('Включено 5 из 6')).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: 'Бронирования' })).toBeChecked();
+    await open(first);
+    await expect(page.getByRole('heading', { name: /Смена 08.12.2026/ })).toBeVisible();
+    await capture('report');
+    denied = true;
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await expect(page.getByRole('heading', { name: /Смена 08.12.2026/ })).toHaveCount(0);
+    await expect(page.getByText('Рабочее уведомление', { exact: true })).toBeVisible();
+    const previousCount = reports;
+    await open(bookingId);
+    await expect(page.getByText('Смена открыта')).toBeVisible();
+    await capture('shift');
+    expect(reports).toEqual(previousCount);
+    await open(second);
+    await expect(page.getByText('Проверить свет и расстановку столов.')).toBeVisible();
+    await capture('task');
+    await open(third);
+    await expect(page.getByRole('region', { name: 'Карточка стола' })).toBeVisible();
+    await capture('table');
+    historySeat = 'RELEASED';
+    await page.goto('about:blank');
+    await open(third);
+    await expect(page.getByText('Стол освобождён')).toBeVisible();
+    await expect(page.getByText('Клубная ночь · 08.12.2026')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Карточка стола' })).toHaveCount(0);
+    await capture('history');
+    historySeat = 'LATE';
+    await page.goto('about:blank');
+    await open(third);
+    await expect(page.getByText('Гости пришли с опозданием')).toBeVisible();
+    await expect(page.getByText('Стол №14')).toBeVisible();
+    await expect(page.getByText('Карточка брони')).toHaveCount(0);
+  });
+}

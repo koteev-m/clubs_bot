@@ -18,6 +18,14 @@ enum class StaffNoticeKind(
     CONFIRMED(StaffNoticeCategory.BOOKINGS),
     CANCELLED(StaffNoticeCategory.BOOKINGS),
     MOVED(StaffNoticeCategory.BOOKINGS),
+    CHANGED(StaffNoticeCategory.BOOKINGS),
+    SEATED(StaffNoticeCategory.TABLES),
+    LATE(StaffNoticeCategory.TABLES),
+    RELEASED(StaffNoticeCategory.TABLES),
+    SHIFT_OPENED(StaffNoticeCategory.SHIFTS),
+    SHIFT_CLOSED(StaffNoticeCategory.SHIFTS),
+    REPORT_READY(StaffNoticeCategory.REPORTS),
+    TASK_ASSIGNED(StaffNoticeCategory.TASKS),
     TICKET_CREATED(StaffNoticeCategory.SUPPORT),
     GUEST_MESSAGE(StaffNoticeCategory.SUPPORT),
 }
@@ -32,60 +40,90 @@ internal fun OnboardingSql.enqueueStaffBookingNotice(
     enqueueStaffNotice(club, kind, booking.toString(), command, now)
 }
 
+// Closing produces one envelope per recipient, even with both switches on.
+internal fun OnboardingSql.enqueueStaffClosing(
+    club: Long,
+    report: Long,
+    night: Long,
+    now: Instant,
+) = enqueueStaffNotice(club, StaffNoticeKind.SHIFT_CLOSED, report.toString(), "", now, night)
+
 internal fun OnboardingSql.enqueueStaffNotice(
     club: Long,
     kind: StaffNoticeKind,
     subject: String,
     command: String,
     now: Instant,
+    canonicalNight: Long? = null,
+    recipient: Long? = null,
 ) {
     if (!staffNoticesPresent) return
     val event = digest("${kind.name}/$subject/$command")
+    val closing = kind == StaffNoticeKind.SHIFT_CLOSED
     val preferences =
-        rows(
-            "SELECT user_id,opt_in,authority_hash FROM staff_notice_preferences " +
-                "WHERE club_id=? AND category=? ORDER BY user_id",
-            club,
-            kind.category.name,
+        rowsWithArguments(
+            "SELECT user_id,opt_in,authority_hash,category FROM staff_notice_preferences " +
+                "WHERE club_id=? AND category IN (?,?) " +
+                (if (recipient == null) "" else "AND user_id=? ") + "ORDER BY user_id",
+            listOfNotNull(club, kind.category.name, if (closing) "REPORTS" else kind.category.name, recipient),
         )
-    preferences.forEach { preference ->
-        val user = preference.long("user_id")
+    preferences.groupBy { it.long("user_id") }.forEach { (user, rows) ->
         val access = StaffNoticeAccess(this, club, user, now)
-        if (access.fingerprint(kind.category) != preference["authority_hash"]) return@forEach
-        val night =
-            if (kind.category == StaffNoticeCategory.BOOKINGS) {
-                access.bookingNight(UUID.fromString(subject)) ?: return@forEach
-            } else {
-                row(
-                    "SELECT id FROM club_operational_nights WHERE club_id=? AND status='SCHEDULED' " +
-                        "AND start_at<=? AND end_at>? ORDER BY id LIMIT 2",
-                    club,
-                    now,
-                    now,
-                )?.long("id")
+        val eligible =
+            rows.filter {
+                val category = StaffNoticeCategory.valueOf(checkNotNull(it["category"]))
+                access.fingerprint(category) == it["authority_hash"]
             }
-        update(
-            """
-            INSERT INTO staff_notices(link_id,club_id,recipient_id,category,opt_in,event_key,kind,
-                subject_id,night_id,event_at,next_attempt_at)
-            SELECT ?,?,?,?,?,?,?,?,?,?,?
-            WHERE NOT EXISTS (SELECT 1 FROM staff_notices WHERE club_id=? AND recipient_id=? AND event_key=?)
-            """.trimIndent(),
-            UUID.randomUUID(),
-            club,
-            user,
-            kind.category.name,
-            UUID.fromString(preference.getValue("opt_in")),
-            event,
-            kind.name,
-            subject,
-            night,
-            now,
-            now,
-            club,
-            user,
-            event,
-        )
+        val primary = eligible.firstOrNull { it["category"] == "REPORTS" } ?: eligible.firstOrNull() ?: return@forEach
+        val actual = if (closing && primary["category"] == "REPORTS") StaffNoticeKind.REPORT_READY else kind
+        val secondary = eligible.singleOrNull { it != primary }?.get("opt_in")
+        val night =
+            when {
+                canonicalNight != null -> canonicalNight
+                actual.category == StaffNoticeCategory.BOOKINGS || actual == StaffNoticeKind.LATE ->
+                    access.bookingNight(UUID.fromString(subject)) ?: return@forEach
+                kind.category == StaffNoticeCategory.TASKS -> null
+                else ->
+                    row(
+                        "SELECT id FROM club_operational_nights WHERE club_id=? AND status='SCHEDULED' " +
+                            "AND start_at<=? AND end_at>? ORDER BY id LIMIT 2",
+                        club,
+                        now,
+                        now,
+                    )?.long("id")
+            }
+        val inserted =
+            update(
+                """
+                INSERT INTO staff_notices(link_id,club_id,recipient_id,category,opt_in,event_key,kind,
+                    subject_id,night_id,event_at,next_attempt_at)
+                SELECT ?,?,?,?,?,?,?,?,?,?,?
+                WHERE NOT EXISTS (SELECT 1 FROM staff_notices WHERE club_id=? AND recipient_id=? AND event_key=?)
+                """.trimIndent(),
+                UUID.randomUUID(),
+                club,
+                user,
+                actual.category.name,
+                UUID.fromString(primary.getValue("opt_in")),
+                event,
+                actual.name,
+                subject,
+                night,
+                now,
+                now,
+                club,
+                user,
+                event,
+            )
+        if (inserted == 1 && secondary != null) {
+            update(
+                "UPDATE staff_notices SET shift_opt_in=? WHERE club_id=? AND recipient_id=? AND event_key=?",
+                UUID.fromString(secondary),
+                club,
+                user,
+                event,
+            )
+        }
     }
 }
 
@@ -136,13 +174,14 @@ class StaffNoticeQueue(
                     ?.takeIf { it["status"] == "QUEUED" && it.instant("next_attempt_at") <= clock.instant() }
                     ?: return@transaction null
             val current = clock.instant()
-            val kind = StaffNoticeKind.valueOf(checkNotNull(row["kind"]))
             val authorized = sql.authorizeDelivery(row, current, publishedClubIds)
             if (authorized == null) {
                 sql.update("UPDATE staff_notices SET status='DISCARDED' WHERE id=?", id)
                 return@transaction null
             }
             val (access, details) = authorized
+            val kind = details.kind
+            if (kind.name != row["kind"]) sql.useShiftSubscription(id)
             val clubRow = sql.row("SELECT name,timezone FROM clubs WHERE id=?", club) ?: return@transaction null
             val claim = UUID.randomUUID()
             sql.update(
@@ -166,19 +205,29 @@ class StaffNoticeQueue(
             )
         }
 
-    suspend fun stillAllowed(notice: StaffNoticeAttempt): Boolean =
+    suspend fun stillAllowed(notice: StaffNoticeAttempt): Boolean = prepareSend(notice)?.kind == notice.kind
+
+    // No external call has started. If only the shift opt-in survives, use it under the same lease.
+    suspend fun prepareSend(notice: StaffNoticeAttempt): StaffNoticeAttempt? =
         transaction { sql ->
+            val club =
+                sql.row("SELECT club_id FROM staff_notices WHERE id=?", notice.id)?.long("club_id")
+                    ?: return@transaction null
+            val client = sql.noticeClient(club) ?: return@transaction null
+            sql.row("SELECT id FROM clients WHERE id=?" + sql.updateLock(), client)
             val row =
                 sql.row(
-                    "SELECT * FROM staff_notices WHERE id=? AND claim_id=? AND status='SENDING' AND lease_until>?",
+                    "SELECT * FROM staff_notices WHERE id=? AND claim_id=? AND status='SENDING'" + sql.updateLock(),
                     notice.id,
                     notice.claim,
-                    clock.instant(),
-                ) ?: return@transaction false
-            val client = sql.noticeClient(row.long("club_id")) ?: return@transaction false
-            sql.row("SELECT id FROM clients WHERE id=?" + sql.updateLock(), client)
+                ) ?: return@transaction null
             val now = clock.instant()
-            row.instant("lease_until") > now && sql.authorizeDelivery(row, now, publishedClubIds) != null
+            val (access, current) = sql.authorizeDelivery(row, now, publishedClubIds) ?: return@transaction null
+            if (access.telegram != notice.telegram || row.instant("lease_until") <= clock.instant()) {
+                return@transaction null
+            }
+            if (current.kind.name != row["kind"]) sql.useShiftSubscription(notice.id)
+            notice.copy(kind = current.kind, table = current.table)
         }
 
     suspend fun finish(
@@ -213,6 +262,16 @@ class StaffNoticeQueue(
         }
 }
 
+private fun OnboardingSql.useShiftSubscription(id: Long) {
+    val changed =
+        update(
+            "UPDATE staff_notices SET category='SHIFTS',kind='SHIFT_CLOSED',opt_in=shift_opt_in," +
+                "shift_opt_in=NULL WHERE id=? AND kind='REPORT_READY' AND shift_opt_in IS NOT NULL",
+            id,
+        )
+    check(changed == 1)
+}
+
 private fun OnboardingSql.authorizeDelivery(
     row: DbRow,
     now: Instant,
@@ -222,50 +281,165 @@ private fun OnboardingSql.authorizeDelivery(
     val user = row.long("recipient_id")
     val category = StaffNoticeCategory.valueOf(checkNotNull(row["category"]))
     val access = StaffNoticeAccess(this, club, user, now)
-    val preference = staffNoticePreference(club, user, category)
-    if (preference == null ||
-        preference["opt_in"] != row["opt_in"] ||
-        access.fingerprint(category) != preference["authority_hash"]
-    ) {
-        return null
+
+    fun allowed(
+        topic: StaffNoticeCategory,
+        token: String?,
+    ): Boolean {
+        val preference = staffNoticePreference(club, user, topic) ?: return false
+        return preference["opt_in"] == token && access.fingerprint(topic) == preference["authority_hash"]
     }
-    return staffNoticeObject(row, access, publishedClubIds)?.let { access to it }
+    val effective =
+        when {
+            allowed(category, row["opt_in"]) -> row
+            row["kind"] == "REPORT_READY" &&
+                row["shift_opt_in"] != null &&
+                allowed(StaffNoticeCategory.SHIFTS, row["shift_opt_in"]) ->
+                row + mapOf("category" to "SHIFTS", "kind" to "SHIFT_CLOSED")
+            else -> return null
+        }
+    return staffNoticeObject(effective, access, publishedClubIds, sending = true)?.let { access to it }
 }
 
 private data class StaffNoticeObject(
+    val kind: StaffNoticeKind,
     val night: Long?,
     val businessDate: String?,
     val zone: String?,
     val table: String? = null,
+    val tableId: String? = null,
+    val shiftStatus: String? = null,
+    val historical: Boolean = false,
 )
 
 private fun OnboardingSql.staffNoticeObject(
     notice: DbRow,
     access: StaffNoticeAccess,
     publishedClubIds: Set<Long>,
+    sending: Boolean = false,
 ): StaffNoticeObject? {
     val club = notice.long("club_id")
-    val category = StaffNoticeCategory.valueOf(checkNotNull(notice["category"]))
+    val kind = StaffNoticeKind.valueOf(checkNotNull(notice["kind"]))
+    if (kind.category.name != notice["category"]) return null
     val subject = checkNotNull(notice["subject_id"])
     val nightId = notice["night_id"]?.toLongOrNull()
-    val booking = subject.takeIf { category == StaffNoticeCategory.BOOKINGS }?.let(UUID::fromString)
-    val permitted =
-        if (booking != null) {
-            nightId != null && access.bookingNight(booking) == nightId
-        } else {
-            club in publishedClubIds &&
-                row("SELECT id FROM tickets WHERE id=? AND club_id=?", subject.toLong(), club) != null
-        }
-    if (!permitted) return null
-    val table =
-        booking?.let {
-            row("SELECT table_number FROM bookings WHERE id=? AND club_id=?", it, club)?.get("table_number")
-        }
     val night =
         nightId?.let {
             row("SELECT business_date,timezone FROM club_operational_nights WHERE id=? AND club_id=?", it, club)
         }
-    return StaffNoticeObject(nightId, night?.get("business_date"), night?.get("timezone"), table)
+    val details = StaffNoticeObject(kind, nightId, night?.get("business_date"), night?.get("timezone"))
+    return when (kind) {
+        StaffNoticeKind.TICKET_CREATED, StaffNoticeKind.GUEST_MESSAGE ->
+            details.takeIf {
+                club in publishedClubIds &&
+                    row("SELECT id FROM tickets WHERE id=? AND club_id=?", subject.toLong(), club) != null
+            }
+        StaffNoticeKind.TASK_ASSIGNED ->
+            row("SELECT * FROM club_staff_tasks WHERE id=? AND club_id=?", subject.toLong(), club)
+                ?.takeIf { access.taskRecipient(it) && (!sending || it["status"] == "PENDING") }
+                ?.let { details }
+        StaffNoticeKind.LATE -> lateNotice(access, notice, details)
+        StaffNoticeKind.SEATED, StaffNoticeKind.RELEASED ->
+            seatingNotice(access, notice, details, sending)
+        StaffNoticeKind.SHIFT_OPENED, StaffNoticeKind.SHIFT_CLOSED, StaffNoticeKind.REPORT_READY ->
+            shiftNotice(access, notice, details, sending)
+        else -> {
+            val booking = UUID.fromString(subject)
+            details.takeIf { nightId != null && access.bookingNight(booking) == nightId }?.let {
+                row("SELECT table_number FROM bookings WHERE id=? AND club_id=?", booking, club)
+                    ?.let { item -> details.copy(table = item["table_number"]) }
+            }
+        }
+    }
+}
+
+private fun OnboardingSql.lateNotice(
+    access: StaffNoticeAccess,
+    notice: DbRow,
+    details: StaffNoticeObject,
+): StaffNoticeObject? {
+    val night = details.night ?: return null
+    val booking = UUID.fromString(notice.getValue("subject_id"))
+    val history = access.historicalSeating(night)
+    val allowed = history || access.bookingNight(booking) == night
+    // No historical booking access. Only the table and the non-voided check-in event.
+    val checkin =
+        row(
+            """
+            SELECT b.table_number FROM bookings b
+            JOIN canonical_night_event_links l ON l.event_id=b.event_id AND l.club_id=b.club_id
+            JOIN club_operational_nights n ON n.id=l.canonical_night_id AND n.club_id=b.club_id
+            JOIN checkins c ON c.club_id=b.club_id AND c.event_id=b.event_id
+            WHERE b.club_id=? AND b.id=? AND n.id=? AND c.subject_type='BOOKING'
+            AND c.subject_id=? AND c.result_status='LATE'
+            AND NOT EXISTS (SELECT 1 FROM club_visits v WHERE v.club_id=b.club_id AND v.user_id=b.guest_user_id
+                AND v.night_start_utc=n.start_at AND v.guest_admission_voided_at IS NOT NULL)
+            """.trimIndent(),
+            notice.long("club_id"),
+            booking,
+            night,
+            booking.toString(),
+        )
+    return checkin?.takeIf { allowed }?.let { details.copy(table = it["table_number"], historical = history) }
+}
+
+private fun OnboardingSql.seatingNotice(
+    access: StaffNoticeAccess,
+    notice: DbRow,
+    details: StaffNoticeObject,
+    sending: Boolean,
+): StaffNoticeObject? {
+    val night = details.night ?: return null
+    val historical = access.historicalSeating(night)
+    val readable = historical || access.readableDeskNight(night)
+    val seat =
+        row(
+            """
+            SELECT r.hall_table_id,t.table_number,s.status FROM client_table_operation_receipts r
+            JOIN table_sessions s ON s.id=r.session_id AND s.club_id=r.club_id
+            JOIN tables t ON t.id=s.table_id AND t.club_id=s.club_id
+            JOIN club_operational_nights n ON n.club_id=r.club_id AND n.id=r.night_id AND n.start_at=s.night_start_utc
+            WHERE r.client_id=? AND r.club_id=? AND r.night_id=? AND r.action='seat' AND s.id=?
+            """.trimIndent(),
+            access.client,
+            notice.long("club_id"),
+            night,
+            notice.long("subject_id"),
+        )
+    return seat
+        ?.takeIf {
+            readable &&
+                when (details.kind) {
+                    StaffNoticeKind.SEATED -> !sending || it["status"] == "OPEN"
+                    else -> it["status"] == "CLOSED"
+                }
+        }?.let { details.copy(table = it["table_number"], tableId = it["hall_table_id"], historical = historical) }
+}
+
+private fun OnboardingSql.shiftNotice(
+    access: StaffNoticeAccess,
+    notice: DbRow,
+    details: StaffNoticeObject,
+    sending: Boolean,
+): StaffNoticeObject? {
+    val shift =
+        row(
+            "SELECT r.status,r.closed_at FROM shift_reports r " +
+                "JOIN club_operational_nights n ON n.club_id=r.club_id AND n.start_at=r.night_start_utc " +
+                "WHERE r.id=? AND r.club_id=? AND n.id=? AND n.client_id=? AND n.status='SCHEDULED'",
+            notice.long("subject_id"),
+            notice.long("club_id"),
+            details.night,
+            access.client,
+        )
+    return shift
+        ?.takeIf {
+            if (details.kind == StaffNoticeKind.SHIFT_OPENED) {
+                !sending || it["status"] == "DRAFT"
+            } else {
+                it["status"] == "CLOSED" && it["closed_at"] != null
+            }
+        }?.let { details.copy(shiftStatus = it["status"]) }
 }
 
 internal fun OnboardingSession.openStaffNotice(body: JsonObject): JsonObject {
@@ -283,7 +457,20 @@ internal fun OnboardingSession.openStaffNotice(body: JsonObject): JsonObject {
     return buildJsonObject {
         put("clubId", club.toString())
         put("category", record["category"])
-        put("subjectId", record["subject_id"])
+        put("subjectId", if (details.historical) link.toString() else record["subject_id"])
+        details.tableId?.let { put("tableId", it) }
+        if (details.historical) {
+            put("history", true)
+            put("tableNumber", details.table)
+            put("event", details.kind.name)
+        }
+        val topic = details.kind.category
+        if (details.historical || topic == StaffNoticeCategory.SHIFTS || topic == StaffNoticeCategory.REPORTS) {
+            put("businessDate", details.businessDate)
+            put("timezone", details.zone)
+            put("shiftStatus", details.shiftStatus)
+            put("clubName", calendarClub(club)["name"])
+        }
         details.night?.let { put("nightId", it.toString()) }
     }
 }
