@@ -227,22 +227,22 @@ for (const scheme of ['dark', 'light'] as const) {
     await shot(page, prefix + 'recipient');
     await button('Принять приглашение').click();
     await expect.poll(() => accepted).toBe(true);
-    await button('Мои разделы клуба').click();
+    await expect(button('Мои разделы клуба')).toHaveCount(0);
     await telegramTheme(page, scheme);
     await expect(page.getByText('Оформление клуба')).toBeVisible();
     await expect(button('Гостевая программа')).toHaveCount(0);
     await expect(page.getByText('Финансовая смена')).toHaveCount(0);
     await expect(page.getByText('Публикации в каналах')).toHaveCount(0);
     await expect(page.getByText('Расписание и ночи')).toHaveCount(0);
-    await expect(page.getByText('Менеджер · ' + title)).toBeVisible();
+    await expect(page.getByText(title, { exact: true })).toBeVisible();
     await shot(page, prefix + 'work');
     finance = true;
-    await page.goto(entry('club'));
-    await expect(button('Мои разделы клуба')).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('client-session-resumed')));
+    await expect(button('Оформление клуба')).toBeVisible();
     await expect(button('Гостевая программа')).toHaveCount(0);
     await button('Финансовая смена').click();
     await page.locator('.finance-shift-back').click();
-    await expect(button('Мои разделы клуба')).toBeVisible();
+    await expect(button('Оформление клуба')).toBeVisible();
     expect(deskFetches).toBe(0);
     prior = true;
     accepted = false;
@@ -303,7 +303,10 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.goto(entry('club'));
     await expect(page.getByText('Координатор зала', { exact: true })).toBeVisible();
     await telegramTheme(page, scheme);
-    await button('Брони').click();
+    await expect(button('Финансовая смена')).toHaveCount(0);
+    await expect(button('Поступления по столам')).toHaveCount(0);
+    await shot(page, prefix + 'hall-home');
+    await button('Брони клуба').click();
     await page.getByRole('button', { name: /Анна/ }).click();
     await expect(page.locator('body')).not.toContainText('₽');
     await shot(page, prefix + 'hall');
@@ -321,8 +324,145 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.goto(entry('club'));
     await telegramTheme(page, scheme);
     await expect(button('Обращения гостей')).toBeVisible();
-    await expect(button('Брони')).toHaveCount(0);
-    await expect(button('Кабинет входа')).toHaveCount(0);
+    await expect(button('Брони клуба')).toHaveCount(0);
+    await expect(button('Входная группа')).toHaveCount(0);
     await shot(page, prefix + 'support');
+  });
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test('employee home follows live assignments and keeps personal and club bookings separate ' + scheme, async ({ page }, info) => {
+    const prefix = info.project.name + '-' + scheme + '-';
+    await page.setViewportSize({ width: scheme === 'light' ? 360 : 390, height: 844 });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const home = page.getByRole('region', { name: 'Рабочий кабинет' });
+    const reads: string[] = [];
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const root = '/api/client/clubs/42';
+    const club = {
+      id: '42', clientId: '7', name: 'Микс', clientName: 'Клубы', timezone: 'Europe/Moscow',
+      availableActions: [], clubBotService: false,
+    };
+    const work = ['client.club.operations.read', 'client.club.operations.seat', 'client.club.operations.booking.write'];
+    const promoter = ['client.club.promoter.booking', 'client.club.promoter.guest_lists'];
+    let assigned = true;
+    let manager = false;
+    let booking = true;
+    let foreign = false;
+    let channels = false;
+    const resume = async () => {
+      const response = page.waitForResponse(r => new URL(r.url()).pathname === root + '/profile');
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('blur'));
+        window.dispatchEvent(new Event('client-session-resumed'));
+      });
+      await response;
+    };
+    await page.route('**/api/**', async route => {
+      const { pathname, search } = new URL(route.request().url());
+      if (pathname.endsWith('/context')) return route.fulfill({ json: { clients: [] } });
+      if (pathname === root + '/profile') return route.fulfill({ json: {
+        ...club, id: foreign ? '43' : '42', businessRole: manager ? 'FLOOR_MANAGER' : 'PROMOTER',
+        managerProfile: manager, promoterAssigned: assigned, positionTitle: manager ? 'Координатор зала' : undefined,
+        permissions: ['client.club.read', ...(manager ? work.concat(selection.filter(c => c.startsWith('client.'))) : []),
+          ...(assigned && booking ? promoter : [])],
+        guestProgramPermissions: [...(assigned ? ['invitations.issue'] : []),
+          ...(manager ? selection.filter(c => !c.startsWith('client.')) : [])],
+        staffTaskPendingCount: assigned ? 2 : undefined, staffNoticeCategories: manager ? ['BOOKINGS'] : [],
+      } });
+      if (pathname === root + '/channel-posts/access') return route.fulfill({ json: { allowed: channels } });
+      if (pathname === root + '/promoter') {
+        reads.push('own');
+        return route.fulfill({ json: { canBook: booking, timezone: club.timezone, nights: [], bookings: [
+          { id: 'own', date: '2026-12-25', guestName: 'Гость промоутера', tableNumber: '5', status: 'BOOKED' },
+        ] } });
+      }
+      if (pathname.endsWith('/staff/clubs/42')) {
+        reads.push(search);
+        return route.fulfill({ json: { canIssue: true, nights: [], invitations: [] } });
+      }
+      if (pathname === root + '/operations' || pathname === root + '/operations/nights/7') {
+        reads.push('club');
+        const now = Date.now();
+        return route.fulfill({ json: {
+          actorId: '212', clubId: '42', clientId: '7', permissions: work,
+          night: { id: '7', businessDate: new Date(now).toISOString().slice(0, 10),
+            opensAt: new Date(now - 3600000).toISOString(), closesAt: new Date(now + 3600000).toISOString() },
+          categories: { version: '1', primary: { id: '1', name: 'Бар' }, extras: [] },
+          halls: [{ id: '5', name: 'Основной зал', tables: [{
+            id: '1', number: 1, label: 'Стол 1', capacity: 6, status: 'reserved', bookingId: 'club',
+          }] }],
+          bookings: [{ id: 'club', tableId: '1', guestName: 'Гость клуба', guests: 3,
+            status: 'BOOKED', source: 'PHONE', updatedAt: new Date(now).toISOString() }],
+        } });
+      }
+      return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    });
+    await page.goto(entry('club'));
+    await telegramTheme(page, scheme);
+    await expect(button('Мои бронирования')).toBeEnabled();
+    await expect(button('Брони клуба')).toHaveCount(0);
+    await expect(button('Гостевая программа')).toHaveCount(0);
+    await expect(home.getByRole('button', { name: /Приглашения/ })).toHaveCount(1);
+    await shot(page, prefix + 'promoter');
+    await button('Приглашения').click();
+    await expect(page.getByText('Приглашений пока нет.')).toBeVisible();
+    expect(reads).toEqual(['?scope=promoter']);
+    await button('Назад').click();
+    await expect(home).toBeVisible();
+    manager = true;
+    await resume();
+    await expect(button('Брони клуба')).toBeEnabled();
+    await expect(button('Кабинет промоутера')).toHaveCount(0);
+    await expect(button('Финансовая смена')).toHaveCount(0);
+    await expect(button('Публикации в каналах')).toHaveCount(0);
+    await expect(home.getByRole('button', { name: /Приглашения/ })).toHaveCount(1);
+    await expect(home.getByRole('button', { name: /Поручения.*2/ })).toHaveCount(1);
+    await shot(page, prefix + 'combined');
+    for (const [name, suffix] of [['Мои бронирования', 'promo'], ['Фотоотчёты', 'content'], ['Рабочие уведомления', 'end']]) {
+      const card = button(name);
+      await card.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await expect(card).toBeInViewport({ ratio: 1 });
+      await card.click({ trial: true });
+      await shot(page, prefix + 'combined-' + suffix);
+    }
+    expect(reads).toEqual(['?scope=promoter']);
+    await button('Мои бронирования').click();
+    await expect(page.getByText('Гость промоутера · стол 5')).toBeVisible();
+    await expect(page.getByText('Гость клуба')).toHaveCount(0);
+    expect(reads).toEqual(['?scope=promoter', 'own']);
+    await button('Назад').click();
+    await button('Брони клуба').click();
+    await expect(page.getByRole('button', { name: /Гость клуба/ })).toBeVisible();
+    await expect(page.getByText(/Гость промоутера/)).toHaveCount(0);
+    await button('К разделам').click();
+    await expect(button('Мои бронирования')).toBeEnabled();
+    expect(reads.at(-1)).toBe('club');
+    await button('Мои бронирования').click();
+    await expect(page.getByText('Гость промоутера · стол 5')).toBeVisible();
+    booking = false;
+    await resume();
+    await expect(home).toBeVisible();
+    await expect(page.getByText(/Гость промоутера/)).toHaveCount(0);
+    await expect(button('Мои бронирования')).toHaveCount(0);
+    await expect(button('Календарь ночей')).toBeEnabled();
+    channels = true;
+    assigned = false;
+    await resume();
+    await expect(button('Публикации в каналах')).toBeEnabled();
+    await expect(button('Брони клуба')).toBeEnabled();
+    await expect(button('Календарь ночей')).toHaveCount(0);
+    await expect(button('Приглашения')).toHaveCount(0);
+    await expect(home.getByRole('button', { name: /Поручения/ })).toHaveCount(0);
+    channels = false;
+    await resume();
+    await expect(button('Публикации в каналах')).toHaveCount(0);
+    await expect(button('Брони клуба')).toBeEnabled();
+    foreign = true;
+    await resume();
+    await expect(home).toHaveCount(0);
+    await expect(button('Брони клуба')).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 }

@@ -7,14 +7,15 @@ import { Shell } from './OnboardingShared';
 import '../guest-cabinet/guest-cabinet.css';
 
 export function ClubMusicWorkspace({
-  credential, clubId, name, back, backDisabled, canAnnounce, canManageReleases, canPreparePlaylists, canPublishPlaylists, canLeave, reportPending, reportDirty,
+  direct, credential, clubId, name, back, backDisabled, canAnnounce, canManageReleases, canPreparePlaylists, canPublishPlaylists, canLeave, reportPending, reportDirty,
 }: {
+  direct?: 'music' | 'playlists';
   credential: string; clubId: string; name: string; back: () => void; backDisabled: boolean;
   canAnnounce: boolean; canManageReleases: boolean; canPreparePlaylists: boolean; canPublishPlaylists: boolean; canLeave: () => boolean;
   reportPending: (pending: boolean) => void; reportDirty: (dirty: boolean) => void;
 }) {
   const [target, setTarget] = useState<MusicNewsTarget>();
-  const [showPlaylists, setShowPlaylists] = useState(false);
+  const [showPlaylists, setShowPlaylists] = useState(direct === 'playlists');
   const [playlist, setPlaylist] = useState<string>();
   const trigger = useRef<HTMLButtonElement>();
   const announcing = Boolean(target && canAnnounce);
@@ -32,6 +33,7 @@ export function ClubMusicWorkspace({
     else if (managingPlaylists) {
       if (!canLeave()) return;
       if (playlist) setPlaylist(undefined);
+      else if (direct) back();
       else setShowPlaylists(false);
     } else back();
   }
@@ -39,9 +41,9 @@ export function ClubMusicWorkspace({
   const title = announcing ? 'Новости клуба' : managingPlaylists ? 'Подборки клуба' : 'Музыка';
   return <Shell title={title} subtitle={name} back={goBack} backDisabled={backDisabled}>
     <div hidden={announcing || managingPlaylists}>
-      {canManagePlaylists && <button type="button" className="ob-button" disabled={backDisabled}
+      {!direct && canManagePlaylists && <button type="button" className="ob-button" disabled={backDisabled}
         onClick={() => { if (canLeave()) setShowPlaylists(true); }}><ListMusic size={18} />Подборки клуба</button>}
-      {canManageReleases && <div className="gc-shell gc-staff-program">
+      {direct !== 'playlists' && canManageReleases && <div className="gc-shell gc-staff-program">
         <GuestMusicStaff credential={credential} clubId={clubId} reportPending={reportPending}
           openNews={canAnnounce ? (release, button) => {
             trigger.current = button;

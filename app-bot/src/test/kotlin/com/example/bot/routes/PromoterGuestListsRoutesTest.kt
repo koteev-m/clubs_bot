@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.sql.Database
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -35,10 +36,25 @@ open class PromoterGuestListsRoutesTest : ClientManagerRoutesFixture() {
                 claim(invite(roster, SECOND_MANAGER, "PROMOTER"), THIRD_MANAGER)
                 claim(invite(roster, SECOND_MANAGER, "PROMOTER"), FOREIGN)
                 assertEquals(HttpStatusCode.NotFound, requestAs(path, THIRD_MANAGER).status)
-                delegate(roster, THIRD_MANAGER, "client.club.promoter.booking")
+                val booking = "client.club.promoter.booking"
+                val lists = "client.club.promoter.guest_lists"
+
+                suspend fun capabilities(user: Long) =
+                    ok("$root/profile", user)
+                        .getValue("permissions")
+                        .jsonArray
+                        .map { it.jsonPrimitive.content }
+                        .filter { it.startsWith("client.club.promoter.") || it.startsWith("client.club.operations.") }
+                        .toSet()
+
+                assertEquals(emptySet(), capabilities(THIRD_MANAGER))
+                delegate(roster, THIRD_MANAGER, booking)
+                assertEquals(setOf(booking), capabilities(THIRD_MANAGER))
                 assertEquals(HttpStatusCode.NotFound, requestAs(path, THIRD_MANAGER).status)
                 delegate(roster, THIRD_MANAGER)
                 delegate(roster, FOREIGN)
+                assertEquals(setOf(booking, lists), capabilities(THIRD_MANAGER))
+                assertEquals(setOf(lists), capabilities(FOREIGN))
 
                 val nightId = formNight(root, clock, THIRD_MANAGER)
                 val create = obj("action" to "create", "nightId" to nightId, "title" to "Friday")
@@ -111,6 +127,7 @@ open class PromoterGuestListsRoutesTest : ClientManagerRoutesFixture() {
                 assertNull(GuestListEntryDbRepository(legacy).findById(entryId))
                 exerciseEdits(source, path, saved, club)
                 revoke(roster, THIRD_MANAGER)
+                assertEquals(setOf(booking), capabilities(THIRD_MANAGER))
                 assertEquals(HttpStatusCode.NotFound, requestAs("$path/$id", THIRD_MANAGER).status)
                 assertEquals(HttpStatusCode.NotFound, requestAs(path, THIRD_MANAGER, create, key = key).status)
             }

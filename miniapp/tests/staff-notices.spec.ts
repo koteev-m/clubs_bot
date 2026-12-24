@@ -76,7 +76,6 @@ for (const { scheme, width } of [
       return route.fulfill({ json: {} });
     });
     await page.goto('/app?mode=client&screen=club&resource=42' + telegram);
-    await page.getByRole('button', { name: 'Меню кабинета' }).click();
     await page.getByRole('button', { name: 'Рабочие уведомления' }).click();
     await telegramTheme(page, scheme);
     const preference = page.getByRole('checkbox', { name: 'Бронирования' });

@@ -4,7 +4,8 @@ import { GuestInvitationStaff } from '../guest-cabinet/GuestInvitationStaff';
 import { GuestLoyaltyStaff, GuestVisitStaff } from './GuestVisitStaff';
 import '../guest-cabinet/guest-cabinet.css';
 
-export function ClubGuestProgramStaff({ clubId, credential, permissions }: {
+export function ClubGuestProgramStaff({ clubId, credential, permissions, only }: {
+  only?: 'invitations' | 'visits' | 'loyalty';
   clubId: string;
   credential: string;
   permissions: string[];
@@ -15,7 +16,7 @@ export function ClubGuestProgramStaff({ clubId, credential, permissions }: {
     { id: 'invitations', label: 'Приглашения и вход', visible: permissions.some((code) => code.startsWith('invitations.')), content: <GuestInvitationStaff {...props} /> },
     { id: 'visits', label: 'История входа', visible: permissions.includes('visits.correct'), content: <GuestVisitStaff {...props} /> },
     { id: 'loyalty', label: 'Лояльность', visible: permissions.includes('loyalty.manage'), content: <GuestLoyaltyStaff {...props} /> },
-  ].filter((section) => section.visible);
+  ].filter((section) => section.visible && (!only || section.id === only));
   const [selected, select] = useState(sections[0]?.id);
   const active = sections.find((section) => section.id === selected) ?? sections[0];
   if (!active) return <p>Разделы гостевой программы недоступны.</p>;

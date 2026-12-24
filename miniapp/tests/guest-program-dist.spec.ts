@@ -294,7 +294,7 @@ test('manager reaches the four programme tools from the club cabinet', async ({ 
   await page.getByLabel('Дата запуска').fill('2026-11-20');
   await page.getByRole('button', { name: 'Сохранить дату' }).click();
   await expect(page.getByRole('button', { name: 'Сохранить дату' })).toBeDisabled();
-  expect(launchDate).toBe('2026-11-20');
+  await expect.poll(() => launchDate).toBe('2026-11-20');
   await screenshot(page, '10-staff-loyalty');
 });
 
@@ -553,7 +553,10 @@ for (const { width, theme } of [{ width: 320, theme: 'dark' }, { width: 390, the
     await expect(page.getByText('Результат операции пока неизвестен')).toBeVisible();
     bookingAllowed = false;
     await page.getByRole('button', { name: 'Повторить ту же операцию' }).click();
-    await expect(page.getByText('Бронирование доступно после выдачи отдельного права управляющим клуба.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Календарь ночей' })).toBeVisible();
+    await expect(page.getByText(/23:00/)).toBeVisible();
+    await expect(slotButton).toHaveCount(0);
+    await page.getByRole('button', { name: 'Назад', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Другие кабинеты' })).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Мои бронирования' })).toHaveCount(0);
     expect(writes).toHaveLength(4);
@@ -1396,8 +1399,8 @@ test('manager permissions confirm individual and all listed access at 320 px', a
   await page.goto('/app?mode=client&screen=managers&resource=1#tgWebAppData=synthetic-team&tgWebAppVersion=7.10&tgWebAppPlatform=ios');
   await page.getByRole('region', { name: 'Действующие сотрудники' }).getByRole('button', { name: /Менеджер клуба/ }).click();
   const access = page.getByRole('group', { name: 'Доступы', exact: true });
-  const media = access.getByRole('checkbox', { name: /Подготовка фотоотчётов/ });
-  const musicRelease = access.getByRole('checkbox', { name: /Публикация и снятие клубных подборок/ });
+  const media = access.getByRole('checkbox', { name: /Готовить фотоотчёты/ });
+  const musicRelease = access.getByRole('checkbox', { name: /Публиковать и скрывать подборки/ });
   await expect(media).not.toBeChecked();
   await media.check();
   await access.getByRole('button', { name: 'Проверить изменения' }).click();
@@ -1424,6 +1427,7 @@ test('delegated playlist preparation has an independent entrance at 320 px', asy
   };
   const staff = '/api/client/clubs/1/music-playlists';
   const profilePath = '/api/client/clubs/1/profile';
+  let publicationAttempts = 0;
   await page.route('**/api/**', (route) => {
     switch (new URL(route.request().url()).pathname) {
       case profilePath: return route.fulfill({ json: profile });
@@ -1433,6 +1437,11 @@ test('delegated playlist preparation has an independent entrance at 320 px', asy
         id: '64', title: 'До рассвета', description: '', revision: '1', publishedRevision: null,
         releaseIds: ['22'], items: [track],
       } });
+      case staff + '/64/publication':
+        // Model revocation at the write boundary, after any foreground profile refreshes.
+        publicationAttempts++;
+        profile.guestProgramPermissions = [];
+        return route.fulfill({ status: 404, json: { code: 'not_found' } });
       case staff + '/releases': return route.fulfill({ json: { items: [track], next: null } });
       default: return route.fulfill({ status: 404, json: { code: 'not_found' } });
     }
@@ -1440,7 +1449,7 @@ test('delegated playlist preparation has an independent entrance at 320 px', asy
   const auth = new URLSearchParams({ user: JSON.stringify({ id: 880011 }), auth_date: '1', hash: 'fixture' }).toString();
   const launch = new URLSearchParams({ tgWebAppData: auth, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
   await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
-  await page.getByRole('button', { name: /Музыка.*Треки/ }).click();
+  await expect(page.getByRole('button', { name: 'Музыка', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Подборки клуба' }).click();
   await page.getByRole('button', { name: 'До рассвета' }).click();
   await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toBeVisible();
@@ -1457,14 +1466,28 @@ test('delegated playlist preparation has an independent entrance at 320 px', asy
       window.dispatchEvent(new Event('client-session-resumed'));
     });
   };
-  await refreshProfile(['music.playlists.prepare', 'music.playlists.publish']);
-  await expect(page.getByRole('button', { name: 'Опубликовать сохранённую версию', exact: true })).toBeEnabled();
+  const publishing = ['music.playlists.prepare', 'music.playlists.publish'];
+  const publish = page.getByRole('button', { name: 'Опубликовать сохранённую версию', exact: true });
+  await refreshProfile(publishing);
+  await expect(publish).toBeEnabled();
+  await refreshProfile([]);
+  await expect(page.getByRole('button', { name: /Поручения/ })).toBeVisible();
+  await expect(publish).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toHaveCount(0);
+  expect(publicationAttempts).toBe(0);
 
-  profile.guestProgramPermissions = [];
-  const denied = page.waitForResponse(response => new URL(response.url()).pathname === staff + '/64/publication');
-  await page.getByRole('button', { name: 'Опубликовать сохранённую версию', exact: true }).click();
-  expect((await denied).status()).toBe(404);
-  await expect(page.getByRole('button', { name: /Музыка.*Треки/ })).toHaveCount(0);
+  await refreshProfile(publishing);
+  await page.getByRole('button', { name: 'Подборки клуба' }).click();
+  await page.getByRole('button', { name: 'До рассвета' }).click();
+  await expect(publish).toBeEnabled();
+  const [denied] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === staff + '/64/publication'),
+    publish.click(),
+  ]);
+  expect(denied.status()).toBe(404);
+  expect(denied.request().method()).toBe('POST');
+  expect(publicationAttempts).toBe(1);
+  await expect(page.getByRole('button', { name: 'Подборки клуба', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Поручения/ })).toBeVisible();
 });

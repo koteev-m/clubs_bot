@@ -6,7 +6,13 @@ import type { Section } from './ClubCabinet';
 
 type Row = { section: Section; title: string; hint?: string; icon: ReactNode };
 
-function GuestLink({ link, busy }: { link: string; busy: boolean }) {
+export function clubGuestLink(profile: ClubProfile) {
+  return typeof profile.guestLink === 'string' &&
+    /^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}\?startapp=gc_[1-9][0-9]{0,18}$/.test(profile.guestLink) &&
+    profile.guestLink.endsWith('=gc_' + profile.id) ? profile.guestLink : undefined;
+}
+
+export function GuestLink({ link, busy }: { link: string; busy: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState('');
   async function copy() {
@@ -62,9 +68,7 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
   if (can('layout.write') || basicRead) settings.push({ section: 'layout', title: 'Залы и схемы', icon: <Map /> });
   if (can('booking_rules.write') || basicRead) settings.push({ section: 'booking-rules', title: 'Правила бронирования', icon: <ClipboardList /> });
   const depositSettings = can('operations.deposit_categories.write');
-  const guestLink = typeof profile.guestLink === 'string' &&
-    /^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}\?startapp=gc_[1-9][0-9]{0,18}$/.test(profile.guestLink) &&
-    profile.guestLink.endsWith('=gc_' + profile.id) ? profile.guestLink : undefined;
+  const guestLink = clubGuestLink(profile);
   const financeSettings = can('finance.read') && (!floor || can('finance.write'));
   if (financeSettings || depositSettings) settings.push({ section: financeSettings ? 'finance' : 'deposit-configuration', title: 'Финансовые настройки', icon: <Wallet /> });
   if (can('modules.read') && (!floor || can('modules.write'))) settings.push({ section: 'modules', title: 'Дополнительные модули', icon: <Settings /> });

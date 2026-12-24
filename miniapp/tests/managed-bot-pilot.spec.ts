@@ -76,7 +76,7 @@ test('floor manager with LINK alone opens the bot from the ordinary work cabinet
     return route.fulfill({ status: 404, json: { code: 'not_found' } });
   });
   await page.goto(clubPage.replace('screen=management', 'screen=club'));
-  await page.getByRole('button', { name: 'Управление клубом' }).click();
+  await expect(page.getByRole('button', { name: 'Управление клубом' })).toHaveCount(0);
   await page.getByRole('button', { name: /Отдельный бот клуба/ }).click();
   await expect(page.getByRole('button', { name: 'Скачать QR-код' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Оформление и меню' })).toHaveCount(0);

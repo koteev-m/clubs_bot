@@ -575,7 +575,10 @@ test('owner grants and revokes each of the five rights independently for both st
     }
     expect(assignments[index].permissions).toEqual([]);
     await reopen(accountId);
-    await expect(delegated.getByRole('heading', { name: 'Управление клубом' })).toBeVisible();
+    const cabinet = assignments[index].role === 'FLOOR_MANAGER'
+      ? delegated.getByRole('region', { name: 'Рабочий кабинет' })
+      : delegated.getByRole('heading', { name: 'Управление клубом' });
+    await expect(cabinet).toBeVisible();
     await expect(delegated.getByRole('button', { name: botEntry })).toHaveCount(0);
   }
   for (const assignment of assignments) {

@@ -23,16 +23,19 @@ type Workspace = { canBook: boolean; timezone: string; nights: Night[]; bookings
 type NightView = { night: Night; bookable: boolean; tables: Table[] };
 type Section = 'home' | 'calendar' | 'bookings' | 'invitations' | 'guest-lists' | 'analytics';
 
-export function PromoterCabinet({ credential, profile, leave, reportPending, reportDirty, staffTasks, backLabel = 'Другие кабинеты' }: {
+export type PromoterSection = Exclude<Section, 'home'>;
+
+export function PromoterCabinet({ initialSection, credential, profile, leave, reportPending, reportDirty, staffTasks, backLabel = 'Другие кабинеты' }: {
   credential: string;
   profile: ClubProfile;
   leave: () => void;
   backLabel?: string;
   reportPending: (pending: boolean) => void;
   reportDirty: (dirty: boolean) => void;
+  initialSection?: PromoterSection;
   staffTasks?: React.ReactNode;
 }) {
-  const [section, setSection] = useState<Section>('home');
+  const [section, setSection] = useState<Section>(initialSection ?? 'home');
   const [night, setNight] = useState<Night>();
   const [table, setTable] = useState<Table>();
   const [guestName, setGuestName] = useState('');
@@ -70,7 +73,7 @@ export function PromoterCabinet({ credential, profile, leave, reportPending, rep
       setGuestName('');
       setGuests('1');
     } else if (section === 'calendar' && night) setNight(undefined);
-    else if (section !== 'home') setSection('home');
+    else if (!initialSection && section !== 'home') setSection('home');
     else leave();
   }
 
@@ -91,11 +94,11 @@ export function PromoterCabinet({ credential, profile, leave, reportPending, rep
 
   if (section === 'guest-lists' && canManageLists) {
     return <PromoterGuestLists credential={credential} club={profile.id} clubName={profile.name}
-      leave={() => select('home')} reportPending={reportPending} reportDirty={reportDirty} />;
+      leave={initialSection ? leave : () => select('home')} reportPending={reportPending} reportDirty={reportDirty} />;
   }
   if (section === 'analytics') {
     return <PromoterAnalytics key={`${canBook}:${canManageLists}`} credential={credential}
-      club={profile.id} clubName={profile.name} leave={() => select('home')} />;
+      club={profile.id} clubName={profile.name} leave={initialSection ? leave : () => select('home')} />;
   }
 
   return <Shell title={section === 'home' ? profile.name : section === 'invitations' ? 'Приглашения' :
