@@ -113,6 +113,8 @@ import com.example.bot.routes.clubsRoutes
 import com.example.bot.routes.errorCodesRoutes
 import com.example.bot.routes.guestCabinetRoutes
 import com.example.bot.routes.guestClubNewsRoutes
+import com.example.bot.routes.installChannelPosts
+import com.example.bot.telegram.handle
 import com.example.bot.routes.guestGamificationRoutes
 import com.example.bot.routes.guestInvitationRoutes
 import com.example.bot.routes.guestListInviteRoutes
@@ -376,11 +378,20 @@ fun Application.module() {
                 clientContextRepository.context(telegramId, ClientAudience.Platform).isNotEmpty()
             },
         )
+    val guestClubNews =
+        com.example.bot.data.client.onboarding.GuestClubNews(
+            checkNotNull(DataSourceHolder.dataSource),
+            guestPublication,
+            appClock,
+        )
+    val channels = installChannelPosts(guestClubNews, config.bot.username, config.bot.token)
     val telegramCallbackRouter =
         TelegramCallbackRouter(
             supportHandler = supportTelegramHandler::handle,
             invitationHandler = invitationTelegramHandler::handle,
-            guestFallbackHandler = telegramGuestFallbackHandler::handle,
+            guestFallbackHandler = { update ->
+                channels?.connections?.handle(update) == true || telegramGuestFallbackHandler.handle(update)
+            },
             paymentsHandler = paymentsHandlers,
         )
 
@@ -447,12 +458,6 @@ fun Application.module() {
         appClock,
         personalNoticeSendBudget,
     )
-    val guestClubNews =
-        com.example.bot.data.client.onboarding.GuestClubNews(
-            checkNotNull(DataSourceHolder.dataSource),
-            guestPublication,
-            appClock,
-        )
     guestClubNewsRoutes(guestClubNews) { config.bot.token }
     installGuestClubNewsDelivery(
         guestClubNews.queue,

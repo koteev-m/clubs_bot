@@ -89,6 +89,7 @@ open class GuestMusicRoutesTest : ClientManagerRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "118"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "119"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "120"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "121"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
         }
 

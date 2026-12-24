@@ -435,9 +435,11 @@ it('shows verified owner metrics and closed reports only under the reports capab
 
 it('shows the assigned club’s hall capacity and opens configuration without requesting reports or the manager roster', async () => {
   const open = vi.fn();
+  const access = '/api/client/clubs/42/channel-posts/access';
   const fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async (path) => {
+      if (String(path) === access) return reply({ allowed: false });
       if (String(path).endsWith('/profile'))
         return reply({ ...profile, businessRole: 'CLUB_MANAGER' });
       if (String(path).endsWith('/layout'))
@@ -476,10 +478,17 @@ it('shows the assigned club’s hall capacity and opens configuration without re
     screen.queryByRole('heading', { name: 'Отчёты закрытых смен' }),
   ).toBeNull();
   expect(
-    fetch.mock.calls.every(([path]) =>
-      /^\/api\/client\/clubs\/42\/(profile|calendar|layout)$/.test(
-        String(path),
-      ),
+    screen.queryByRole('button', { name: 'Публикации в каналах' }),
+  ).toBeNull();
+  const checks = fetch.mock.calls.filter(([path]) => String(path) === access);
+  expect(checks).toHaveLength(1);
+  expect(checks[0][1]?.method ?? 'GET').toBe('GET');
+  expect(checks[0][1]?.body).toBeFalsy();
+  expect(
+    fetch.mock.calls.every(
+      ([path]) =>
+        String(path) === access ||
+        /^\/api\/client\/clubs\/42\/(profile|calendar|layout)$/.test(String(path)),
     ),
   ).toBe(true);
 });

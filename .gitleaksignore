@@ -10,3 +10,6 @@ f06af8dfcbb301d0cb037a9960347ef3e5430435:core-data/src/test/kotlin/com/example/b
 # Bot ID 8295829972 matched privately; owner reports BotFather Revoke for this bot.
 # No independent Telegram API verification. Future occurrences remain detectable.
 f88a089df8b0b78874bc069592a40d472cfe4108:scripts/dev-env.sh:telegram-bot-api-token:5
+# CLB-CHANNEL-POSTS-V1, PR #630, run 51357198652: two synthetic Playwright channel binding IDs.
+91683210bc776488a3f2ff13c675807a04f630b9:miniapp/tests/channel-posts.spec.ts:generic-api-key:6
+91683210bc776488a3f2ff13c675807a04f630b9:miniapp/tests/channel-posts.spec.ts:generic-api-key:73

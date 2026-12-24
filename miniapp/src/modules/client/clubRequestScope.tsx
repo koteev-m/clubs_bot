@@ -55,7 +55,7 @@ export function createClubRequestScope(
         recheckProfile?.();
         return;
       }
-      const delegatedContent = ['music-playlists', 'photo-reports', 'news', 'managed-bot', 'managed-bot-pilot', 'telegram-bot'].some(suffix => {
+      const delegatedContent = ['music-playlists', 'photo-reports', 'news', 'channel-posts', 'managed-bot', 'managed-bot-pilot', 'telegram-bot'].some(suffix => {
         const resource = prefix + '/' + suffix;
         return path === resource || path.startsWith(resource + '/');
       });

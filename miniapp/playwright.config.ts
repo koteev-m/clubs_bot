@@ -24,6 +24,7 @@ export default defineConfig({
     'financial-period-reports.spec.ts',
     'financial-shift.spec.ts',
     'managed-bot.spec.ts',
+    'channel-posts.spec.ts',
   ],
   outputDir: join(
     tmpdir(),
