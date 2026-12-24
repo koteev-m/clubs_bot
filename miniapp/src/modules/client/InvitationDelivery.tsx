@@ -6,6 +6,8 @@ import { roleNames, type StaffRole } from './team.types';
 
 export function invitationRole(invitation: Pick<Invitation, 'role'>) {
   const role = invitation.role;
+  if (role === 'ENTRANCE_MANAGER') return 'Менеджер · входная группа';
+  if (role === 'FINANCE_MANAGER') return 'Менеджер · финансы';
   if (isManagerRole(role))
     return businessRoleNames[role];
   if (role && Object.hasOwn(roleNames, role))

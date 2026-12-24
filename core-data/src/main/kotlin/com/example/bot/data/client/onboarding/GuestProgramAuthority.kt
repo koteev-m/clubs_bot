@@ -126,8 +126,8 @@ internal fun OnboardingSession.guestProgramCapabilities(
     return buildSet {
         if ("CLUB_MANAGER" in roles) addAll(clubManagerCapabilities)
         if ("PROMOTER" in roles) add("invitations.issue")
-        if ("ENTRANCE_MANAGER" in roles) add("invitations.checkin")
-        sources.filter { it["role_code"] == "FLOOR_MANAGER" }.forEach { source ->
+        if (sources.any { managerFeature(it, WORK_ENTRANCE) }) add("invitations.checkin")
+        sources.filter { it["role_code"] in managerKinds }.forEach { source ->
             addAll(
                 liveManagerDelegations(
                     source,

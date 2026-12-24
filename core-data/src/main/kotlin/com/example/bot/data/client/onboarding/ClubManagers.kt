@@ -4,6 +4,7 @@ import com.example.bot.data.client.assignments.MANAGE_OPERATIONS_TEAM
 import com.example.bot.data.client.assignments.PROMOTER_BOOKING
 import com.example.bot.data.client.assignments.PROMOTER_GUEST_LISTS
 import com.example.bot.data.client.assignments.StaffRole
+import com.example.bot.data.client.assignments.flexibleManager
 import com.example.bot.data.client.assignments.managerDelegationPolicies
 import com.example.bot.data.client.assignments.managerPolicy
 import com.example.bot.data.client.assignments.managerSourcePermissions
@@ -132,6 +133,9 @@ internal class ClubManagers(
             )
             if (StaffRole.FLOOR_MANAGER in roles) {
                 put("delegablePermissions", strings(managerDelegationPolicies.keys.toList()))
+                if (sql.managerProfilesPresent) {
+                    put("managerOptions", strings(ManagerContentAccess(session).options(client, club).sorted()))
+                }
             }
             val clubManagerGrant =
                 session.managerSources(client, club).any {
@@ -203,9 +207,10 @@ internal class ClubManagers(
                             ) {
                                 put("guestPermissions", strings(guestGrants.permissions(row)))
                             }
-                            put("permissions", strings(pinnedManagerPolicy(row).permissions.sorted()))
+                            put("permissions", strings(session.managerSourcePermissions(row).sorted()))
+                            row["manager_title"]?.let { put("positionTitle", it) }
                             ManagerContentAccess(session).view(client, club, row)?.let { put("accessOptions", it) }
-                            if (row["role_code"] in setOf(StaffRole.FLOOR_MANAGER.name, StaffRole.PROMOTER.name)) {
+                            if (row["role_code"] in managerKinds + StaffRole.PROMOTER.name) {
                                 put("delegations", ManagerDelegations(session).list(row))
                             }
                         }
@@ -265,9 +270,12 @@ internal class ClubManagers(
         body: JsonObject,
         authorities: Map<StaffRole, String>,
     ): MutationResult {
-        body.only(listOf("action", "expectedVersion", "recipientLabel", "role", "clubIds"))
+        body.only(
+            listOf("action", "expectedVersion", "recipientLabel", "role", "clubIds", "positionTitle", "managerActions"),
+        )
         val role = authorities.keys.singleOrNull { it.name == body.string("role") } ?: fail("forbidden")
         val issuer = authorities.getValue(role)
+        val actions = ManagerAccessProfile(session).proposal(body, role, client, club)
         val label = body.text("recipientLabel", MAX_LABEL, required = true)
         val clubs = scopes.selected(body, club, role)
         val token = randomToken()
@@ -275,7 +283,7 @@ internal class ClubManagers(
         var rootId: Long? = null
         for (scope in clubs) {
             val ref = if (scope == club) issuer else session.businessOwnerRef(client, scope) ?: fail("forbidden")
-            val policy = session.managerPolicy(role)
+            val policy = if (actions != null) flexibleManager else session.managerPolicy(role)
             val id =
                 sql.insert(
                     "INSERT INTO client_manager_invitations(client_id,club_id,role_code,policy_version," +
@@ -295,6 +303,17 @@ internal class ClubManagers(
                     expiresAt,
                     rootId,
                 )
+            if (actions != null) {
+                if (sql.update(
+                        "UPDATE client_manager_invitations SET manager_title=?,manager_actions=? WHERE id=?",
+                        body.positionTitle(),
+                        strings(actions.sorted()).toString(),
+                        id,
+                    ) != 1
+                ) {
+                    fail("invalid_transition")
+                }
+            }
             if (rootId == null) rootId = id
             bump(scope)
             session.audit("client.manager.invitation.issue", client, id, 1)
@@ -538,7 +557,14 @@ internal class ClubManagers(
                 },
             )
             put("role", row["role_code"])
-            put("permissions", strings(pinnedManagerPolicy(row).permissions.sorted()))
+            val pinned = pinnedManagerPolicy(row)
+            val proposed =
+                row.invitedActions() ?: historicalActions(row["role_code"]).takeIf {
+                    sql.managerProfilesPresent && pinned.version == 1L
+                }
+            val permissions = pinned.permissions + proposed.orEmpty()
+            put("permissions", strings(permissions.sorted()))
+            row["manager_title"]?.let { put("positionTitle", it) }
             put("status", state)
             put("version", row["version"])
             put("expiresAt", row.instant("expires_at").toString())

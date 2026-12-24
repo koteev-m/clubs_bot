@@ -96,6 +96,15 @@ internal class ClubGuestProgramGrants(
         )
     }
 
+    fun acceptGrant(
+        id: UUID,
+        code: String,
+        issuer: UUID,
+    ) {
+        if (code !in guestProgramDelegable || !sql.contentDelegationPresent) fail("forbidden")
+        grant(id, code, issuer, exists = false)
+    }
+
     private fun grant(
         id: UUID,
         code: String,

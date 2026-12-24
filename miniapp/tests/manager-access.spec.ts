@@ -1,0 +1,328 @@
+import { expect, test, type Page } from '@playwright/test';
+import { join } from 'node:path';
+import { telegramTheme } from './telegram-theme';
+import { managerActions, presets } from '../src/modules/client/managerCapabilities';
+
+const rosterPath = '/api/client/clubs/42/managers';
+const actions = Object.keys(managerActions);
+const title = 'Редактор афиш';
+const selection = presets[0].codes;
+const entry = (screen: string) => {
+  const auth = new URLSearchParams({
+    user: JSON.stringify({ id: 887121, first_name: 'Synthetic' }), auth_date: '1', hash: 'synthetic',
+  });
+  return '/app?mode=client&screen=' + screen + '&resource=42#tgWebAppData=' + encodeURIComponent(auth.toString()) +
+    '&tgWebAppVersion=7.10&tgWebAppPlatform=ios';
+};
+
+async function shot(page: Page, file: string) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(Array.from(document.images).map(img => img.decode()));
+  });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  if (process.env.CLB_MANAGER_SHOTS) {
+    await page.screenshot({ path: join(process.env.CLB_MANAGER_SHOTS, file + '.png'), animations: 'disabled' });
+  }
+}
+
+for (const scheme of ['dark', 'light'] as const) {
+  test('manager invitation, scoped changes and content-only cabinet ' + scheme, async ({ page }, info) => {
+    const prefix = info.project.name + '-' + scheme + '-';
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.setViewportSize({ width: scheme === 'dark' ? 390 : 360, height: 844 });
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    let posts = 0;
+    let accepted = false;
+    let finance = false;
+    let prior = false;
+    let deskFetches = 0;
+    let saved = [...selection];
+    let currentTitle = title;
+    const roster = () => ({
+      clubId: '42', clientId: '7', version: String(7 + posts), canWrite: true, name: 'Микс',
+      roles: ['FLOOR_MANAGER', 'ENTRANCE_MANAGER', 'FINANCE_MANAGER', 'PROMOTER'],
+      managerOptions: actions, invitations: [], legacyAssignments: [],
+      assignments: [{
+        id: '5fd071fd-001c-4830-8b76-d882ebadd573', role: 'FLOOR_MANAGER', userId: '212',
+        recipientLabel: 'Алина', displayName: 'Алина', positionTitle: currentTitle, version: '1', canRevoke: true,
+        accessOptions: actions.map(permission => ({ permission, enabled: saved.includes(permission) })),
+      }, ...['ENTRANCE_MANAGER', 'FINANCE_MANAGER'].map((role, n) => ({
+        id: '5fd071fd-001c-4830-8b76-d882ebadd57' + (4 + n), role, userId: '212',
+        displayName: 'Алина', version: String(5 + n), canRevoke: true,
+        accessOptions: actions.map(permission => ({ permission,
+          enabled: posts < 2 && permission === (n ? 'client.club.finance.shift.manage' : 'client.club.entrance.work'),
+        })),
+      }))],
+    });
+    await page.route('**/api/**', async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path.endsWith('/context')) return route.fulfill({ json: { clients: [] } });
+      if (path.startsWith('/api/client/manager-invitations/')) {
+        const claim = path.endsWith('/91/claim');
+        expect(path.endsWith('/resolve') || claim).toBe(true);
+        if (claim) {
+          expect(req.postDataJSON().expectedVersion).toBe('1');
+          accepted = true;
+        }
+        return route.fulfill({ json: {
+          id: '91', clubId: '42', clientId: '7', clientName: 'Клубы', clubName: 'Микс',
+          acceptanceMode: 'manager', acceptanceFlow: 'direct', role: prior ? 'FINANCE_MANAGER' : 'FLOOR_MANAGER',
+          version: accepted ? '2' : '1', status: accepted ? 'accepted' : 'issued',
+          positionTitle: prior ? undefined : title, permissions: prior ? ['client.club.read',
+            'client.club.finance.shift.manage', 'client.club.finance.shift.close'] : ['client.club.read', ...selection],
+          clubs: [{ id: '42', name: 'Микс' }], availableActions: accepted ? [] : ['claim'],
+          expiresAt: '2035-01-01T00:00:00Z',
+        } });
+      }
+      if (path === rosterPath) {
+        if (req.method() === 'POST') {
+          const body = req.postDataJSON();
+          expect(body.expectedVersion).toBe(String(7 + posts));
+          posts++;
+          if (body.action === 'invite') {
+            expect(body.role).toBe('FLOOR_MANAGER');
+            expect(body.positionTitle).toBe(title);
+            expect(body.managerActions).toEqual(selection);
+          } else {
+            expect(body.action).toBe('access_set');
+            expect(body.confirmed).toBe(true);
+            expect(body.assignmentId).toBe(roster().assignments[0].id);
+            expect(body.expectedAssignmentVersion).toBe('1');
+            expect(body.managerSources).toEqual(Object.fromEntries(roster().assignments.map(s => [s.id, s.version])));
+            expect(body.changes).toContainEqual({ permission: 'client.club.entrance.work', enabled: false });
+            expect(body.changes).not.toContainEqual({ permission: 'client.club.finance.shift.manage', enabled: false });
+            currentTitle = body.positionTitle;
+            for (const change of body.changes) {
+              saved = saved.filter(code => code !== change.permission);
+              if (change.enabled) saved.push(change.permission);
+            }
+          }
+        }
+        return route.fulfill({ json: roster() });
+      }
+      if (path.endsWith('/profile')) return route.fulfill({ json: {
+        id: '42', clientId: '7', name: 'Микс', clientName: 'Клубы', description: 'Музыка и танцы',
+        countryCode: 'RU', city: 'Москва', address: 'Тестовая улица', unit: '', version: '1', savedAt: null,
+        timezone: 'Europe/Moscow', businessRole: 'FLOOR_MANAGER', positionTitle: title, managerProfile: true, clubBotService: false, availableActions: [],
+        permissions: ['client.club.read', ...selection.filter(c => c.startsWith('client.')),
+          ...(finance ? ['client.club.finance.shift.manage'] : [])],
+        guestProgramPermissions: selection.filter(c => !c.startsWith('client.')),
+      } });
+      if (path.endsWith('/operations')) deskFetches++;
+      if (path.endsWith('/channel-posts/access')) return route.fulfill({ json: { allowed: false } });
+      if (path.endsWith('/finance/shifts')) return route.fulfill({ json: { nights: [] } });
+      return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    });
+
+    await page.goto(entry('invite-manager'));
+    await page.getByLabel('Имя получателя').fill('Алина');
+    await telegramTheme(page, scheme);
+    await page.getByLabel(/Должность/).fill(title);
+    await expect(page.locator('option').filter({ hasText: /^Менеджер$/ })).toHaveCount(1);
+    await button('Входная группа').click();
+    await button('Финансы').click();
+    await button('Реклама и контент').click();
+    await expect(page.getByLabel('Итоговые полномочия')).toContainText('Вести финансовую смену');
+    await expect(page.getByLabel('Итоговые полномочия')).not.toContainText('Закрывать финансовую смену');
+    await button('Финансы').click();
+    await expect(button('Входная группа')).toHaveAttribute('aria-pressed', 'true');
+    await button('Входная группа').click();
+    await page.getByLabel(/Должность/).blur();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await shot(page, prefix + 'invite');
+    await page.locator('summary').filter({ hasText: 'Витрина и контент' }).click();
+    await page.locator('.ma-heading').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await shot(page, prefix + 'options');
+    await expect(page.locator('.ma-fields input:checked')).toHaveCount(6);
+    const included = page.locator('[aria-label="Права в составе настроек"]');
+    await expect(included).toHaveCount(0);
+    await expect(page.getByLabel('Итоговые полномочия')).not.toContainText('Видеть брони');
+    await button('Создать приглашение').click();
+    await expect.poll(() => posts).toBe(1);
+
+    await page.goto(entry('managers'));
+    await expect(page.getByRole('button', {name: /Алина/})).toHaveCount(1);
+    await telegramTheme(page, scheme);
+    await expect(page.getByRole('button', {name: /Алина/})).toContainText(title);
+    await shot(page, prefix + 'team');
+    await page.getByRole('button', {name: /Алина/}).click();
+    await telegramTheme(page, scheme);
+    await shot(page, prefix + 'card');
+    await page.locator('summary').filter({ hasText: 'Настройки клуба' }).click();
+    await page.getByLabel(/Изменять расписание/).check();
+    await page.getByLabel(/Изменять профиль/).check();
+    await page.locator('summary').filter({ hasText: 'Витрина и контент' }).click();
+    await page.getByLabel(/Оформлять и публиковать афиши/).uncheck();
+    await page.getByLabel(/Публиковать и скрывать фотоотчёты/).uncheck();
+    await button('Проверить изменения').click();
+    await expect(included).toContainText('афиши вечеринок · изменение расписания');
+    await expect(included).toContainText('фотоотчёты · изменение профиля клуба');
+    await expect(page.getByText('Отозвать', { exact: true })).toHaveCount(0);
+    await page.getByText('Проверьте изменения').scrollIntoViewIfNeeded();
+    await shot(page, prefix + 'retained');
+    await button('Вернуться к выбору').click();
+    await button('Зал и посадка').click();
+    await page.locator('summary').filter({ hasText: 'Депозиты и показатели' }).click();
+    await page.getByLabel('Записывать депозит при посадке').check();
+    await expect(page.getByLabel('Видеть поступления по столам')).toBeChecked();
+    await page.locator('.ma-heading').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await shot(page, prefix + 'deposit');
+    await button('Бронирования').click();
+    await expect(page.getByLabel('Записывать депозит при посадке')).toBeChecked();
+    await page.getByLabel('Видеть поступления по столам').uncheck();
+    await expect(page.getByLabel('Записывать депозит при посадке')).not.toBeChecked();
+    await page.locator('summary').filter({ hasText: 'Входная группа' }).click();
+    await page.getByLabel('Вести входную группу и проверять приглашения').uncheck();
+    await page.locator('summary').filter({ hasText: 'Финансовая смена' }).click();
+    await expect(page.getByLabel('Вести финансовую смену и сверять поступления')).toBeChecked();
+    await expect(page.getByLabel('Закрывать финансовую смену')).not.toBeChecked();
+    await page.locator('summary').filter({ hasText: 'Финансовая смена' }).evaluate(el => el.scrollIntoView({block: 'center'}));
+    await shot(page, prefix + 'finance');
+    await page.locator('summary').filter({ hasText: 'Депозиты и показатели' }).click();
+    await page.getByLabel(/Должность/).fill('Менеджер по бронированиям');
+    await page.locator('summary').filter({ hasText: 'Бронирования и зал' }).click();
+    await page.getByLabel('Освобождать столы').check();
+    await page.locator('.ma-presets').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await shot(page, prefix + 'booking');
+    page.once('dialog', async dialog => {
+      expect(dialog.message()).toContain('несохранённые изменения');
+      await dialog.dismiss();
+    });
+    await button('Назад').click();
+    await expect(page.getByLabel('Освобождать столы')).toBeChecked();
+    await button('Проверить изменения').click();
+    await expect(page.getByText('Проверьте изменения')).toBeVisible();
+    expect(posts).toBe(1);
+    await expect(page.getByLabel('Итоговые полномочия')).toContainText('останавливать и возобновлять продажи столов');
+    await expect(page.getByLabel('Итоговые полномочия')).not.toContainText('Закрывать финансовую смену');
+    const heading = page.getByText('Проверьте изменения');
+    await expect.poll(() => heading.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.x + 12, box.y + box.height / 2));
+    })).toBe(true);
+    await shot(page, prefix + 'review');
+    const confirm = button('Подтвердить доступы');
+    await confirm.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await confirm.click({ trial: true });
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await shot(page, prefix + 'confirm');
+    await confirm.click();
+    await expect.poll(() => posts).toBe(2);
+    expect(saved).toEqual(expect.arrayContaining([...presets[2].codes, 'client.club.operations.release']));
+    expect(saved).not.toContain('client.club.operations.deposit.record');
+    await expect(page.getByText('Менеджер по бронированиям', {exact: true})).toBeVisible();
+
+    const invitation = '/app?startapp=cm_' + 'a'.repeat(43) + '#' + entry('club').split('#')[1];
+    await page.goto(invitation);
+    await page.getByText('Полномочия в приглашении').click();
+    await telegramTheme(page, scheme);
+    await expect(page.locator('.ma-invited')).toContainText('Оформлять и публиковать витрину');
+    await expect(page.locator('.ma-invited')).not.toContainText('брон');
+    await expect(page.locator('.ma-invited')).not.toContainText('депозит');
+    await page.locator('.ma-invited').evaluate(el => el.closest('.ob-card')?.scrollIntoView({block:'center'}));
+    await shot(page, prefix + 'recipient');
+    await button('Принять приглашение').click();
+    await expect.poll(() => accepted).toBe(true);
+    await button('Мои разделы клуба').click();
+    await telegramTheme(page, scheme);
+    await expect(page.getByText('Оформление клуба')).toBeVisible();
+    await expect(button('Гостевая программа')).toHaveCount(0);
+    await expect(page.getByText('Финансовая смена')).toHaveCount(0);
+    await expect(page.getByText('Публикации в каналах')).toHaveCount(0);
+    await expect(page.getByText('Расписание и ночи')).toHaveCount(0);
+    await expect(page.getByText('Менеджер · ' + title)).toBeVisible();
+    await shot(page, prefix + 'work');
+    finance = true;
+    await page.goto(entry('club'));
+    await expect(button('Мои разделы клуба')).toBeVisible();
+    await expect(button('Гостевая программа')).toHaveCount(0);
+    await button('Финансовая смена').click();
+    await page.locator('.finance-shift-back').click();
+    await expect(button('Мои разделы клуба')).toBeVisible();
+    expect(deskFetches).toBe(0);
+    prior = true;
+    accepted = false;
+    await page.goto(invitation);
+    await expect(page.getByText('Роль: Менеджер · финансы')).toBeVisible();
+    await expect(page.getByText('Закрывать финансовую смену')).toBeVisible();
+    await telegramTheme(page, scheme);
+    await shot(page, prefix + 'legacy');
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test('hall employee seats a prepaid guest without amounts ' + scheme, async ({ page }, info) => {
+    const prefix = info.project.name + '-' + scheme + '-';
+    await page.setViewportSize({ width: scheme === 'light' ? 360 : 390, height: 844 });
+    const permissions = ['client.club.operations.read', 'client.club.operations.seat'];
+    const now = Date.now();
+    let seated = false;
+    let support = false;
+    await page.route('**/api/**', route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith('/context')) return route.fulfill({ json: { clients: [] } });
+      if (path.endsWith('/profile')) return route.fulfill({ json: {
+        id: '42', clientId: '7', name: 'Микс', clientName: 'Клубы', description: 'Музыка и танцы',
+        countryCode: 'RU', city: 'Москва', address: 'Тестовая улица', unit: '', version: '1', savedAt: null,
+        timezone: 'Europe/Moscow', businessRole: 'ENTRANCE_MANAGER', managerProfile: true, clubBotService: false,
+        positionTitle: support ? 'Координатор поддержки' : 'Координатор зала', canViewSupport: support,
+        permissions: ['client.club.read', ...(support ? [] : permissions)], availableActions: [],
+      } });
+      if (path.endsWith('/operations')) {
+        expect(support).toBe(false);
+        if (request.method() === 'POST') {
+          expect(request.postDataJSON()).toEqual({
+            action: 'seat', nightId: '7', tableId: '1', bookingId: 'book', mode: 'DEPOSIT', expectedLastSessionId: null,
+          });
+          seated = true;
+          return route.fulfill({ json: { action: 'seat', nightId: '7', tableId: '1', sessionId: '57', bookingId: 'book' } });
+        }
+        return route.fulfill({ json: {
+          actorId: '212', clubId: '42', clientId: '7', permissions,
+          night: { id: '7', businessDate: new Date(now).toISOString().slice(0, 10),
+            opensAt: new Date(now - 3600000).toISOString(), closesAt: new Date(now + 3600000).toISOString() },
+          categories: { version: '1', primary: {id: '1', name: 'Бар'}, extras: [] },
+          halls: [{ id: '5', name: 'Основной зал', tables: [{
+            id: '1', number: 1, label: 'Стол 1', capacity: 6, status: seated ? 'seated' : 'reserved',
+            sessionId: seated ? '57' : null, lastSessionId: seated ? '57' : null, bookingId: 'book',
+            hasRecordedPayment: seated ? undefined : true,
+          }] }],
+          bookings: [{ id: 'book', tableId: '1', guestName: 'Анна', guests: 3, status: seated ? 'SEATED' : 'BOOKED',
+            source: 'CLUB', updatedAt: new Date(now).toISOString() }],
+        } });
+      }
+      return route.fulfill({status: 404, json: {code: 'not_found'}});
+    });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await page.goto(entry('club'));
+    await expect(page.getByText('Координатор зала', { exact: true })).toBeVisible();
+    await telegramTheme(page, scheme);
+    await button('Брони').click();
+    await page.getByRole('button', { name: /Анна/ }).click();
+    await expect(page.locator('body')).not.toContainText('₽');
+    await shot(page, prefix + 'hall');
+    await button('Посадить по брони').click();
+    await expect(page.getByText('Депозит уже внесён')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('₽');
+    await page.getByRole('form', {name:'Посадка гостей'}).evaluate(el => el.scrollIntoView({block:'center'}));
+    await shot(page, prefix + 'seat');
+    await page.getByRole('form', {name:'Посадка гостей'}).getByRole('button', { name: 'Посадить гостей' }).click();
+    await expect.poll(() => seated).toBe(true);
+    await expect(page.getByText('Стол 1 · гости посажены')).toBeVisible();
+    await shot(page, prefix + 'seated');
+    support = true;
+    await page.goto('about:blank');
+    await page.goto(entry('club'));
+    await telegramTheme(page, scheme);
+    await expect(button('Обращения гостей')).toBeVisible();
+    await expect(button('Брони')).toHaveCount(0);
+    await expect(button('Кабинет входа')).toHaveCount(0);
+    await shot(page, prefix + 'support');
+  });
+}

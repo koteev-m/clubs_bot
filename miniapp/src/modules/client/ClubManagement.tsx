@@ -37,7 +37,8 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
 }) {
   const can = (code: string) => profile.permissions.includes('client.club.' + code);
   const role = profile.businessRole;
-  const floor = role === 'FLOOR_MANAGER';
+  const floor = role === 'FLOOR_MANAGER' || (profile.managerProfile && (role === 'ENTRANCE_MANAGER' || role === 'FINANCE_MANAGER'));
+  const postersOnly = floor && !can('profile.write') && !can('showcase.write');
   const owner = role === 'BUSINESS_OWNER';
   const basicRead = !role || owner || role === 'CLUB_MANAGER' || role === 'NETWORK_MANAGER';
   const managerAssignment = profile.permissions.includes('client.staff.assign.club_manager');
@@ -52,7 +53,7 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
     main.push({ section: can('operations.team.manage') || managerAssignment ? 'managers' : 'team',
       title: 'Команда', hint: 'Сотрудники, роли и полномочия', icon: <Users /> });
   if (report)
-    main.push({ section: 'management-reports', title: 'Показатели', hint: 'Загрузка, посещаемость и финансы', icon: <BarChart3 /> });
+    main.push({ section: 'management-reports', title: 'Показатели', hint: floor ? 'Загрузка и посещаемость' : 'Загрузка, посещаемость и финансы', icon: <BarChart3 /> });
   if (basicRead)
     main.push({ section: 'readiness', title: 'Проверка готовности', icon: <ClipboardList /> });
   if (role === 'CLUB_MANAGER' && can('profile.write') && profile.availableActions?.includes('update'))
@@ -76,7 +77,7 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
   }
   return <section className="club-ux-management">
     <header className="club-ux-header">
-      <div><p>NC · NIGHT CONCIERGE</p><h1>{profile.name}</h1><p>{role === 'CLUB_MANAGER' ? 'Управляющий клубом' : role ? businessRoleNames[role] : 'Кабинет клуба'}</p></div>
+      <div><p>NC · NIGHT CONCIERGE</p><h1>{profile.name}</h1><p className="ma-position">{floor && profile.positionTitle ? 'Менеджер · ' + profile.positionTitle : role === 'CLUB_MANAGER' ? 'Управляющий клубом' : role ? businessRoleNames[role] : 'Кабинет клуба'}</p></div>
       <details className="club-ux-menu">
         <summary aria-label="Меню управления"><AlignLeft aria-hidden="true" /></summary>
         <div>
@@ -101,7 +102,8 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
       </button>}
       {showcase && <button type="button" disabled={busy} className="club-ux-row" onClick={showcase}>
         <span className="club-ux-icon" aria-hidden="true"><Image /></span>
-        <span><strong>Оформление клуба</strong><small>Логотип, обложка и фотографии</small></span>
+        <span><strong>{postersOnly ? 'Афиши вечеринок' : 'Оформление клуба'}</strong>
+          <small>{postersOnly ? 'Афиши и описание вечеринок' : can('posters.write') || can('calendar.write') ? 'Оформление витрины и вечеринок' : 'Логотип, обложка и фотографии'}</small></span>
         <ChevronRight className="club-ux-chevron" aria-hidden="true" />
       </button>}
       {photoReports && <button type="button" disabled={busy} className="club-ux-row" onClick={photoReports}>

@@ -6,6 +6,7 @@ import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.client.onboarding.READ_CLUB
 import com.example.bot.data.client.onboarding.READ_FINANCE
 import com.example.bot.data.client.onboarding.READ_MODULES
+import com.example.bot.data.client.onboarding.READ_OPERATIONAL_REPORTS
 import com.example.bot.data.client.onboarding.WRITE_BOOKING_RULES
 import com.example.bot.data.client.onboarding.WRITE_CALENDAR
 import com.example.bot.data.client.onboarding.WRITE_FINANCE
@@ -13,7 +14,9 @@ import com.example.bot.data.client.onboarding.WRITE_LAYOUT
 import com.example.bot.data.client.onboarding.WRITE_MODULES
 import com.example.bot.data.client.onboarding.WRITE_PROFILE
 import com.example.bot.data.client.onboarding.fail
+import com.example.bot.data.client.onboarding.floorActions
 import com.example.bot.data.client.onboarding.long
+import com.example.bot.data.client.onboarding.managerKinds
 
 internal const val ASSIGN_CLUB_MANAGER = "client.staff.assign.club_manager"
 internal const val REVOKE_CLUB_MANAGER = "client.staff.revoke.club_manager"
@@ -38,6 +41,14 @@ internal val contentDelegations =
     setOf(PLAYLIST_PREPARE, PLAYLIST_PUBLISH, PHOTO_PREPARE, PHOTO_PUBLISH, NEWS_SEND)
         .associateWith { DelegationPolicy(it, 1, readOverride = READ_CLUB, authorityOverride = MANAGE_OPERATIONS_TEAM) }
 
+internal const val EDIT_SHOWCASE = "client.club.showcase.write"
+internal const val EDIT_POSTERS = "client.club.posters.write"
+internal val personalDelegations =
+    setOf(READ_OPERATIONAL_REPORTS, EDIT_SHOWCASE, EDIT_POSTERS).associateWith { code ->
+        val read = if (code == EDIT_POSTERS) "client.club.calendar.read" else READ_CLUB
+        DelegationPolicy(code, 1, readOverride = read, authorityOverride = MANAGE_OPERATIONS_TEAM)
+    }
+
 internal const val PROMOTER_BOOKING = "client.club.promoter.booking"
 private val promoterBookingDelegation =
     DelegationPolicy(PROMOTER_BOOKING, 1, readOverride = READ_CLUB, authorityOverride = MANAGE_OPERATIONS_TEAM)
@@ -56,11 +67,13 @@ internal fun delegationPolicy(
 ): DelegationPolicy? =
     when (role) {
         StaffRole.PROMOTER.name -> promoterDelegations[permission]
-        StaffRole.FLOOR_MANAGER.name -> managerDelegationPolicies[permission] ?: contentDelegations[permission]
+        in managerKinds ->
+            managerDelegationPolicies[permission] ?: contentDelegations[permission]
+                ?: personalDelegations[permission]
         else -> null
     }
 
-private val floorOperations =
+internal val floorOperations =
     setOf(
         "client.club.operations.read",
         "client.club.operations.booking.write",
@@ -90,7 +103,9 @@ private val clubManagerOperations =
             "client.club.operations.deposit_categories.write",
         ) + managerDelegationPolicies.values.flatMap { it.permissions }
 
-internal val targetManagerProfilePermissions = clubManagerOperations + "client.club.operations.financial_reports.read"
+internal val targetManagerProfilePermissions =
+    clubManagerOperations + "client.club.operations.financial_reports.read" +
+        personalDelegations.keys
 private val clubManagerV2 =
     clubManagerV1.copy(
         version = 2,
@@ -101,7 +116,11 @@ private val subordinatePolicies =
     subordinateStaffRoles.associateWith { role ->
         RolePolicy(role, 1, if (role == StaffRole.FLOOR_MANAGER) floorOperations + READ_CLUB else setOf(READ_CLUB))
     }
-private val managerPolicies = listOf(networkV1, networkV2, clubManagerV1, clubManagerV2) + subordinatePolicies.values
+
+// An older binary must not interpret a personalised invitation as a full V084 floor manager.
+internal val flexibleManager = RolePolicy(StaffRole.FLOOR_MANAGER, 2, setOf(READ_CLUB))
+private val managerPolicies =
+    listOf(networkV1, networkV2, clubManagerV1, clubManagerV2, flexibleManager) + subordinatePolicies.values
 private val pinnedPolicies = AssignmentPolicyCatalog(managerPolicies)
 
 internal fun OnboardingSession.managerPolicy(role: StaffRole): RolePolicy =
@@ -159,7 +178,8 @@ internal val activeManagerSourcesSql = "SELECT $MANAGER_COLUMNS $activeManagerFi
 internal fun OnboardingSession.managerSourcesSql(): String {
     val network = if (sql.networkSettingsAmendmentPresent) ",a.network_settings_policy_hash" else ""
     val club = if (sql.clubManagerOperationsAmendmentPresent) ",a.club_manager_operations_policy_hash" else ""
-    return "SELECT $MANAGER_COLUMNS$network$club $activeManagerFilterSql"
+    val profile = if (sql.managerProfilesPresent) ",a.manager_title,a.manager_actions" else ""
+    return "SELECT $MANAGER_COLUMNS$network$club$profile $activeManagerFilterSql"
 }
 
 internal fun OnboardingSession.targetManagerTuple(
@@ -234,6 +254,9 @@ internal fun OnboardingSession.managerPermissions(
 
 internal fun OnboardingSession.managerSourcePermissions(row: DbRow): Set<String> {
     val pinned = pinnedManagerPolicy(row)
+    if (pinned.role.name in managerKinds) {
+        return setOf(READ_CLUB) + floorActions(row).intersect(floorOperations)
+    }
     val amendments =
         when (pinned) {
             networkV1 -> networkV2.takeIf { it.reference.hash == row["network_settings_policy_hash"] }
@@ -247,14 +270,15 @@ internal fun OnboardingSession.managerSourcePermissions(row: DbRow): Set<String>
     }
 }
 
-private val delegationRecipientRoles = setOf(StaffRole.FLOOR_MANAGER.name, StaffRole.PROMOTER.name)
+private val delegationRecipientRoles = managerKinds + StaffRole.PROMOTER.name
 
 internal fun OnboardingSql.promoterPermissionRegistered(permission: String): Boolean =
     permission in promoterDelegations && row("SELECT 1 AS present FROM permissions WHERE code=?", permission) != null
 
 internal fun DelegationPolicy.issuerPermissions(): Set<String> =
     if (permission in promoterDelegations ||
-        permission in contentDelegations
+        permission in contentDelegations ||
+        permission in personalDelegations
     ) {
         setOf(authority)
     } else {
@@ -293,7 +317,7 @@ internal fun OnboardingSession.liveManagerDelegations(floor: DbRow): List<DbRow>
                 managerSourcePermissions(issuer).containsAll(policy.issuerPermissions()) &&
                 (policy.permission !in promoterDelegations || sql.promoterPermissionRegistered(policy.permission)) &&
                 (
-                    policy.permission !in contentDelegations ||
+                    (policy.permission !in contentDelegations && policy.permission !in personalDelegations) ||
                         sql.row("SELECT 1 AS present FROM permissions WHERE code=?", policy.permission) != null
                 )
         }

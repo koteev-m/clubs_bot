@@ -234,6 +234,7 @@ export default function FinanceShiftWorkspace({
   back,
   backLabel,
   backDisabled,
+  canClose = true,
   reportDirty,
   reportPending,
 }: {
@@ -243,6 +244,7 @@ export default function FinanceShiftWorkspace({
   back: () => void;
   backLabel: string;
   backDisabled: boolean;
+  canClose?: boolean;
   reportDirty: (value: boolean) => void;
   reportPending: (value: boolean) => void;
 }) {
@@ -321,6 +323,7 @@ export default function FinanceShiftWorkspace({
           credential={credential}
           path={path}
           nightId={nightId}
+          canClose={canClose}
           choices={nights.data?.nights ?? []}
           reportDirty={reportDirty}
           reportPending={reportPending}
@@ -333,6 +336,7 @@ export default function FinanceShiftWorkspace({
 }
 
 function ShiftReport({
+  canClose,
   credential,
   path,
   nightId,
@@ -345,6 +349,7 @@ function ShiftReport({
   credential: string;
   path: string;
   nightId: string;
+  canClose: boolean;
   choices: Night[];
   select: (value: string) => void;
   refreshNights: () => void;
@@ -582,7 +587,7 @@ function ShiftReport({
     ({ id }) => id === shift.reconciliation.articleId,
   );
   const canReview = Boolean(
-    shift &&
+    canClose && shift &&
       (automatic
         ? shift.closeProblems?.length === 0 && shift.revenueMinor !== null
         : shift.reconciliation.ready &&
@@ -1010,7 +1015,8 @@ function ShiftReport({
             {closed && shift.reason && (
               <p>Причина расхождения: {shift.reason}</p>
             )}
-            {!closed && (!confirmation || mustRefresh) && (
+            {!closed && !canClose && <p>Для закрытия смены нужно отдельное разрешение.</p>}
+            {!closed && canClose && (!confirmation || mustRefresh) && (
               <button
                 type="button"
                 className="po-primary"
@@ -1027,7 +1033,7 @@ function ShiftReport({
                 Перейти к закрытию
               </button>
             )}
-            {!closed &&
+            {!closed && canClose &&
               confirmation &&
               (automatic || comparisonArticle?.name) &&
               !mustRefresh && (

@@ -138,8 +138,28 @@ internal class OnboardingSql(
             "$extra FROM client_invitations"
     }
 
+    val registeredFloorActions by lazy {
+        rows(
+            "SELECT code FROM permissions WHERE code LIKE 'client.club.operations.%' OR " +
+                "code IN ('$WORK_ENTRANCE','$CLOSE_FINANCIAL_SHIFT','$MANAGE_FINANCIAL_SHIFT')",
+        ).mapNotNull { it["code"] }.toSet()
+    }
+
+    val managerProfilesPresent: Boolean by lazy {
+        val count =
+            rows(
+                "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                    "AND LOWER(TABLE_NAME) IN ('client_manager_invitations','client_role_assignments') " +
+                    "AND LOWER(COLUMN_NAME) IN ('manager_title','manager_actions')",
+            ).size
+        if (count != 0 && count != 4) fail("invalid_transition")
+        count == 4
+    }
+
     val managerInvitationSelect: String by lazy {
-        val extra = if (directServiceInvitations) ",parent_invitation_id,acceptance_policy" else ""
+        val extra =
+            (if (directServiceInvitations) ",parent_invitation_id,acceptance_policy" else "") +
+                (if (managerProfilesPresent) ",manager_title,manager_actions" else "")
         "SELECT id,client_id,club_id,role_code,policy_version,policy_hash,inviter_user_id,issuer_ref," +
             "recipient_label,token_hash,claimant_user_id,verification_code,claim_valid_until,source_id,status," +
             "version,expires_at$extra FROM client_manager_invitations"

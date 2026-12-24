@@ -50,11 +50,15 @@ internal class StaffNoticeAccess(
         )
 
     private val assignments by lazy {
-        client
-            ?.takeIf { policySession.targetManagerTuple(it, club) }
-            ?.let { policySession.loadManagerSources(it, club, user) }
-            .orEmpty()
-            .filter { READ_CLUB in policySession.managerSourcePermissions(it) }
+        val active =
+            client
+                ?.takeIf { policySession.targetManagerTuple(it, club) }
+                ?.let { policySession.loadManagerSources(it, club, user) }
+                .orEmpty()
+                .filter { READ_CLUB in policySession.managerSourcePermissions(it) }
+        val personal =
+            active.any { it["role_code"] in managerKinds && policySession.managerFeature(it, MANAGE_NOTICES) }
+        active.filter { it["role_code"] !in managerKinds || personal }
     }
 
     private fun reportAuthority(clientId: Long): String? {
@@ -67,12 +71,16 @@ internal class StaffNoticeAccess(
 
     private fun taskAuthority(): String? =
         assignments
-            .filter { isTaskRecipient(it["role_code"]) }
+            .filter { isTaskRecipient(it["role_code"]) && policySession.managerFeature(it, RECEIVE_TASKS) }
             .takeIf { it.isNotEmpty() }
             ?.joinToString(",") { it.managerSourceRef() }
 
     fun taskRecipient(task: DbRow): Boolean =
-        task.long("assignee_id") == user && assignments.any { it.taskAssignment().source == task["assignee_source"] }
+        task.long("assignee_id") == user &&
+            assignments.any {
+                policySession.managerFeature(it, RECEIVE_TASKS) &&
+                    it.taskAssignment().source == task["assignee_source"]
+            }
 
     fun readableDeskNight(id: Long): Boolean =
         client?.let { ClubNightDesk(policySession, club).readableBookingNight(it, id) } != null
@@ -119,7 +127,7 @@ internal class StaffNoticeAccess(
                 StaffNoticeCategory.SHIFTS ->
                     bookingAuthority(clientId) ?: assignments
                         .firstOrNull {
-                            it["role_code"] == "FINANCE_MANAGER" && sql.financialShiftInstalled()
+                            sql.financialShiftInstalled() && policySession.managerFeature(it, MANAGE_FINANCIAL_SHIFT)
                         }?.managerSourceRef()
                 StaffNoticeCategory.SUPPORT -> supportAuthority(clientId)
             }
@@ -132,8 +140,7 @@ internal class StaffNoticeAccess(
 
     private fun bookingAuthority(client: Long): String? {
         if (policySession.targetManagerTuple(client, club)) {
-            return policySession
-                .loadManagerSources(client, club, user)
+            return assignments
                 .filter { policySession.managerSourcePermissions(it).containsAll(setOf(READ_CLUB, READ_NIGHT_DESK)) }
                 .takeIf { it.isNotEmpty() }
                 ?.joinToString(",") { it.managerSourceRef() }
@@ -160,8 +167,7 @@ internal class StaffNoticeAccess(
             return null
         }
         val sources =
-            policySession
-                .loadManagerSources(client, club, user)
+            assignments
                 .filter {
                     sql.row(
                         "SELECT 1 FROM client_club_support_access WHERE assignment_id=? AND permission_code=?",

@@ -486,8 +486,9 @@ test('a nominal finance role without the shift permission cannot open the financ
   );
   await page.goto(entry);
   await expect(
-    page.getByText('Финансовый менеджер', { exact: true }),
+    page.getByText('Менеджер', { exact: true }),
   ).toBeVisible();
+  await expect(page.getByText('Финансовый менеджер', { exact: true })).toHaveCount(0);
   await expect(
     page.getByRole('heading', { name: 'Финансовая смена', exact: true }),
   ).toHaveCount(0);

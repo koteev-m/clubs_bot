@@ -1,4 +1,6 @@
 import type { ClientAuthorityFailure } from './onboarding.api';
+import { IncludedActions } from './ManagerProfileEditor';
+import { managerActions } from './managerCapabilities';
 import { invitationRole, invitationScope } from './InvitationDelivery';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useInitData } from '../auth/hooks/useInitData';
@@ -981,7 +983,17 @@ function InvitationScreen({
             <h2>{invitation.clientName}</h2>
             <p>{invitationLabels[invitation.status]}</p>
             <p>Роль: {invitationRole(invitation)}</p>
+            {invitation.positionTitle && <p>Должность · {invitation.positionTitle}</p>}
             <p>Заведения: {invitationScope(invitation)}</p>
+            {invitation.role && ['FLOOR_MANAGER', 'ENTRANCE_MANAGER', 'FINANCE_MANAGER'].includes(invitation.role) &&
+              <details className="ma-invited" open={invitation.role !== 'FLOOR_MANAGER'}>
+                <summary>Полномочия в приглашении</summary>
+                {invitation.status === 'accepted' && <p>Здесь указан состав приглашения на момент выдачи.</p>}
+                <p>Карточка клуба</p>
+                {invitation.permissions?.filter(code => Object.hasOwn(managerActions, code)).map(code =>
+                  <p key={code}>{managerActions[code]}</p>)}
+                <IncludedActions actions={invitation.permissions ?? []} />
+              </details>}
             <p className="po-muted">
               Принять до{' '}
               {new Date(invitation.expiresAt).toLocaleString('ru-RU')}

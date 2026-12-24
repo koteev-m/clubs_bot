@@ -1,5 +1,6 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.assignments.EDIT_POSTERS
 import com.example.bot.data.client.assignments.NEWS_SEND
 import com.example.bot.data.client.assignments.PHOTO_PUBLISH
 import com.example.bot.data.client.assignments.liveManagerDelegations
@@ -285,7 +286,7 @@ internal class GuestNewsSession(
                     liveManagerDelegations(source).mapNotNull { it["permission_code"] }
             }
         return when (topic) {
-            GuestNewsTopic.EVENTS -> WRITE_CALENDAR in settings
+            GuestNewsTopic.EVENTS -> WRITE_CALENDAR in settings || EDIT_POSTERS in settings
             GuestNewsTopic.PHOTOS -> PHOTO_PUBLISH in permissions || WRITE_PROFILE in settings
             GuestNewsTopic.MUSIC -> "music.publish" in permissions
         }

@@ -3,8 +3,8 @@ export const businessRoleNames = {
   NETWORK_MANAGER: 'Управляющий сети',
   CLUB_MANAGER: 'Управляющий клуба',
   FLOOR_MANAGER: 'Менеджер',
-  ENTRANCE_MANAGER: 'Менеджер входа',
-  FINANCE_MANAGER: 'Финансовый менеджер',
+  ENTRANCE_MANAGER: 'Менеджер',
+  FINANCE_MANAGER: 'Менеджер',
   PROMOTER: 'Промоутер',
 } as const;
 export type BusinessRole = keyof typeof businessRoleNames;
@@ -13,6 +13,7 @@ export const isManagerRole = (role: unknown): role is ManagerRole =>
   typeof role === 'string' && role !== 'BUSINESS_OWNER' && Object.hasOwn(businessRoleNames, role);
 
 export interface Invitation {
+  positionTitle?: string;
   acceptanceFlow?: 'direct' | 'confirmation';
   clubs?: Club[];
   acceptanceMode?: 'direct' | 'legacy' | 'staff' | 'manager';
@@ -44,6 +45,9 @@ export interface Club {
   permissions?: string[];
 }
 export interface ClubProfile {
+  managerProfile?: boolean;
+  canViewSupport?: boolean;
+  positionTitle?: string;
   clubBotService?: boolean;
   managedBotAccess?: boolean;
   staffNoticeCategories?: ('BOOKINGS' | 'TABLES' | 'SUPPORT' | 'SHIFTS' | 'REPORTS' | 'TASKS')[];

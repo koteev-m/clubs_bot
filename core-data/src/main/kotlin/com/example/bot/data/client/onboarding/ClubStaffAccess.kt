@@ -86,7 +86,13 @@ internal fun OnboardingSession.profilePermissions(
             it in effective &&
                 (it != MANAGE_TEAM || (!businessClub(clientId, clubId) && ClubStaffAccess(this).owns(clubId)))
         }
-    return if (hasFinancialShiftAssignment(clientId, clubId)) granted + MANAGE_FINANCIAL_SHIFT else granted
+    return buildList {
+        addAll(granted)
+        if (hasFinancialShiftAssignment(clientId, clubId)) add(MANAGE_FINANCIAL_SHIFT)
+        if (sql.managerProfilesPresent && hasFinancialShiftAssignment(clientId, clubId, CLOSE_FINANCIAL_SHIFT)) {
+            add(CLOSE_FINANCIAL_SHIFT)
+        }
+    }
 }
 
 /** Assignment metadata never authorizes a request; the exact current grants do. */

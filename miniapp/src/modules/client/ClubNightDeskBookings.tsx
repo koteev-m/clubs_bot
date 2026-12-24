@@ -294,7 +294,10 @@ function BookingCard({
     ...(booking.guests == null ? [] : [['Гостей', booking.guests] as [string, number]]),
     ['Приезд', booking.arrivalBy ? displayTime(booking.arrivalBy) : 'Не указан'],
     ...(waiting ? [['Ожидание до', displayTime(waiting)] as [string, string]] : []),
-    ['Депозит по брони', booking.bookingDepositMinor == null ? 'Не согласован' : formatBookingDeposit(booking.bookingDepositMinor)],
+    ...(booking.bookingDepositMinor === undefined ? [] : [
+      ['Депозит по брони', booking.bookingDepositMinor === null ? 'Не согласован' :
+        formatBookingDeposit(booking.bookingDepositMinor)] as [string, string],
+    ]),
   ];
   const secondary: Array<[string, string | number]> = [];
   if (user) secondary.push(['Telegram', '@' + user]);

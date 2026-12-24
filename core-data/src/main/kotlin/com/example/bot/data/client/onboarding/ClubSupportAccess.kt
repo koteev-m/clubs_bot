@@ -9,7 +9,8 @@ import java.time.Instant
 import java.util.UUID
 
 internal val supportPermissions = setOf("support.view", "support.reply", "support.status.manage")
-internal val supportRoles = setOf("CLUB_MANAGER", "FLOOR_MANAGER")
+internal val supportRoles = managerKinds + "CLUB_MANAGER"
+internal val supportRolesSql = supportRoles.joinToString(",") { "'$it'" }
 
 internal fun OnboardingSql.supportAccessPresent(): Boolean =
     row(
@@ -25,7 +26,7 @@ internal fun OnboardingSql.clubSupportPermissions(
     rows(
         "SELECT DISTINCT g.permission_code FROM ($activeManagerSourcesSql) s " +
             "JOIN client_club_support_access g ON g.assignment_id=s.id " +
-            "WHERE s.club_id=? AND s.user_id=? AND s.role_code IN ('CLUB_MANAGER','FLOOR_MANAGER')",
+            "WHERE s.club_id=? AND s.user_id=? AND s.role_code IN ($supportRolesSql)",
         now,
         club,
         user,
@@ -38,7 +39,7 @@ internal fun OnboardingSql.hasSupportTeam(
     rows(
         "SELECT DISTINCT s.user_id,g.permission_code FROM ($activeManagerSourcesSql) s " +
             "JOIN client_club_support_access g ON g.assignment_id=s.id " +
-            "WHERE s.club_id=? AND s.role_code IN ('CLUB_MANAGER','FLOOR_MANAGER')",
+            "WHERE s.club_id=? AND s.role_code IN ($supportRolesSql)",
         now,
         club,
     ).groupBy { it.long("user_id") }
@@ -104,6 +105,14 @@ internal class ClubSupportAccess(
                 put("permission", code)
             },
         )
+    }
+
+    fun acceptGrant(
+        id: UUID,
+        code: String,
+    ) {
+        if (code !in supportPermissions || !sql.supportAccessPresent()) fail("forbidden")
+        changeGrant(id, code, true)
     }
 
     private fun changeGrant(

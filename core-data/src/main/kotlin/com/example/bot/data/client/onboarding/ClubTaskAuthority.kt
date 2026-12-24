@@ -39,13 +39,18 @@ internal class ClubTaskAuthority(
         session.requireBusinessIdentity()
         client = session.requireClubGrant(club)
         assignments = sources(user)
-        if (assignments.isEmpty()) fail("not_found")
     }
 
     fun sources(id: Long): List<ClubTaskAssignment> =
         buildList {
             session.businessOwnerRef(client, club, id)?.let { add(ClubTaskAssignment(id, "BUSINESS_OWNER", it)) }
-            addAll(session.loadManagerSources(client, club, id).map { it.taskAssignment() })
+            addAll(
+                session
+                    .loadManagerSources(client, club, id)
+                    .filter {
+                        session.managerFeature(it, RECEIVE_TASKS)
+                    }.map { it.taskAssignment() },
+            )
         }
 
     fun recipients(
@@ -62,7 +67,8 @@ internal class ClubTaskAuthority(
                         session.now,
                         client,
                         club,
-                    ).map { it.taskAssignment() }
+                    ).filter { session.managerFeature(it, RECEIVE_TASKS) }
+                    .map { it.taskAssignment() }
                     .filter { it.actor !in exclude && issuers.any { issuer -> issuer.canAssign(it) } }
                     .distinctBy { it.actor to it.role }
                     .map { target ->
@@ -109,7 +115,12 @@ internal fun OnboardingSession.staffTaskProfile(
     profile: JsonObject,
 ): JsonObject =
     if (profile.string("businessRole") != null && sql.staffTasksPresent()) {
-        JsonObject(profile + ("staffTaskPendingCount" to JsonPrimitive(ClubTaskAuthority(this, club).pending())))
+        val tasks = ClubTaskAuthority(this, club)
+        if (tasks.assignments.isEmpty()) {
+            profile
+        } else {
+            JsonObject(profile + ("staffTaskPendingCount" to JsonPrimitive(tasks.pending())))
+        }
     } else {
         profile
     }

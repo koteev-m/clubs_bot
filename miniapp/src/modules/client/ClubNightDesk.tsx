@@ -156,6 +156,7 @@ function permitsCommand(view: Desk, action: Action): boolean {
   return permits(view, commandPermission(action));
 }
 function hasRecordedPayment(table: Table) {
+  if (table.hasRecordedPayment === true) return true;
   const total = (table.payments ?? []).reduce(
     (sum, payment) =>
       minorPattern.test(payment.amountMinor)
@@ -297,6 +298,7 @@ function saveStored<T>(key: string, data?: T) {
   }
 }
 function paymentIds(table: Table) {
+  if (table.hasRecordedPayment === true) return 'paid';
   return (table.payments ?? [])
     .map(({ operationId }) => operationId)
     .sort()
@@ -711,7 +713,8 @@ function NightDesk({
       (!needsMoney(draft) ||
         draft.action !== 'seat' ||
         permits(view, permissions.deposit)) &&
-      (!draft.priorPayment || permits(view, permissions.payments)),
+      (!draft.priorPayment || permits(view, permissions.payments) ||
+        (draft.action === 'seat' && latestTable?.hasRecordedPayment === true)),
   );
   const frozen =
     blocking ||
@@ -976,7 +979,7 @@ function NightDesk({
   );
   return (
     <section className={'night-desk night-workspace' + (compactBooking ? ' night-workspace-booking' : '')} aria-label="Рабочая ночь">
-      {!compactBooking && <WorkspaceHeader guestMode={guestMode} name={profile.name} view={view} timezone={profile.timezone}
+      {!compactBooking && <WorkspaceHeader guestMode={guestMode} name={profile.name} title={profile.positionTitle} view={view} timezone={profile.timezone}
         menu={[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} />}
       <div className="night-work-content" ref={content}>
       <RemoteState {...remote} />
@@ -1385,7 +1388,9 @@ function DeskForm({
         </strong>{' '}
         · {dateFormat(draft.night.businessDate)}
       </p>
-      {draft.action === 'seat' && draft.table.bookingId &&
+      {draft.action === 'seat' && draft.table.hasRecordedPayment === true &&
+        <p className="po-muted">Депозит уже внесён</p>}
+      {draft.action === 'seat' && draft.table.bookingId && currentBookingDeposit !== undefined &&
         <p className="po-muted">Депозит по брони: {currentBookingDeposit == null
           ? 'нет согласованной суммы' : amountLabel(currentBookingDeposit) + ' ₽'}</p>}
       {draft.action === 'seat' && bookingDepositChanged &&
@@ -1447,7 +1452,7 @@ function DeskForm({
                 ))}
               </select>
             </label>
-            {draft.mode === 'DEPOSIT' && !money && (
+            {draft.mode === 'DEPOSIT' && !money && canReadPayments && (
               <p className="po-muted">
                 Депозит уже записан. После посадки можно отдельно записать
                 доплату.

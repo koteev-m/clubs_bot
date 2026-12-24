@@ -1,7 +1,6 @@
 package com.example.bot.data.client.onboarding
 
 import com.example.bot.data.booking.core.lockBookingAdmission
-import com.example.bot.data.client.assignments.StaffRole
 import com.example.bot.data.client.assignments.managerSources
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -29,12 +28,7 @@ internal class EntranceWorkspace(
 
     private fun requireAssignment() {
         if (session.requireClubGrant(club, lockClient = false) != scope.client ||
-            session
-                .managerSources(
-                    scope.client,
-                    club,
-                ).singleOrNull { it["role_code"] == StaffRole.ENTRANCE_MANAGER.name } ==
-            null
+            session.managerSources(scope.client, club).none { session.managerFeature(it, WORK_ENTRANCE) }
         ) {
             fail("not_found")
         }

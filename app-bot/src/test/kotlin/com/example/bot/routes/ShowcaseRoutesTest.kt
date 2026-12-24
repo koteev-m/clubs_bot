@@ -580,15 +580,6 @@ open class ShowcaseRoutesTest : ShowcaseUploadsFixture() {
             }
         }
 
-    private fun reference(id: String) = obj("assetId" to id, "alt" to "Пример")
-
-    private fun config(vararg fields: Pair<String, kotlinx.serialization.json.JsonElement>) = JsonObject(mapOf(*fields))
-
-    private fun draftCommand(
-        version: String,
-        draft: JsonObject,
-    ) = JsonObject(obj("expectedVersion" to version) + ("draft" to draft))
-
     private fun jpeg(
         width: Int,
         height: Int,
@@ -619,6 +610,16 @@ class ShowcaseRoutesPostgresIT : ShowcaseRoutesTest() {
 private const val ORIGINAL_PAYLOAD = "untrusted appended source metadata"
 
 open class ShowcaseUploadsFixture : GuestCabinetRoutesFixture() {
+    protected fun reference(id: String) = obj("assetId" to id, "alt" to "Пример")
+
+    protected fun config(vararg fields: Pair<String, kotlinx.serialization.json.JsonElement>) =
+        JsonObject(mapOf(*fields))
+
+    protected fun draftCommand(
+        version: String,
+        draft: JsonObject,
+    ) = JsonObject(obj("expectedVersion" to version) + ("draft" to draft))
+
     protected suspend fun ApplicationTestBuilder.createAlbum(
         path: String,
         actor: Long,
@@ -687,6 +688,89 @@ open class ShowcaseUploadsFixture : GuestCabinetRoutesFixture() {
 }
 
 open class DelegatedPhotoReportRoutesTest : ShowcaseUploadsFixture() {
+    @Test
+    fun `content editor can save the club and poster without desk or schedule rights and revocation fences replay`() =
+        database { source ->
+            val f = prepare(source)
+            val base = "$C/clubs/${f.club}"
+            val roster = "$base/managers"
+            withGuestApp(source, f, showcase = true) {
+                suspend fun edit(enabled: Boolean) {
+                    val state = ok(roster, SECOND_MANAGER)
+                    val floor =
+                        state
+                            .getValue("assignments")
+                            .jsonArray
+                            .single()
+                            .jsonObject
+                    val fields =
+                        obj(
+                            "action" to "access_set",
+                            "assignmentId" to floor.string("id"),
+                            "expectedAssignmentVersion" to floor.string("version"),
+                            "expectedVersion" to state.string("version"),
+                        )
+                    val changes =
+                        floor.getValue("accessOptions").jsonArray.map { it.jsonObject }.mapNotNull { option ->
+                            val code = option.string("permission")
+                            val value =
+                                enabled && code in listOf("client.club.showcase.write", "client.club.posters.write")
+                            if (option["enabled"] == JsonPrimitive(value)) {
+                                null
+                            } else {
+                                JsonObject(obj("permission" to code) + ("enabled" to JsonPrimitive(value)))
+                            }
+                        }
+                    ok(
+                        roster,
+                        SECOND_MANAGER,
+                        JsonObject(
+                            fields +
+                                mapOf(
+                                    "confirmed" to JsonPrimitive(true),
+                                    "changes" to JsonArray(changes),
+                                ),
+                        ),
+                    )
+                }
+                edit(true)
+                val club = "$base/showcase"
+                val night = "$club/nights/${f.night}"
+                val key = UUID.randomUUID().toString()
+                val profile = ok("$base/profile", THIRD_MANAGER)
+                assertFalse(JsonPrimitive("client.club.profile.write") in profile["permissions"]!!.jsonArray)
+                assertEquals(JsonPrimitive(false), ok("$base/calendar", THIRD_MANAGER)["canWrite"])
+                requestAs("$base/operations", THIRD_MANAGER).assertClientError(HttpStatusCode.NotFound, "not_found")
+                ok(
+                    "$club/draft",
+                    THIRD_MANAGER,
+                    draftCommand(
+                        "1",
+                        config(
+                            "logoPresentation" to JsonPrimitive("MARK_AND_NAME"),
+                        ),
+                    ),
+                )
+                val poster = upload("$night/upload", png(), user = THIRD_MANAGER).okBody().string("assetId")
+                val draft =
+                    draftCommand(
+                        "1",
+                        config(
+                            "poster" to reference(poster),
+                            "title" to JsonPrimitive("Вечеринка"),
+                        ),
+                    )
+                val saved = ok("$night/draft", THIRD_MANAGER, draft, key = key)
+                val publish = obj("expectedVersion" to saved.string("version"))
+                val command = UUID.randomUUID().toString()
+                ok("$night/publish", THIRD_MANAGER, publish, key = command)
+                edit(false)
+                requestAs("$night/publish", THIRD_MANAGER, publish, key = command)
+                    .assertClientError(HttpStatusCode.NotFound, "not_found")
+                requestAs(club, THIRD_MANAGER).assertClientError(HttpStatusCode.NotFound, "not_found")
+            }
+        }
+
     @Test
     fun `delegated photo preparation uploads images while separate publication exposes only a saved album`() =
         database { source ->

@@ -1,6 +1,8 @@
 import { ManagerAccess, type AccessOption } from './ManagerAccess';
-import InvitationDelivery, { invitationScope } from './InvitationDelivery';
-import { useEffect, useState } from 'react';
+import { EffectiveActions, ManagerFields, ManagerProfileEditor } from './ManagerProfileEditor';
+import { managerActions } from './managerCapabilities';
+import InvitationDelivery, { invitationRole, invitationScope } from './InvitationDelivery';
+import { useEffect, useMemo, useState } from 'react';
 import { OnboardingError } from './onboarding.api';
 import { permissionNames, roleNames, type StaffRole } from './team.types';
 import {
@@ -23,6 +25,7 @@ import {
 } from './OnboardingShared';
 
 type Assignment = {
+  positionTitle?: string;
   id: string;
   userId: string;
   displayName: string | null;
@@ -33,6 +36,7 @@ type Assignment = {
 };
 type Delegation = { id: string; version: string; permission: string };
 type Manager = Assignment & {
+  managerSources?: Record<string, string>;
   accessOptions?: AccessOption[];
   role: ManagerRole;
   permissions?: string[];
@@ -56,6 +60,7 @@ function StaffIdentity({ item, club }: { item: Assignment & { role: ManagerRole 
       <dt>Имя в Telegram</dt><dd>{item.displayName || 'Не сохранено'}</dd>
       {item.username && <><dt>Имя пользователя</dt><dd>@{item.username}</dd></>}
       <dt>Роль</dt><dd>{staffRole(item.role)}</dd>
+      {item.positionTitle && <><dt>Должность</dt><dd>{item.positionTitle}</dd></>}
       <dt>Клуб</dt><dd>{club}</dd>
       <dt>Статус</dt><dd>Действует</dd>
     </dl>
@@ -68,6 +73,7 @@ type ManagerInvitation = Invitation & {
 export type Managers = ConfigurationView & {
   name: string;
   roles: ManagerRole[];
+  managerOptions?: string[];
   rolePermissions?: Partial<Record<ManagerRole, string[]>>;
   delegablePermissions?: string[];
   canDelegatePromoterBooking?: boolean;
@@ -101,16 +107,7 @@ const sectionNames: Record<string, string> = {
   'client.club.night.create': 'Формирование операционной ночи',
   'client.club.booking_rules.write': 'Правила бронирования',
 };
-const accessNames: Record<string, string> = {
-  ...sectionNames,
-  ...guestProgramNames,
-  'client.club.profile.write': 'Профиль и оформление клуба, подготовка и публикация фотоотчётов',
-  'music.playlists.prepare': 'Подготовка клубных подборок',
-  'music.playlists.publish': 'Публикация и снятие клубных подборок',
-  'photo.reports.prepare': 'Подготовка фотоотчётов и загрузка снимков',
-  'photo.reports.publish': 'Публикация и снятие фотоотчётов',
-  'club.news.send': 'Предпросмотр и отправка новостей по доступным темам',
-};
+const accessNames = managerActions;
 const promoterDelegationNames = {
   'client.club.promoter.booking': 'Бронирование столов промоутером',
   'client.club.promoter.guest_lists': 'Гостевые списки промоутера',
@@ -144,6 +141,38 @@ function validHistory(items?: RevokedAssignment[]) {
     typeof item.id === 'string' && (isManagerRole(item.role) || Object.hasOwn(roleNames, item.role)) &&
     typeof item.revokedAt === 'string' && Number.isFinite(Date.parse(item.revokedAt))));
 }
+const sources = ['FLOOR_MANAGER', 'ENTRANCE_MANAGER', 'FINANCE_MANAGER'];
+function employeeCards(data: Managers): Managers {
+  if (!data.managerOptions?.length) return data;
+  const roles = data.roles.filter(role => !sources.slice(1).includes(role));
+  const groups = new Map<string, Manager[]>();
+  for (const item of data.assignments) {
+    if (sources.includes(item.role)) {
+      const group = groups.get(item.userId) ?? [];
+      group.push(item);
+      groups.set(item.userId, group);
+    }
+  }
+  const assignments = data.assignments.flatMap(item => {
+    if (!sources.includes(item.role)) return [item];
+    const group = groups.get(item.userId)!;
+    group.sort((a, b) => sources.indexOf(a.role) - sources.indexOf(b.role));
+    if (group[0] !== item) return [];
+    const canRevoke = group.every(source => source.canRevoke);
+    const editable = canRevoke && group.every(source => source.accessOptions?.length);
+    const enabled = new Set(group.flatMap(source =>
+      source.accessOptions?.filter(option => option.enabled).map(option => option.permission) ?? []));
+    return [{
+      ...item, canRevoke,
+      positionTitle: group.find(source => source.positionTitle)?.positionTitle,
+      managerSources: Object.fromEntries(group.map(source => [source.id, source.version])),
+      accessOptions: editable ? item.accessOptions?.map(option =>
+        ({ ...option, enabled: enabled.has(option.permission) })) : undefined,
+    }];
+  });
+  return { ...data, roles, assignments };
+}
+
 export function validManagers(view: Managers) {
   return (
     typeof view.name === 'string' &&
@@ -162,6 +191,8 @@ export function validManagers(view: Managers) {
           (club) =>
             /^[1-9]\d*$/.test(club.id) && typeof club.name === 'string',
         ))) &&
+    (view.managerOptions === undefined || (Array.isArray(view.managerOptions) &&
+      view.managerOptions.every(code => Object.hasOwn(managerActions, code)))) &&
     Array.isArray(view.assignments) &&
     view.assignments.every(
       (item) =>
@@ -234,19 +265,22 @@ export default function ClubManagers({
   reportDirty,
   reportPending,
 }: Props) {
-  const { view, remote, command, blocked, denied, run } =
+  const { view: roster, remote, command, blocked, denied, run } =
     useClubConfiguration<Managers>(
       credential,
       id,
       '/managers',
       validManagers,
-      ['canWrite', 'roles', 'assignableClubs', 'rolePermissions', 'delegablePermissions'],
+      ['canWrite', 'roles', 'assignableClubs', 'rolePermissions', 'delegablePermissions', 'managerOptions'],
     );
+  const view = useMemo(() => roster && employeeCards(roster), [roster]);
   const [label, setLabel] = useState('');
   const [extraClubIds, setExtraClubIds] = useState<string[]>([]);
   const [chosenRole, setRole] = useState<ManagerRole>('CLUB_MANAGER');
   const role = view?.roles.includes(chosenRole) ? chosenRole : view?.roles[0] ?? chosenRole;
   const team = Boolean(view?.roles.includes('FLOOR_MANAGER'));
+  const [personal, setPersonal] = useState({ title: '', actions: [] as string[] });
+  const flexible = role === 'FLOOR_MANAGER' && Boolean(view?.managerOptions?.length);
   const packagePermissions = permissionList(view?.rolePermissions?.[role]);
   const [intent, setIntent] = useState<Intent>();
   const [panel, setPanel] = useState<'active' | 'invitations' | 'history'>('active');
@@ -264,9 +298,10 @@ export default function ClubManagers({
   }, [command.error, refresh]);
   const [input, setInput] = useState('');
   const [issued, setIssued] = useState<{ id: string; link?: string }>();
+  const [editorDirty, setEditorDirty] = useState(false);
   const leave = useUnsavedChanges(
     Boolean(
-      label ||
+      editorDirty || label || personal.title || personal.actions.length ||
         chosenRole !== 'CLUB_MANAGER' ||
         extraClubIds.length ||
         intent ||
@@ -281,6 +316,7 @@ export default function ClubManagers({
   useEffect(() => {
     if (denied) {
       setLabel('');
+      setPersonal({ title: '', actions: [] });
       setSelected(undefined);
       setPanel('active');
       setIntent(undefined);
@@ -371,7 +407,7 @@ export default function ClubManagers({
       back={() => {
         if (command.blocked && !denied) return;
         if (intent && !denied) { resetIntent(); return; }
-        if (currentStaff && !denied) { setSelected(undefined); return; }
+        if (currentStaff && !denied) { if (leave()) setSelected(undefined); return; }
         if (panel !== 'active' && !denied) { setPanel('active'); return; }
         if (denied || leave()) back();
       }}
@@ -404,12 +440,14 @@ export default function ClubManagers({
                         expectedVersion: view.version,
                         recipientLabel: label.trim(),
                         role,
+                        ...(flexible ? { positionTitle: personal.title.trim(), managerActions: personal.actions } : {}),
                         ...(role === 'NETWORK_MANAGER' && clubIds.length > 1
                           ? { clubIds }
                           : {}),
                       },
                       (result) => {
                         setLabel('');
+                        setPersonal({ title: '', actions: [] });
                         setRole('CLUB_MANAGER');
                         setExtraClubIds([]);
                         setIssued(
@@ -440,6 +478,7 @@ export default function ClubManagers({
                       disabled={blocked || Boolean(intent)}
                       onChange={(event) => {
                         setRole(event.target.value as ManagerRole);
+                        setPersonal({ title: '', actions: [] });
                         setExtraClubIds([]);
                       }}
                     >
@@ -450,7 +489,9 @@ export default function ClubManagers({
                       ))}
                     </select>
                   </Field>
-                  {packagePermissions.length > 0 && (
+                  {flexible && view.managerOptions && <ManagerFields available={view.managerOptions}
+                    value={personal} onChange={setPersonal} disabled={blocked || Boolean(intent)}/>}
+                  {!flexible && packagePermissions.length > 0 && (
                     <section>
                       <h2>Полномочия назначения</h2>
                       <ul>
@@ -481,6 +522,7 @@ export default function ClubManagers({
                       ))}
                     </fieldset>
                   )}
+                  {flexible && <EffectiveActions actions={personal.actions} />}
                   <button
                     className="po-primary"
                     disabled={
@@ -505,7 +547,7 @@ export default function ClubManagers({
                     label={team ? "Ссылка для сотрудника" : "Ссылка для управляющего"}
                     link={issued.link}
                     recipient={issuedInvitation.recipientLabel}
-                    role={businessRoleNames[issuedInvitation.role]}
+                    role={[invitationRole(issuedInvitation), issuedInvitation.positionTitle].filter(Boolean).join(" · ")}
                     scope={invitationScope(issuedInvitation)}
                     expiresAt={issuedInvitation.expiresAt}
                   />
@@ -548,9 +590,13 @@ export default function ClubManagers({
                   <article key={item.id} className="po-card ob-card">
                     <h3>{item.recipientLabel}</h3>
                     <p>
-                      {businessRoleNames[item.role]} ·{' '}
+                      {invitationRole(item)}{item.positionTitle && ' · ' + item.positionTitle} ·{' '}
                       {invitationLabels[item.status]}
                     </p>
+                    {sources.includes(item.role) && item.permissions && <details>
+                      <summary>Полномочия в приглашении</summary>
+                      <EffectiveActions actions={item.permissions} />
+                    </details>}
                     {item.candidate && (
                       <p>
                         Telegram:{' '}
@@ -591,7 +637,8 @@ export default function ClubManagers({
                     const additional = (item.delegations?.length ?? 0) + (item.supportPermissions?.length ?? 0) + (item.guestPermissions?.length ?? 0);
                     return <li key={item.id}><button className="ob-team-row" type="button" onClick={() => setSelected({ id: item.id, legacy: false })}>
                       <strong>{staffName(item)}</strong>
-                      <span>{staffRole(item.role)}{additional > 0 ? ' · Доп. права: ' + additional : ''}</span>
+                      <span>{staffRole(item.role)}{item.positionTitle ? ' · ' + item.positionTitle :
+                        additional > 0 ? ' · Доп. права: ' + additional : ''}</span>
                     </button></li>;
                   })}
                   {view.legacyAssignments?.map((item) => (
@@ -614,15 +661,18 @@ export default function ClubManagers({
               </section>}
               {currentStaff && <section className="po-card ob-card ob-team-detail" aria-label="Карточка сотрудника">
                 <StaffIdentity key={currentStaff.id} item={currentStaff} club={view.name} />
-                {currentStaff.canRevoke && !intent && (
-                  <button type="button" className="ob-button" disabled={blocked} onClick={() => begin(currentStaff, selected?.legacy ? 'revoke_legacy_assignment' : 'revoke_assignment')}>
-                    {selected?.legacy ? 'Отозвать прежнее назначение' : 'Отозвать назначение'}
-                  </button>
-                )}
                 {currentManager && !intent && (<>
-                    {currentManager.accessOptions?.length ? <ManagerAccess key={currentManager.id + ':' + view.version}
-                      options={currentManager.accessOptions} label={code => accessNames[code] ?? code} disabled={blocked}
+                    {currentManager.accessOptions?.length && !view.managerOptions ? <ManagerAccess key={currentManager.id + ':' + view.version}
+                      options={currentManager.accessOptions} label={code => accessNames[code]} disabled={blocked}
                       apply={changes => run({
+                        action: 'access_set', expectedVersion: view.version, assignmentId: currentManager.id,
+                        expectedAssignmentVersion: currentManager.version, changes, confirmed: true,
+                      }, () => undefined)} /> : null}
+                    {currentManager.accessOptions?.length && view.managerOptions ? <ManagerProfileEditor key={currentManager.id + ':' + view.version}
+                      options={currentManager.accessOptions} onDirty={setEditorDirty} positionTitle={currentManager.positionTitle} disabled={blocked}
+                      apply={(changes, positionTitle) => run({
+                        ...(positionTitle !== undefined ? { positionTitle } : {}),
+                        managerSources: currentManager.managerSources,
                         action: 'access_set', expectedVersion: view.version, assignmentId: currentManager.id,
                         expectedAssignmentVersion: currentManager.version, changes, confirmed: true,
                       }, () => undefined)} /> : null}
@@ -673,7 +723,7 @@ export default function ClubManagers({
                         {grant ? revoke : issue}
                       </button>;
                     })}
-                    {currentManager.supportPermissions && (
+                    {currentManager.supportPermissions && !currentManager.accessOptions?.some(option => option.permission === 'support.view') && (
                       <fieldset disabled={blocked || Boolean(intent)}>
                         <legend>Поддержка гостей</legend>
                         {Object.entries(supportNames).map(([permission, label]) => {
@@ -704,6 +754,11 @@ export default function ClubManagers({
                       </fieldset>
                     )}
                 </>)}
+                {currentStaff.canRevoke && !intent && (
+                  <button type="button" className="ob-button" disabled={blocked} onClick={() => { if (!editorDirty || leave()) begin(currentStaff, selected?.legacy ? 'revoke_legacy_assignment' : 'revoke_assignment'); }}>
+                    {selected?.legacy ? 'Отозвать прежнее назначение' : 'Отозвать назначение'}
+                  </button>
+                )}
               </section>}
               {intent && (
                 <section className="po-card ob-card">
@@ -726,6 +781,10 @@ export default function ClubManagers({
                   {managerAssignment && (
                     <p>{businessRoleNames[managerAssignment.role]}</p>
                   )}
+                  {intent.action === 'confirm' && invitation && sources.includes(invitation.role) && <>
+                    <p>{invitationRole(invitation)}</p>
+                    {invitation.permissions && <EffectiveActions actions={invitation.permissions} />}
+                  </>}
                   {intent.action === 'confirm' && (
                     <Field label="Код из Telegram получателя">
                       <input
@@ -764,6 +823,7 @@ export default function ClubManagers({
                           ...(isAssignment
                             ? {
                                 assignmentId: intent.id,
+                                managerSources: managerAssignment?.managerSources,
                                 expectedAssignmentVersion: intent.version,
                                 reason: input.trim(),
                               }

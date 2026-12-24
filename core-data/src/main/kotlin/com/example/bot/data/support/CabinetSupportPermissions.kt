@@ -3,6 +3,7 @@ package com.example.bot.data.support
 import com.example.bot.data.client.assignments.activeManagerSourcesSql
 import com.example.bot.data.client.onboarding.MANAGER_AUTH_SECONDS
 import com.example.bot.data.client.onboarding.OnboardingSql
+import com.example.bot.data.client.onboarding.supportRolesSql
 import com.example.bot.data.client.onboarding.updateLock
 import com.example.bot.data.security.PermissionCode
 import com.example.bot.data.security.Role
@@ -64,7 +65,7 @@ internal fun OnboardingSql.supportRole(
             "JOIN client_club_support_access g ON g.assignment_id=s.id " +
             "JOIN client_working_clubs w ON w.club_id=s.club_id AND w.client_id=s.client_id " +
             "WHERE s.club_id=? AND s.user_id=? AND g.permission_code=? " +
-            "AND s.role_code IN ('CLUB_MANAGER','FLOOR_MANAGER') ORDER BY s.role_code LIMIT 1",
+            "AND s.role_code IN ($supportRolesSql) ORDER BY s.role_code LIMIT 1",
         now,
         club,
         user,

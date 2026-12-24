@@ -328,6 +328,30 @@ it.each([
   expect(within(card).getByText(label).getAttribute('data-status')).toBe(status);
 });
 
+it('seats a prepaid guest as hall staff without amounts or payment controls', async () => {
+  const current = view();
+  current.permissions = [permissions.read, permissions.seat];
+  current.halls[0].tables[0] = { ...free, status: 'reserved', bookingId: 'book', hasRecordedPayment: true };
+  current.bookings = [{
+    id: 'book', tableId: '1', guestName: 'Тестовый гость', guests: 3, status: 'BOOKED',
+    source: 'CLUB', updatedAt: '2026-11-27T18:20:30Z',
+  }];
+  const writes = vi.fn((command: Command) => response(receipt(command)));
+  useServer(() => current, writes);
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Брони' }));
+  fireEvent.click(screen.getByRole('button', { name: /Тестовый гость/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Посадить по брони' }));
+  const form = screen.getByRole('form', { name: 'Посадка гостей' });
+  expect(within(form).getByText('Депозит уже внесён')).toBeTruthy();
+  expect(form.textContent).not.toMatch(/₽|доплату|Фактически получено/);
+  fireEvent.click(within(form).getByRole('button', { name: 'Посадить гостей' }));
+  await screen.findByText('Стол 1 · гости посажены');
+  expect(writes).toHaveBeenCalledWith({
+    action: 'seat', nightId: '7', tableId: '1', expectedLastSessionId: null, bookingId: 'book', mode: 'DEPOSIT',
+  }, expect.any(String));
+});
+
 it('seats an existing booking using a recorded deposit without duplicating money or planned attendance', async () => {
   const current = view();
   current.halls[0].tables[0] = {
