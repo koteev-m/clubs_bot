@@ -17,6 +17,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import javax.sql.DataSource
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,6 +28,11 @@ import kotlin.test.assertTrue
 internal open class ManagerNotificationRolloutTest : GuestClubNewsFixture() {
     private val personal = "client.club.notices.personal"
     private val entrance = "client.club.entrance.work"
+
+    // H2 and PostgreSQL store microseconds. A frozen nanosecond clock can lag a rounded-up next_attempt_at.
+    private fun queueClock() = DeskClock().apply { time = time.truncatedTo(ChronoUnit.MICROS) }
+
+    private fun afterActivation() = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.MICROS)
 
     private fun settings(fixture: Fixture) = "$C/clubs/${fixture.club}/staff-notices/settings"
 
@@ -92,7 +98,7 @@ internal open class ManagerNotificationRolloutTest : GuestClubNewsFixture() {
     fun `V121 consent and backlog survive V122 rollout and V123 direction edits without replay`() =
         databaseAt("121") { source ->
             val fixture = prepare(source, currentNight = true)
-            val clock = DeskClock()
+            val clock = queueClock()
             withGuestApp(source, fixture, deskClock = clock) {
                 subscribe(fixture)
                 book(fixture)
@@ -131,12 +137,13 @@ internal open class ManagerNotificationRolloutTest : GuestClubNewsFixture() {
     fun `new staff work requires its own stream and survives unrelated grants exactly once`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
-            val clock = DeskClock()
+            val producer = queueClock()
+            val clock = queueClock()
             val sent = mutableListOf<String>()
             val worker = worker(StaffNoticeQueue(source, setOf(fixture.club.toLong()), clock), clock, sent)
             source.switchStream(fixture.club, "NEWS", "enable")
             source.switchStream(fixture.other, "STAFF", "enable")
-            withGuestApp(source, fixture, deskClock = clock) {
+            withGuestApp(source, fixture, deskClock = producer) {
                 subscribe(fixture)
                 book(fixture)
                 val saved = source.queueSnapshot()
@@ -146,9 +153,15 @@ internal open class ManagerNotificationRolloutTest : GuestClubNewsFixture() {
                 assertEquals(saved, source.queueSnapshot())
                 source.switchStream(fixture.club, "STAFF", "enable")
                 assertFalse(worker.runOnce())
-                clock.time = Instant.now().plusSeconds(60)
+                producer.time = afterActivation()
                 book(fixture, second = true)
                 edit(fixture, entrance, false)
+                val queued = source.queueSnapshot()
+                assertEquals(2, queued.getValue("STAFF").size)
+                clock.time = producer.time.minus(1, ChronoUnit.MICROS)
+                assertFalse(worker.runOnce())
+                assertEquals(queued, source.queueSnapshot())
+                clock.time = producer.time
                 assertTrue(worker.runOnce())
                 assertFalse(worker.runOnce())
                 assertEquals(listOf(THIRD_MANAGER.toString()), sent)
@@ -166,7 +179,7 @@ internal open class ManagerNotificationRolloutTest : GuestClubNewsFixture() {
             val posters = "client.club.posters.write"
             val send = "club.news.send"
             source.switchStream(fixture.club, "NEWS", "enable")
-            time.time = Instant.now().plusSeconds(60)
+            time.time = afterActivation()
             assertEquals(HttpStatusCode.OK, settings(prefs(fixture), 0, listOf("EVENTS")).first)
             edit(fixture, posters, true)
             assertEquals(HttpStatusCode.NotFound, requestAs("$path/preview", THIRD_MANAGER, material).status)
@@ -188,7 +201,7 @@ internal open class ManagerNotificationRolloutTest : GuestClubNewsFixture() {
         database { source ->
             val fixture = prepare(source, currentNight = true)
             source.switchStream(fixture.club, "STAFF", "enable")
-            val clock = DeskClock()
+            val clock = queueClock()
             val queue = StaffNoticeQueue(source, setOf(fixture.club.toLong()), clock)
             withGuestApp(source, fixture, deskClock = clock) {
                 subscribe(fixture)
