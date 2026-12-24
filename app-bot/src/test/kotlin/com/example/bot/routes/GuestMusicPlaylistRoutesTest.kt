@@ -314,6 +314,7 @@ open class GuestMusicPlaylistRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "119"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "120"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "121"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "122"))
             assertEquals(
                 "1",
                 source.scalar(

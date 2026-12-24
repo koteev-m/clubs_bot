@@ -52,7 +52,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
+internal open class GuestClubNewsRoutesTest : GuestClubNewsFixture() {
     @Test
     fun `isolated rehearsal limits all three queues to one guest and one opted in employee`() =
         scenario { source, fixture, news, time ->
@@ -583,8 +583,19 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals("1", source.scalar("SELECT COUNT(*) FROM guest_news_deliveries WHERE status='SENT'"))
         }
 
-    private fun scenario(
+    private companion object {
+        const val LOCK_WAITERS =
+            "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type='Lock' " +
+                "AND query LIKE '%guest_news_preferences%'"
+
+        val SENT = TelegramBookingReply(200, """{"ok":true,"result":{"message_id":99}}""")
+    }
+}
+
+internal open class GuestClubNewsFixture : GuestCabinetRoutesFixture() {
+    protected fun scenario(
         twoClubs: Boolean = false,
+        activated: Boolean = true,
         execute: suspend ApplicationTestBuilder.(DataSource, Fixture, GuestClubNews, DeskClock) -> Unit,
     ) = database { source ->
         val fixture = prepare(source)
@@ -596,19 +607,22 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
             }
         }
         val clubs = if (twoClubs) setOf(fixture.club.toLong(), fixture.other.toLong()) else setOf(fixture.club.toLong())
+        if (activated) {
+            clubs.forEach { club -> streams.keys.forEach { source.enableTestStream(club.toString(), it) } }
+        }
         val news = GuestClubNews(source, GuestPublication(clubs), time)
         withGuestApp(source, fixture, installExtra = {
             application { guestClubNewsRoutes(news) { TEST_BOT_TOKEN } }
         }) { execute(source, fixture, news, time) }
     }
 
-    private fun reopen(
+    protected fun reopen(
         source: DataSource,
         fixture: Fixture,
         time: DeskClock,
     ) = GuestClubNews(source, GuestPublication(setOf(fixture.club.toLong())), time)
 
-    private suspend fun ApplicationTestBuilder.settings(
+    protected suspend fun ApplicationTestBuilder.settings(
         path: String,
         version: Long,
         topics: List<String>,
@@ -635,23 +649,23 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
         return response.status to Json.parseToJsonElement(response.bodyAsText()).jsonObject
     }
 
-    private suspend fun ApplicationTestBuilder.preview(
+    protected suspend fun ApplicationTestBuilder.preview(
         staff: String,
         id: String,
         topic: String = "EVENTS",
     ) = ok("$staff/preview", SECOND_MANAGER, obj("topic" to topic, "material" to id))
 
-    private suspend fun ApplicationTestBuilder.confirm(
+    protected suspend fun ApplicationTestBuilder.confirm(
         staff: String,
         id: String,
     ) = ok("$staff/confirm", SECOND_MANAGER, obj("id" to id))
 
-    private fun worker(
+    protected fun worker(
         news: GuestClubNews,
         transport: suspend (JsonObject) -> TelegramBookingReply = { error("unexpected transport") },
     ) = GuestClubNewsDelivery(news.queue, Instant.EPOCH, "synthetic_bot", PersonalNoticeSendBudget(), transport)
 
-    private fun addRelease(
+    protected fun addRelease(
         source: DataSource,
         fixture: Fixture,
         time: DeskClock,
@@ -668,7 +682,7 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
         return id
     }
 
-    private fun ensureLegacyConsent(
+    protected fun ensureLegacyConsent(
         source: DataSource,
         club: Long,
     ) {
@@ -680,21 +694,13 @@ open class GuestClubNewsRoutesTest : GuestCabinetRoutesFixture() {
         }
     }
 
-    private fun staffPath(club: String) = "/api/client/clubs/$club/news"
+    protected fun staffPath(club: String) = "/api/client/clubs/$club/news"
 
-    private fun prefs(fixture: Fixture) = "/api/guest-club-news/clubs/${fixture.club}"
-
-    private companion object {
-        const val LOCK_WAITERS =
-            "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type='Lock' " +
-                "AND query LIKE '%guest_news_preferences%'"
-
-        val SENT = TelegramBookingReply(200, """{"ok":true,"result":{"message_id":99}}""")
-    }
+    protected fun prefs(fixture: Fixture) = "/api/guest-club-news/clubs/${fixture.club}"
 }
 
 @Tag("it")
-class GuestClubNewsPostgresIT : GuestClubNewsRoutesTest() {
+internal class GuestClubNewsPostgresIT : GuestClubNewsRoutesTest() {
     override fun databaseAt(
         target: String?,
         block: (DataSource) -> Unit,

@@ -43,6 +43,7 @@ open class StaffNoticeV2RoutesTest : FinancialShiftFixture() {
     ) = database { source ->
         withApp(source) {
             val (club, other) = business(source)
+            source.enableTestStream(club, "STAFF")
             val staff = "$C/clubs/$club/managers"
             claim(invite(staff, RECIPIENT, "CLUB_MANAGER"), SECOND_MANAGER)
             claim(invite(staff, SECOND_MANAGER, "FINANCE_MANAGER"), THIRD_MANAGER)
@@ -185,6 +186,7 @@ open class StaffNoticeV2RoutesTest : FinancialShiftFixture() {
         database { source ->
             withApp(source) {
                 val (club, other) = business(source)
+                source.enableTestStream(club, "STAFF")
                 val roster = "$C/clubs/$club/managers"
                 claim(invite(roster, RECIPIENT, "CLUB_MANAGER"), THIRD_MANAGER)
                 claim(invite(roster, THIRD_MANAGER, "FLOOR_MANAGER"), FOREIGN)

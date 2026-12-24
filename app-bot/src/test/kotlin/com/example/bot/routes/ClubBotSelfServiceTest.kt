@@ -135,6 +135,7 @@ internal open class ClubBotSelfServiceFixture : GuestCabinetRoutesFixture() {
         block: suspend ApplicationTestBuilder.(DataSource, Fixture, ClubBotHttpFixture) -> Unit,
     ) = database { db ->
         val test = prepare(db)
+        db.enableTestStream(test.club, "BOOKING")
         ClubBotHttpFixture(clock).use { http ->
             testApplication {
                 application {

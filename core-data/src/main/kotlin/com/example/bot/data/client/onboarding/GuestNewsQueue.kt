@@ -41,38 +41,28 @@ enum class GuestNewsOutcome { SENT, FAILED, UNKNOWN, RETRY }
 class GuestNewsQueue internal constructor(
     private val news: GuestClubNews,
 ) {
-    suspend fun claim(cutoff: Instant): GuestNewsClaim? =
-        news.transaction {
+    suspend fun claim(cutoff: Instant): GuestNewsClaim? {
+        news.transaction { recoverNews(cutoff) }
+        return news.transaction {
             val gate = pacing()
-            sql.update(
-                "UPDATE guest_news_deliveries SET status='UNKNOWN',available_at=?,claim_id=NULL " +
-                    "WHERE status='SENDING' AND started_at<=?",
-                now,
-                now.minusSeconds(LEASE_SECONDS),
-            )
-            sql.update(
-                "UPDATE guest_news_deliveries SET status='QUEUED',claim_id=NULL " +
-                    "WHERE status='PREPARING' AND started_at<=?",
-                now.minusSeconds(LEASE_SECONDS),
-            )
-            sql.update(
-                "UPDATE guest_news_deliveries SET status='SKIPPED',defer_reason=NULL " +
-                    "WHERE status='QUEUED' AND campaign_id IN " +
-                    "(SELECT id FROM guest_news_campaigns WHERE confirmed_at<? OR confirmed_at<=?)",
-                cutoff,
-                now.minusSeconds(CAMPAIGN_SECONDS),
-            )
+            val eligible = DeliveryStream.NEWS.eligible()
             if (gate > now ||
-                sql.row("SELECT id FROM guest_news_deliveries WHERE status IN ('PREPARING','SENDING') LIMIT 1") != null
+                sql.row(
+                    "SELECT id FROM guest_news_deliveries WHERE status IN ('PREPARING','SENDING') " +
+                        "AND $eligible LIMIT 1",
+                    cutoff,
+                ) != null
             ) {
                 return@transaction null
             }
             val row =
                 sql.row(
                     "SELECT id FROM guest_news_deliveries WHERE status='QUEUED' AND available_at<=? " +
-                        "ORDER BY available_at,id LIMIT 1",
+                        "AND $eligible ORDER BY available_at,id LIMIT 1",
                     now,
+                    cutoff,
                 ) ?: return@transaction null
+            if (!DeliveryStream.NEWS.admitted(sql, row.long("id"))) return@transaction null
             val claim = GuestNewsClaim(row.long("id"), UUID.randomUUID())
             sql.update(
                 "UPDATE guest_news_deliveries SET status='PREPARING',claim_id=?,started_at=? WHERE id=?",
@@ -82,6 +72,7 @@ class GuestNewsQueue internal constructor(
             )
             claim
         }
+    }
 
     suspend fun begin(claim: GuestNewsClaim): GuestNewsSend? =
         news.transaction {
@@ -102,43 +93,45 @@ class GuestNewsQueue internal constructor(
 
     suspend fun canStart(send: GuestNewsSend): Boolean =
         news.transaction {
-            pacing()
+            val newsGate = pacing()
             val candidate =
                 sql.row(
                     "SELECT d.user_id,d.consent_version,c.topic,c.client_id,c.author_id," +
                         "c.material_id,c.fingerprint,c.confirmed_at " +
                         "FROM guest_news_deliveries d " +
                         "JOIN guest_news_campaigns c ON c.id=d.campaign_id AND c.club_id=d.club_id " +
-                        "WHERE d.id=? AND d.club_id=? AND d.status='SENDING' AND d.claim_id=?",
+                        "WHERE d.id=? AND d.club_id=? AND d.status='PREPARING' AND d.claim_id=?",
                     send.id,
                     send.clubId,
                     send.claimId,
                 ) ?: return@transaction false
             val club = club(send.clubId, lock = true)
             val topic = GuestNewsTopic.valueOf(checkNotNull(candidate["topic"]))
-            if (club == null || !currentCampaign(candidate, club, topic)) {
-                skip(send.id)
-                return@transaction false
-            }
             val pref = preference(send.clubId, candidate.long("user_id"), lock = true)
+            // The publication, assignment and address must still be current after any lock wait.
+            if (!DeliveryStream.NEWS.lockRow(sql, send.id)) return@transaction false
+            val gate = finalPacing(newsGate)
+            if (!DeliveryStream.NEWS.admittedLocked(sql, send.id)) return@transaction false
             val recipient = sql.row("SELECT telegram_user_id FROM users WHERE id=?", candidate.long("user_id"))
             val currentChat = recipient?.get("telegram_user_id")?.toLongOrNull()
             val sameRecipient = currentChat == send.chat && acceptsTelegram(send.chat)
-            if (!sameRecipient ||
-                !consented(pref, topic, candidate.long("consent_version")) ||
-                candidate.instant("confirmed_at").plusSeconds(CAMPAIGN_SECONDS) <= now
-            ) {
+            val current = club != null && currentCampaign(candidate, club, topic)
+            val subscribed = sameRecipient && consented(pref, topic, candidate.long("consent_version"))
+            if (!current || !subscribed || candidate.instant("confirmed_at").plusSeconds(CAMPAIGN_SECONDS) <= now) {
                 skip(send.id)
                 return@transaction false
             }
-            val zone = clubNewsZone(club["timezone"])
+            val zone = clubNewsZone(checkNotNull(club)["timezone"])
             val checkedAt = now
             val isQuiet = zone != null && quietHours(checkNotNull(pref))?.contains(checkedAt, zone) == true
-            if (zone == send.zone && checkedAt < send.validUntil && !isQuiet) return@transaction true
+            val inWindow = gate <= checkedAt && checkedAt < send.validUntil
+            if (zone == send.zone && inWindow && !isQuiet) {
+                return@transaction startTransport(send, checkedAt)
+            }
             sql.update(
-                "UPDATE guest_news_deliveries SET status='QUEUED',claim_id=NULL,available_at=?,defer_reason=?," +
-                    "attempts=attempts-1 WHERE id=? AND status='SENDING' AND claim_id=?",
-                checkedAt.plusSeconds(RECHECK_SECONDS),
+                "UPDATE guest_news_deliveries SET status='QUEUED',claim_id=NULL,available_at=?,defer_reason=? " +
+                    "WHERE id=? AND status='PREPARING' AND claim_id=?",
+                maxOf(gate, checkedAt.plusSeconds(RECHECK_SECONDS)),
                 ZONE_UNAVAILABLE.takeIf { zone == null },
                 send.id,
                 send.claimId,
@@ -180,6 +173,24 @@ class GuestNewsQueue internal constructor(
     }
 }
 
+private fun GuestNewsSession.recoverNews(cutoff: Instant) {
+    pacing()
+    val gate = DeliveryStream.NEWS
+    val expired = now.minusSeconds(LEASE_SECONDS)
+    gate.recover(sql, cutoff, "status='SENDING' AND started_at<=?", expired) { id ->
+        sql.update(
+            "UPDATE guest_news_deliveries SET status='UNKNOWN',available_at=?,claim_id=NULL WHERE id=?",
+            now,
+            id,
+        )
+    }
+    gate.recover(sql, cutoff, "status='PREPARING' AND started_at<=?", expired) { id ->
+        sql.update("UPDATE guest_news_deliveries SET status='QUEUED',claim_id=NULL WHERE id=?", id)
+    }
+    val old = "status='QUEUED' AND campaign_id IN (SELECT id FROM guest_news_campaigns WHERE confirmed_at<=?)"
+    gate.recover(sql, cutoff, old, now.minusSeconds(CAMPAIGN_SECONDS)) { id -> skip(id) }
+}
+
 private fun GuestNewsSession.prepare(row: DbRow): GuestNewsSend? {
     val id = row.long("id")
     val clubId = row.long("club_id")
@@ -187,12 +198,13 @@ private fun GuestNewsSession.prepare(row: DbRow): GuestNewsSend? {
     val chat = row["telegram_user_id"]?.toLongOrNull()
     val topic = GuestNewsTopic.valueOf(checkNotNull(row["topic"]))
     val deadline = row.instant("started_at").plusSeconds(LEASE_SECONDS)
-    val club = club(clubId, lock = true) ?: return skip(id)
+    val club = club(clubId, lock = true)
     val pref = preference(clubId, user, lock = true)
     val current = row.instant("confirmed_at").plusSeconds(CAMPAIGN_SECONDS) > now
     return when {
+        !DeliveryStream.NEWS.admitted(sql, id) -> null
         deadline <= now -> defer(id, now)
-        !current || !eligible(row, club, topic, chat, pref) -> skip(id)
+        club == null || !current || !eligible(row, club, topic, chat, pref) -> skip(id)
         else -> beginCurrentMaterial(row, club, checkNotNull(chat), topic, quietHours(checkNotNull(pref)))
     }
 }
@@ -253,13 +265,6 @@ private fun GuestNewsSession.beginEligible(
         defer(id, until)
     } else {
         val attempt = row.long("attempts").toInt() + 1
-        sql.update(
-            "UPDATE guest_news_deliveries SET status='SENDING',started_at=?,attempts=?,defer_reason=NULL WHERE id=?",
-            started,
-            attempt,
-            id,
-        )
-        setPacing(started.plusSeconds(1))
         GuestNewsSend(
             id,
             clubId,
@@ -268,11 +273,29 @@ private fun GuestNewsSession.beginEligible(
             topic,
             "gc_${clubId}_${topic.route}_${material.id}",
             attempt,
-            started.plusSeconds(START_WINDOW_SECONDS),
+            minOf(started.plusSeconds(START_WINDOW_SECONDS), row.instant("started_at").plusSeconds(LEASE_SECONDS)),
             zone,
             UUID.fromString(checkNotNull(row["claim_id"])),
         )
     }
+}
+
+// Only the last admission consumes the attempt and the frequency window.
+private fun GuestNewsSession.startTransport(
+    send: GuestNewsSend,
+    started: Instant,
+): Boolean {
+    val changed =
+        sql.update(
+            "UPDATE guest_news_deliveries SET status='SENDING',started_at=?,attempts=attempts+1,defer_reason=NULL " +
+                "WHERE id=? AND status='PREPARING' AND claim_id=? AND attempts=?",
+            started,
+            send.id,
+            send.claimId,
+            send.attempt - 1,
+        )
+    if (changed == 1) setPacing(started.plusSeconds(1))
+    return changed == 1
 }
 
 private fun GuestNewsSession.defer(
@@ -319,9 +342,10 @@ private fun GuestNewsSession.availableAfter(
 ): Instant =
     sql
         .row(
-            "SELECT CASE WHEN status='UNKNOWN' THEN available_at ELSE sent_at END AS contacted " +
-                "FROM guest_news_deliveries " +
-                "WHERE club_id=? AND user_id=? AND status IN ('SENT','UNKNOWN') AND started_at IS NOT NULL " +
+            // A pre-activation send may have reached Telegram. Leave it untouched but honor the frequency limit.
+            "SELECT CASE WHEN status='UNKNOWN' THEN available_at WHEN status='SENDING' THEN started_at " +
+                "ELSE sent_at END AS contacted FROM guest_news_deliveries " +
+                "WHERE club_id=? AND user_id=? AND status IN ('SENT','UNKNOWN','SENDING') AND started_at IS NOT NULL " +
                 "ORDER BY contacted DESC LIMIT 1",
             club,
             user,
@@ -341,6 +365,12 @@ private fun GuestNewsSession.pacing(): Instant =
     checkNotNull(
         sql.row("SELECT available_at FROM guest_news_pacing WHERE id=1" + sql.updateLock()),
     ).instant("available_at")
+
+// Another replica records the shared 429 before it can acquire guest_news_pacing to finish its claim.
+private fun GuestNewsSession.finalPacing(newsGate: Instant): Instant {
+    val shared = checkNotNull(sql.row("SELECT available_at FROM personal_notice_pacing WHERE id=1" + sql.updateLock()))
+    return if (shared["available_at"] == null) newsGate else maxOf(newsGate, shared.instant("available_at"))
+}
 
 private fun GuestNewsSession.setPacing(at: Instant) {
     sql.update("UPDATE guest_news_pacing SET available_at=? WHERE id=1", at)

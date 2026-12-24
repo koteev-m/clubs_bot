@@ -11,9 +11,9 @@
 
 ```sh
 ./gradlew --offline --dependency-verification=strict :app-bot:test \
-  --tests '*GuestBookingNoticeRoutesTest' --tests '*GuestClubNewsRoutesTest' --tests '*StaffNoticeRoutesTest' --tests '*StaffNoticeV2RoutesTest'
+  --tests '*GuestBookingNoticeRoutesTest' --tests '*GuestClubNewsRoutesTest' --tests '*StaffNoticeRoutesTest' --tests '*StaffNoticeV2RoutesTest' --tests '*NotificationRolloutRoutesTest'
 ./gradlew --offline --dependency-verification=strict :app-bot:test -PrunIT=true \
-  --tests '*GuestBookingNoticePostgresIT' --tests '*GuestClubNewsPostgresIT' --tests '*StaffNoticePostgresIT' --tests '*StaffNoticeV2PostgresIT'
+  --tests '*GuestBookingNoticePostgresIT' --tests '*GuestClubNewsPostgresIT' --tests '*StaffNoticePostgresIT' --tests '*StaffNoticeV2PostgresIT' --tests '*NotificationRolloutPostgresIT'
 ```
 
 Сценарий `isolated rehearsal limits all three queues` проверяет пустые очереди,
@@ -23,14 +23,19 @@
 отсутствие повторов. Отдельные сценарии проверяют отмену и перенос, поддержку,
 отзыв делегирования, недоступные карточки, отказ Telegram и потерю ответа.
 
+Сценарии `NotificationRollout` запускают все три обработчика, сравнивают
+полные снимки старых и чужих строк, проверяют повторный запуск, позднее
+подтверждение, паузу перед транспортом и сохранение его ответа. В PostgreSQL
+выполняется [операторский SQL](notification-rollout.sql) с подстановкой
+тестовых аргументов. Проверяются несовпадение сети, конкуренция с изменением
+подписки и устаревшая команда возобновления. В H2 используются тестовые границы.
+
 ## Последующее испытание на тестовых аккаунтах владельца
 
-Только по отдельному разрешению. Этот план не включает готовый фильтр
-для общего Stage. Значения `GUEST_BOOKING_NOTIFICATIONS_FROM`,
-`GUEST_CLUB_NEWS_FROM` и `STAFF_NOTIFICATIONS_FROM` задают границы активации,
-но обработчики меняют статусы и у старых записей. Фильтр гостей не
-ограничивает служебную очередь. Нельзя запускать обработчики на действующей
-БД даже на короткое время, вручную брать задания из неё или очищать очередь.
+Только по отдельному разрешению. С V122 для учебного клуба также нужен
+[отдельный допуск каждого потока](notification-rollout.md). Изоляция клуба
+не ограничивает получателей собственными тестовыми аккаунтами. Нельзя
+подключать действующую БД, вручную брать задания из неё или очищать очередь.
 
 1. Нужен изолированный тестовый контур с отдельной пустой БД без дампа,
    одним синтетическим клубом и отдельным тестовым Telegram-контуром. Никаких

@@ -56,7 +56,7 @@ open class ClubStaffTasksRoutesTest : GuestCabinetRoutesFixture() {
             withApp(source) { club = staff(source).first }
             seedPlaylistRelease(source, club)
             val before = migrationCounts(source)
-            for (version in (110..121).map(Int::toString)) {
+            for (version in (110..122).map(Int::toString)) {
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, version))
                 assertEquals(
                     version,

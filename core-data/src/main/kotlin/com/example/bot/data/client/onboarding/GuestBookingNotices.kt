@@ -75,26 +75,20 @@ class GuestBookingNoticeQueue(
     private val clock: Clock,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    suspend fun claim(enabledFrom: Instant): GuestBookingNotice? =
-        transaction { sql ->
+    suspend fun claim(enabledFrom: Instant): GuestBookingNotice? {
+        transaction { sql -> sql.recoverNotices(clock.instant(), enabledFrom) }
+        return transaction { sql ->
             val now = clock.instant()
-            sql.update(
-                "UPDATE guest_booking_notices SET status='UNKNOWN',lease_until=NULL,claim_id=NULL," +
-                    "outcome='LEASE_EXPIRED' WHERE status='SENDING' AND lease_until<=?",
-                now,
-            )
-            sql.recoverPreparation(now)
-            sql.update(
-                "UPDATE guest_booking_notices SET status='SUPERSEDED',outcome='BEFORE_ACTIVATION' " +
-                    "WHERE status='QUEUED' AND created_at<?",
-                enabledFrom,
-            )
             val row =
                 sql.row(
                     "SELECT n.id,n.booking_id,n.club_id,n.kind,n.attempts,n.created_at FROM guest_booking_notices n " +
-                        "WHERE n.status='QUEUED' AND n.next_attempt_at<=? AND NOT EXISTS (" +
+                        "WHERE n.status='QUEUED' AND n.next_attempt_at<=? AND " + DeliveryStream.BOOKING.eligible("n") +
+                        " AND NOT EXISTS (" +
                         "SELECT 1 FROM guest_booking_notices p WHERE p.booking_id=n.booking_id " +
-                        "AND (p.status IN ('PREPARING','SENDING') OR p.id>n.id)) ORDER BY n.id LIMIT 1",
+                        "AND ((p.status IN ('PREPARING','SENDING') AND p.lease_until>?) OR p.id>n.id)) " +
+                        "ORDER BY n.id LIMIT 1",
+                    now,
+                    enabledFrom,
                     now,
                 ) ?: return@transaction null
             val id = row.long("id")
@@ -103,14 +97,21 @@ class GuestBookingNoticeQueue(
             val claimed =
                 sql.update(
                     "UPDATE guest_booking_notices SET status='PREPARING',lease_until=?,claim_id=? " +
-                        "WHERE id=? AND status='QUEUED' AND attempts=? AND next_attempt_at<=?",
+                        "WHERE id=? AND status='QUEUED' AND attempts=? AND next_attempt_at<=? AND " +
+                        DeliveryStream.BOOKING.eligible(),
                     now.plusSeconds(LEASE_SECONDS),
                     claim,
                     id,
                     attempts,
                     now,
+                    enabledFrom,
                 )
             if (claimed != 1) return@transaction null
+            // A racing pause can commit while the conditional update waits on the queue row.
+            if (!DeliveryStream.BOOKING.admitted(sql, id)) {
+                sql.connection.rollback()
+                return@transaction null
+            }
             GuestBookingNotice(
                 id,
                 UUID.fromString(row.getValue("booking_id")),
@@ -121,29 +122,47 @@ class GuestBookingNoticeQueue(
                 claim,
             )
         }
+    }
 
-    private fun OnboardingSql.recoverPreparation(now: Instant) {
-        // The lease already exceeds every preparation backoff. Count only work that actually started.
-        update(
-            "UPDATE guest_booking_notices SET lease_until=NULL,claim_id=NULL," +
-                "status=CASE WHEN attempts+1>=? THEN 'FAILED' ELSE 'QUEUED' END," +
-                "outcome=CASE WHEN attempts+1>=? THEN 'RETRY_LIMIT' ELSE 'PREPARATION_EXPIRED' END," +
-                "attempts=attempts+1 WHERE status='PREPARING' AND lease_until<=? AND outcome='PREPARATION_STARTED'",
-            MAX_GUEST_NOTICE_ATTEMPTS,
-            MAX_GUEST_NOTICE_ATTEMPTS,
-            now,
-        )
-        update(
-            "UPDATE guest_booking_notices SET status='QUEUED',lease_until=NULL,claim_id=NULL " +
-                "WHERE status='PREPARING' AND lease_until<=? AND (outcome IS NULL OR outcome<>'PREPARATION_STARTED')",
-            now,
-        )
+    private fun OnboardingSql.recoverNotices(
+        now: Instant,
+        enabledFrom: Instant,
+    ) {
+        val gate = DeliveryStream.BOOKING
+        gate.recover(this, enabledFrom, "status='SENDING' AND lease_until<=?", now) { id ->
+            update(
+                "UPDATE guest_booking_notices SET status='UNKNOWN',lease_until=NULL,claim_id=NULL," +
+                    "outcome='LEASE_EXPIRED' WHERE id=?",
+                id,
+            )
+        }
+        // The lease exceeds every preparation backoff. Count only work that actually started.
+        gate.recover(this, enabledFrom, "status='PREPARING' AND lease_until<=?", now) { id ->
+            val started = row("SELECT outcome FROM guest_booking_notices WHERE id=?", id)?.get("outcome")
+            if (started == "PREPARATION_STARTED") {
+                update(
+                    "UPDATE guest_booking_notices SET lease_until=NULL,claim_id=NULL," +
+                        "status=CASE WHEN attempts+1>=? THEN 'FAILED' ELSE 'QUEUED' END," +
+                        "outcome=CASE WHEN attempts+1>=? THEN 'RETRY_LIMIT' ELSE 'PREPARATION_EXPIRED' END," +
+                        "attempts=attempts+1 WHERE id=?",
+                    MAX_GUEST_NOTICE_ATTEMPTS,
+                    MAX_GUEST_NOTICE_ATTEMPTS,
+                    id,
+                )
+            } else {
+                update(
+                    "UPDATE guest_booking_notices SET status='QUEUED',lease_until=NULL,claim_id=NULL WHERE id=?",
+                    id,
+                )
+            }
+        }
     }
 
     suspend fun prepare(notice: GuestBookingNotice): GuestBookingNoticeDetails? {
         // Persist the start separately so even a lost DB connection during the subsequent read is bounded.
         val started =
             transaction { sql ->
+                if (!DeliveryStream.BOOKING.admitted(sql, notice.id)) return@transaction 0
                 sql.update(
                     "UPDATE guest_booking_notices SET outcome='PREPARATION_STARTED' " +
                         "WHERE id=? AND status='PREPARING' AND claim_id=? AND lease_until>? " +
@@ -173,17 +192,21 @@ class GuestBookingNoticeQueue(
         transaction { sql ->
             val now = clock.instant()
             val finished =
-                sql.update(
-                    "UPDATE guest_booking_notices SET attempts=attempts+1,status=?,lease_until=NULL,claim_id=NULL," +
-                        "outcome=?,next_attempt_at=? " +
-                        "WHERE id=? AND claim_id=? AND status='PREPARING' AND lease_until>?",
-                    status.name,
-                    outcome,
-                    retryAt ?: now,
-                    notice.id,
-                    notice.claim,
-                    now,
-                )
+                if (!DeliveryStream.BOOKING.admitted(sql, notice.id)) {
+                    0
+                } else {
+                    sql.update(
+                        "UPDATE guest_booking_notices SET attempts=attempts+1,status=?,lease_until=NULL," +
+                            "claim_id=NULL,outcome=?,next_attempt_at=? " +
+                            "WHERE id=? AND claim_id=? AND status='PREPARING' AND lease_until>?",
+                        status.name,
+                        outcome,
+                        retryAt ?: now,
+                        notice.id,
+                        notice.claim,
+                        now,
+                    )
+                }
             if (finished == 0) {
                 // Even a failure between committing SENDING and entering the HTTP client is ambiguous on restart.
                 sql.update(
@@ -322,8 +345,18 @@ private fun OnboardingSql.claimSend(
 ): Boolean {
     val sql = this
     sql.row("SELECT id FROM bookings WHERE id=? AND club_id=? FOR UPDATE", notice.booking, notice.club)
-    val now = clock.instant()
+    if (!DeliveryStream.BOOKING.admitted(sql, notice.id)) return false
     val latest = if (expected == null) null else sql.currentDetails(notice, clock)
+    return sql.startCurrentNotice(notice, expected, latest, clock.instant())
+}
+
+private fun OnboardingSql.startCurrentNotice(
+    notice: GuestBookingNotice,
+    expected: GuestBookingNoticeDetails?,
+    latest: GuestBookingNoticeDetails?,
+    now: Instant,
+): Boolean {
+    val sql = this
     val same = latest == expected
     val rebuild = !same && expected != null && latest?.sameRecipient(expected) == true
     if (rebuild) {

@@ -41,6 +41,7 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `canonical booking delivers once to the opted in employee and links to current state`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "STAFF")
             withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
                 val sent = mutableListOf<JsonObject>()
                 externalServices {
@@ -176,6 +177,7 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `support commands replay once and access regrant requires a new opt in`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "STAFF")
             withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
                 val roster = "$C/clubs/${fixture.club}/managers"
                 val staff =
@@ -259,6 +261,7 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `explicit retry survives restart and unconfirmed transport is never retried`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "STAFF")
             withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
                 ok(settings(fixture), THIRD_MANAGER, preference("BOOKINGS"))
                 val root = "/api/guest-cabinet/clubs/${fixture.club}"
@@ -299,6 +302,7 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `staff and promoter bookings use the same staff queue on a readable manually linked night`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "STAFF")
             source.connection.use { db ->
                 db.createStatement().use {
                     it.executeUpdate(
@@ -397,7 +401,12 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
                 }
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "120"))
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "121"))
+            val saved = source.queueSnapshot()
+            assertEquals(1, migrateBookingRulesFixture(source, vendor, "122"))
             assertEquals(0, migrateBookingRulesFixture(source, vendor))
+            assertEquals("0", source.scalar("SELECT COUNT(*) FROM club_notification_rollout"))
+            assertEquals(saved, source.queueSnapshot())
+            source.enableTestStream(fixture.club, "STAFF")
             withGuestApp(source, fixture) {
                 val settings = ok(settings(fixture), THIRD_MANAGER)
                 assertEquals("true", settings.string("BOOKINGS"))
@@ -418,6 +427,7 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
         database { source ->
             val nightSeconds = 300L
             val fixture = prepare(source, currentNight = true, currentNightSeconds = nightSeconds)
+            source.enableTestStream(fixture.club, "STAFF")
             val deskTime = DeskClock()
             withGuestApp(source, fixture, deskClock = deskTime) {
                 val rules = "$C/clubs/${fixture.club}/booking-rules"

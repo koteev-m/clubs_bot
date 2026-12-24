@@ -39,6 +39,7 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `canonical confirmation and cancellation dispatch to the verified booking owner after persistence`() =
         database { source ->
             val fixture = prepare(source)
+            source.enableTestStream(fixture.club, "BOOKING")
             val clock = DeskClock()
             withGuestApp(source, fixture) {
                 val sent = mutableListOf<JsonObject>()
@@ -104,6 +105,7 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `staff move and cancel use the same recipient and suppress stale pending notices`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "BOOKING")
             withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
                 val hold = hold(fixture)
                 val booked = ok("${guestRoot(fixture)}/bookings", CABINET_GUEST, confirmation(fixture, hold, 2))
@@ -154,6 +156,7 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `explicit Telegram errors retry with a budget, lost responses and abandoned leases do not retry`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "BOOKING")
             withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
                 val hold = hold(fixture)
                 val root = guestRoot(fixture)
@@ -222,9 +225,10 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
         }
 
     @Test
-    fun `activation discards old events and malformed success is never sent or retried`() =
+    fun `activation leaves older events untouched and malformed success is never sent or retried`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "BOOKING")
             val time = fixture.start.plusSeconds(135)
             withGuestApp(source, fixture, guestTime = time) {
                 val root = guestRoot(fixture)
@@ -234,7 +238,7 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
                 clock.time = time.plusSeconds(1)
                 val queue = GuestBookingNoticeQueue(source, clock)
                 assertEquals(null, queue.claim(clock.time))
-                assertEquals("SUPERSEDED", source.status("CONFIRMED"))
+                assertEquals("QUEUED", source.status("CONFIRMED"))
                 ok("$root/bookings/${booked.string("id")}/cancel", CABINET_GUEST, obj())
                 val worker =
                     worker(source, fixture, clock) {
@@ -251,6 +255,7 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `platform sender retries the booking lock but cannot retry a failure after sending starts`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "BOOKING")
             withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
                 val booking =
                     ok("${guestRoot(fixture)}/bookings", CABINET_GUEST, confirmation(fixture, hold(fixture), 2))
@@ -290,6 +295,7 @@ open class GuestBookingNoticeRoutesTest : GuestCabinetRoutesFixture() {
     fun `temporary Telegram errors stop at the retry budget`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "BOOKING")
             withGuestApp(source, fixture, guestTime = fixture.start.plusSeconds(135)) {
                 ok("${guestRoot(fixture)}/bookings", CABINET_GUEST, confirmation(fixture, hold(fixture), 2))
                 val clock = DeskClock().apply { time = time.truncatedTo(ChronoUnit.MICROS) }
