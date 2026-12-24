@@ -149,20 +149,21 @@ class StaffNoticeQueue(
     private val clock: Clock,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    suspend fun begin(from: Instant): StaffNoticeAttempt? =
+    suspend fun begin(from: Instant): StaffNoticeAttempt? {
         transaction { sql ->
+            val filter = "status='SENDING' AND lease_until<=?"
+            DeliveryStream.STAFF.recover(sql, from, filter, clock.instant()) { id ->
+                sql.update("UPDATE staff_notices SET status='UNKNOWN',lease_until=NULL,claim_id=NULL WHERE id=?", id)
+            }
+        }
+        return transaction { sql ->
             val now = clock.instant()
-            sql.update(
-                "UPDATE staff_notices SET status='UNKNOWN',lease_until=NULL,claim_id=NULL " +
-                    "WHERE status='SENDING' AND lease_until<=?",
-                now,
-            )
-            sql.update("UPDATE staff_notices SET status='DISCARDED' WHERE status='QUEUED' AND event_at<?", from)
             val candidate =
                 sql.row(
                     "SELECT id,club_id FROM staff_notices WHERE status='QUEUED' " +
-                        "AND next_attempt_at<=? ORDER BY id LIMIT 1",
+                        "AND next_attempt_at<=? AND " + DeliveryStream.STAFF.eligible() + " ORDER BY id LIMIT 1",
                     now,
+                    from,
                 ) ?: return@transaction null
             val id = candidate.long("id")
             val club = candidate.long("club_id")
@@ -173,6 +174,7 @@ class StaffNoticeQueue(
                     .row("SELECT * FROM staff_notices WHERE id=?" + sql.updateLock(), id)
                     ?.takeIf { it["status"] == "QUEUED" && it.instant("next_attempt_at") <= clock.instant() }
                     ?: return@transaction null
+            if (!DeliveryStream.STAFF.admittedLocked(sql, id)) return@transaction null
             val current = clock.instant()
             val authorized = sql.authorizeDelivery(row, current, publishedClubIds)
             if (authorized == null) {
@@ -204,6 +206,7 @@ class StaffNoticeQueue(
                 row.long("attempts").toInt() + 1,
             )
         }
+    }
 
     suspend fun stillAllowed(notice: StaffNoticeAttempt): Boolean = prepareSend(notice)?.kind == notice.kind
 
@@ -221,6 +224,7 @@ class StaffNoticeQueue(
                     notice.id,
                     notice.claim,
                 ) ?: return@transaction null
+            if (!DeliveryStream.STAFF.admittedLocked(sql, notice.id)) return@transaction null
             val now = clock.instant()
             val (access, current) = sql.authorizeDelivery(row, now, publishedClubIds) ?: return@transaction null
             if (access.telegram != notice.telegram || row.instant("lease_until") <= clock.instant()) {
@@ -236,6 +240,10 @@ class StaffNoticeQueue(
         retryAt: Instant? = null,
         messageId: Int? = null,
     ) = transaction { sql ->
+        // A closed rollout is not a revoked subscription. Keep the unstarted claim frozen.
+        if (status == StaffNoticeStatus.DISCARDED && !DeliveryStream.STAFF.admitted(sql, notice.id)) {
+            return@transaction 0
+        }
         sql.update(
             "UPDATE staff_notices SET status=?,next_attempt_at=?,telegram_message_id=?, " +
                 "claim_id=NULL,lease_until=NULL " +

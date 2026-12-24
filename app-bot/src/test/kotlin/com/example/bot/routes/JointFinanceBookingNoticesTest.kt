@@ -86,6 +86,7 @@ open class JointFinanceBookingNoticesTest : GuestCabinetRoutesFixture() {
     fun `confirmed guest booking sends once and actual payment contributes to one closed financial shift`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            source.enableTestStream(fixture.club, "BOOKING")
             val guestTime = fixture.start.plusSeconds(135)
             val cutoff = guestTime.plusSeconds(5)
             val clock = DeskClock().apply { time = time.truncatedTo(ChronoUnit.MICROS) }
@@ -128,7 +129,12 @@ open class JointFinanceBookingNoticesTest : GuestCabinetRoutesFixture() {
                 }
                 assertEquals(CABINET_GUEST.toString(), telegram.single().string("chat_id"))
                 assertTrue(telegram.single().string("text").contains("Бронь подтверждена"))
-                assertEquals("0", source.scalar("SELECT COUNT(*) FROM guest_booking_notices WHERE status='QUEUED'"))
+                assertEquals(
+                    "1",
+                    source.scalar(
+                        "SELECT COUNT(*) FROM guest_booking_notices WHERE status='QUEUED' AND kind='CANCELLED' AND attempts=0",
+                    ),
+                )
                 assertEquals("3", source.scalar("SELECT COUNT(*) FROM guest_booking_notices"))
 
                 checkFinanceLifecycle(source, fixture, financePath, booked, clock)
