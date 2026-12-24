@@ -137,7 +137,7 @@ internal class DirectClubOperations(
             role?.let { put("businessRole", it) }
             val assignedRoles = session.managerRoleCodes(clientId, clubId)
             if ("PROMOTER" in assignedRoles) put("promoterAssigned", true)
-            if ("ENTRANCE_MANAGER" in assignedRoles) put("entranceAssigned", true)
+            session.putManagerProfile(this, clientId, clubId)
             put(
                 "canPreviewBooking",
                 !club.active() && session.canPreviewClub(clientId, clubId, profile.long("owner_user_id")),

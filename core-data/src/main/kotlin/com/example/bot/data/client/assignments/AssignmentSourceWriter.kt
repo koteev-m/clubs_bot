@@ -51,7 +51,10 @@ internal class AssignmentSourceWriter(
         bump(setOf(scope))
     }
 
-    fun issue(command: AssignmentCommand.IssueDelegation) {
+    fun issue(
+        command: AssignmentCommand.IssueDelegation,
+        issuerUserId: Long = receipt.actorId,
+    ) {
         val scope = command.scope
         sql.update(
             "INSERT INTO client_permission_delegations(id,client_id,club_id,user_id,permission_code," +
@@ -67,7 +70,7 @@ internal class AssignmentSourceWriter(
             command.permission,
             command.recipientAssignmentId,
             command.issuerAssignmentId,
-            receipt.actorId,
+            issuerUserId,
             command.policy.version,
             command.policy.hash,
             command.expectedAdmission.epoch,

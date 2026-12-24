@@ -38,6 +38,10 @@ internal class ClubTableLedger(
             start,
         )
 
+    fun hasBookingPayment(bookingId: UUID): Boolean =
+        operations(null, bookingId).sumOf { it.long("amount_minor") } > 0 ||
+            capturedBookingPayments(bookingId).isNotEmpty()
+
     fun capturedBookingPayments(bookingId: UUID): List<DbRow> =
         sql.rows(
             "SELECT p.id,p.amount_minor FROM payments p WHERE p.booking_id=? AND p.status='CAPTURED' " +

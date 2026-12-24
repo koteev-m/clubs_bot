@@ -45,6 +45,7 @@ export type Payment = {
 import type { DepositRule } from '../../shared/bookingDeposit';
 
 export type Table = {
+  hasRecordedPayment?: boolean;
   id: string;
   number: number;
   label: string;

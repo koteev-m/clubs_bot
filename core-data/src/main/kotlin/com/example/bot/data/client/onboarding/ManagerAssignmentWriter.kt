@@ -30,7 +30,9 @@ internal class ManagerAssignmentWriter(
     ): List<DbRow> =
         sql.rows(
             "SELECT a.*,u.display_name,u.username,u.telegram_user_id,i.recipient_label " +
+                (if (sql.managerProfilesPresent) ",p.manager_title " else "") +
                 "FROM ($activeManagerSourcesSql) a " +
+                (if (sql.managerProfilesPresent) "JOIN client_role_assignments p ON p.id=a.id " else "") +
                 "JOIN users u ON u.id=a.user_id JOIN client_manager_invitations i ON i.source_id=a.id " +
                 "WHERE a.client_id=? AND a.club_id=? ORDER BY i.id",
             session.now,
@@ -140,6 +142,7 @@ internal class ManagerAssignmentWriter(
                 )
             }
         }
+        if (role.name in managerKinds) session.pruneManagerDependencies(client, club, user)
         val snapshot = AssignmentSnapshot(sql, client, AssignmentPolicyCatalog(listOf(policy)), session.now)
         if (!snapshot.admitted(scope) || !snapshot.registered(policy.permissions)) fail("invalid_transition")
         if (snapshot.roles.any {
@@ -174,6 +177,9 @@ internal class ManagerAssignmentWriter(
             user,
             row.long("id"),
         )
+        if (policy == com.example.bot.data.client.assignments.flexibleManager) {
+            ManagerAccessProfile(session).accept(row, id)
+        }
     }
 
     fun canRevoke(
@@ -193,7 +199,15 @@ internal class ManagerAssignmentWriter(
         roles: Set<StaffRole>,
     ) {
         body.only(
-            listOf("action", "expectedVersion", "assignmentId", "expectedAssignmentVersion", "reason", "confirmed"),
+            listOf(
+                "action",
+                "expectedVersion",
+                "assignmentId",
+                "expectedAssignmentVersion",
+                "reason",
+                "confirmed",
+                "managerSources",
+            ),
         )
         if (body["confirmed"] != JsonPrimitive(true)) fail("validation_error")
         val reason = body.text("reason", MAX_REASON, required = true)
@@ -207,8 +221,11 @@ internal class ManagerAssignmentWriter(
         val snapshot = AssignmentSnapshot(sql, client, AssignmentPolicyCatalog(), session.now)
         val audit = auditId(StaffScope(client, club, user), "client.manager.revoke", UUID.fromString(id), reason)
         val writer = writer(snapshot, audit, "REVOKE")
-        val affected = writer.revoke(listOf(source), emptyList(), reason)
+        val selected = directionSources(source, body)
+        if (selected.any { it["role_code"] !in roles.map(StaffRole::name) }) fail("forbidden")
+        val affected = writer.revoke(selected, emptyList(), reason)
         writer.bump(affected)
+        if (source["role_code"] in managerKinds) session.pruneManagerDependencies(client, club, user)
         sql.fenceManagerInvitations(client, user, club)
     }
 

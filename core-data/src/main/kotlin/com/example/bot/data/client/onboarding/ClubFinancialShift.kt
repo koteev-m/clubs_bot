@@ -1,8 +1,8 @@
 package com.example.bot.data.client.onboarding
 
 import com.example.bot.data.booking.core.lockBookingAdmission
-import com.example.bot.data.client.assignments.StaffRole
-import com.example.bot.data.client.assignments.managerRoleCodes
+import com.example.bot.data.client.assignments.managerSources
+import com.example.bot.data.client.assignments.targetManagerTuple
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,7 +17,11 @@ internal const val MANAGE_FINANCIAL_SHIFT = "client.club.finance.shift.manage"
 internal fun OnboardingSession.hasFinancialShiftAssignment(
     clientId: Long,
     clubId: Long,
-): Boolean = sql.financialShiftInstalled() && StaffRole.FINANCE_MANAGER.name in managerRoleCodes(clientId, clubId)
+    permission: String = MANAGE_FINANCIAL_SHIFT,
+): Boolean =
+    sql.financialShiftInstalled() &&
+        targetManagerTuple(clientId, clubId) &&
+        managerSources(clientId, clubId).any { managerFeature(it, permission) }
 
 internal fun OnboardingSql.financialShiftInstalled(): Boolean =
     row("SELECT code FROM permissions WHERE code=?", MANAGE_FINANCIAL_SHIFT) != null
@@ -89,6 +93,7 @@ internal class ClubFinancialShift(
                 save(current, body)
             }
             "close" -> {
+                if (!session.hasFinancialShiftAssignment(client, clubId, CLOSE_FINANCIAL_SHIFT)) fail("not_found")
                 close(current, body)
                 sql.enqueueStaffClosing(clubId, current.reportId, night, session.now)
             }

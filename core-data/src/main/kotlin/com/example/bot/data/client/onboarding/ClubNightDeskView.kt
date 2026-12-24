@@ -15,6 +15,9 @@ internal class ClubNightDeskView(
 ) {
     private val sql get() = session.sql
 
+    private val allowed by lazy { session.clubPermissions(clientId, clubId) }
+    private val canPriceBookings get() = READ_TABLE_MONEY in allowed || WRITE_DESK_BOOKING in allowed
+
     fun build(
         nights: List<DbRow>,
         upcoming: List<DbRow>,
@@ -33,7 +36,6 @@ internal class ClubNightDeskView(
             }
         val future = current?.instant("start_at")?.isAfter(session.now) == true
         val historical = current?.instant("end_at")?.let { it <= session.now } == true
-        val allowed = session.clubPermissions(clientId, clubId)
         val permissions =
             if (historical) {
                 allowed -
@@ -245,14 +247,20 @@ internal class ClubNightDeskView(
             put("capacity", limits.guest)
             put("recommendedCapacity", limits.recommended)
             put("staffCapacity", limits.staff)
-            val applied =
-                if (linked && sql.depositRulesPresent) {
-                    BookingDepositRules(sql).applicable(clubId, state.night.id, id).rule
-                } else {
-                    null
-                }
-            put("minDeposit", applied?.baseMinor?.depositRubles()?.toPlainString() ?: row["min_deposit"])
-            applied?.let { put("depositRule", it.view()) }
+            if (canPriceBookings) {
+                val applied =
+                    if (linked && sql.depositRulesPresent) {
+                        BookingDepositRules(sql).applicable(clubId, state.night.id, id).rule
+                    } else {
+                        null
+                    }
+                put("minDeposit", applied?.baseMinor?.depositRubles()?.toPlainString() ?: row["min_deposit"])
+                applied?.let { put("depositRule", it.view()) }
+            }
+            val maskPayment = status == "reserved" && SEAT_TABLE in allowed && !money
+            if (maskPayment && bookingId != null && state?.night?.contains(session.now) == true) {
+                put("hasRecordedPayment", state.ledger.hasBookingPayment(bookingId))
+            }
             if (row.placed()) {
                 put("x", checkNotNull(row["x"]).toDouble())
                 put("y", checkNotNull(row["y"]).toDouble())
@@ -392,8 +400,10 @@ internal class ClubNightDeskView(
             put("arrivalBy", row["arrival_by"]?.let { row.instant("arrival_by").toString() })
             put("status", row["status"])
             put("entryStatus", state.bookings.entry(row))
-            put("minDeposit", row["min_deposit"])
-            put("bookingDepositMinor", row["staff_booking_deposit_minor"])
+            if (canPriceBookings) {
+                put("minDeposit", row["min_deposit"])
+                put("bookingDepositMinor", row["staff_booking_deposit_minor"])
+            }
             put("source", row["booking_channel"])
             put("promoterId", row["promoter_user_id"])
             put(

@@ -1,5 +1,7 @@
 package com.example.bot.data.client.onboarding
 
+import com.example.bot.data.client.assignments.EDIT_POSTERS
+import com.example.bot.data.client.assignments.EDIT_SHOWCASE
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -92,7 +94,10 @@ class ShowcaseRepository(
                     val user = sql.user(actor.telegramUserId)?.long("id") ?: fail("not_found")
                     if (writing) sql.lockActor(user)
                     val session = OnboardingSession(sql, actor, user, null, clock)
-                    val client = session.requireClubGrant(scope.clubId, permission)
+                    val client = session.requireClubGrant(scope.clubId)
+                    val content = if (permission == WRITE_CALENDAR) EDIT_POSTERS else EDIT_SHOWCASE
+                    val grants = session.clubPermissions(client, scope.clubId)
+                    if (permission !in grants && content !in grants) fail("not_found")
                     val editor = ShowcaseEditor(session, scope, client)
                     val result = editor.run()
                     if (sql.usedTargetIdentity ||

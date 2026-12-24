@@ -24,7 +24,7 @@ const titles: Record<Status, string> = {
 };
 const roles: Record<string, string> = {
   NETWORK_MANAGER: 'Управляющий сети', CLUB_MANAGER: 'Управляющий клуба',
-  FLOOR_MANAGER: 'Менеджер', ENTRANCE_MANAGER: 'Менеджер входа', FINANCE_MANAGER: 'Финансовый менеджер', PROMOTER: 'Промоутер',
+  FLOOR_MANAGER: 'Менеджер', ENTRANCE_MANAGER: 'Менеджер · входная группа', FINANCE_MANAGER: 'Менеджер · финансы', PROMOTER: 'Промоутер',
 };
 const events: Record<string, string> = {
   ACCEPTED: 'Задача принята', SUBMITTED: 'Результат отправлен на проверку', RETURNED: 'Возвращено на доработку',

@@ -31,8 +31,9 @@ const metrics = [
 
 export type GuestMode = { open: () => void; disabled: boolean; tasks: React.ReactNode };
 
-export function WorkspaceHeader({ name, view, timezone, menu, clubs, chooseClub, manage, guestMode }: {
+export function WorkspaceHeader({ name, title, view, timezone, menu, clubs, chooseClub, manage, guestMode }: {
   name: string;
+  title?: string;
   view?: Desk;
   timezone: string;
   menu: { label: string; run: () => void }[];
@@ -51,7 +52,11 @@ export function WorkspaceHeader({ name, view, timezone, menu, clubs, chooseClub,
     <header className="night-work-header">
       {guestMode && <WorkingModeSwitch manager current="manager" change={guestMode.open} disabled={guestMode.disabled} />}
       <div className="night-work-title">
-        <div><span className="night-work-brand">nc · Night Concierge</span><h2>{name}</h2></div>
+        <div>
+          <span className="night-work-brand">nc · Night Concierge</span>
+          <h2>{name}</h2>
+          {title && <p className="ma-position">{title}</p>}
+        </div>
         {(menu.length > 0 || clubs.length > 1) &&
           <button type="button" className="ob-button night-work-menu" aria-label="Меню кабинета"
             aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><Menu size={19} /></button>}

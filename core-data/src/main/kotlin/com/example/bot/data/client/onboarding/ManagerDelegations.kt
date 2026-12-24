@@ -14,6 +14,7 @@ import com.example.bot.data.client.assignments.liveManagerDelegations
 import com.example.bot.data.client.assignments.managerSourcePermissions
 import com.example.bot.data.client.assignments.managerSourceRef
 import com.example.bot.data.client.assignments.managerSources
+import com.example.bot.data.client.assignments.personalDelegations
 import com.example.bot.data.client.assignments.scope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -51,8 +52,19 @@ internal class ManagerDelegations(
         if (body["confirmed"] != JsonPrimitive(true)) fail("validation_error")
         val permission = body.string("permission") ?: fail("validation_error")
         val floor = recipient(client, club, body)
+        grant(floor, issuer(client, club), permission)
+    }
+
+    // During acceptance the command belongs to the recipient. The authority still belongs
+    // to the current, exact club manager source that issued the invitation.
+    fun grant(
+        floor: DbRow,
+        issuer: DbRow,
+        permission: String,
+    ) {
+        val client = floor.long("client_id")
+        if (permission in personalDelegations && !session.sql.managerProfilesPresent) fail("forbidden")
         val policy = delegationPolicy(floor["role_code"], permission) ?: fail("validation_error")
-        val issuer = issuer(client, club)
         if (!session
                 .managerSourcePermissions(
                     issuer,
@@ -94,6 +106,7 @@ internal class ManagerDelegations(
                 reason = reason,
                 confirmed = true,
             ),
+            issuerUserId = issuer.long("user_id"),
         )
     }
 
@@ -151,7 +164,7 @@ internal class ManagerDelegations(
         val row =
             writer.list(client, club).singleOrNull {
                 it["id"] == assignmentId &&
-                    it["role_code"] in setOf(StaffRole.FLOOR_MANAGER.name, StaffRole.PROMOTER.name)
+                    it["role_code"] in managerKinds + StaffRole.PROMOTER.name
             } ?: fail("not_found")
         if (row.long("version") != body.id("expectedAssignmentVersion")) fail("version_conflict")
         if (!writer.canRevoke(client, row)) fail("forbidden")

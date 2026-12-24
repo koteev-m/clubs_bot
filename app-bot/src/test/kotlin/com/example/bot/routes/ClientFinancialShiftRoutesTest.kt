@@ -67,11 +67,65 @@ open class ClientFinancialShiftRoutesTest : FinancialShiftFixture() {
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "120"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "121"))
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, "122"))
+                assertEquals(1, migrateBookingRulesFixture(source, dialect, "123"))
                 assertEquals(0, migrateBookingRulesFixture(source, dialect))
                 assertEquals(
                     "1",
                     source.scalar("SELECT COUNT(*) FROM client_commands WHERE result_type='club_financial_shift'"),
                 )
+            }
+        }
+
+    @Test
+    fun `combined manager may operate but cannot close the shift until separately authorized`() =
+        database { source ->
+            withApp(source) {
+                val (club, other) = business(source)
+                val staff = "$C/clubs/$club/managers"
+                claim(invite(staff, RECIPIENT, "CLUB_MANAGER"), SECOND_MANAGER)
+                val manage = "client.club.finance.shift.manage"
+                val permission = "client.club.finance.shift.close"
+                val invite =
+                    buildJsonObject {
+                        put("action", "invite")
+                        put("role", "FLOOR_MANAGER")
+                        put("expectedVersion", ok(staff, SECOND_MANAGER).string("version"))
+                        put("recipientLabel", "Сотрудник")
+                        put("positionTitle", "Старший смены")
+                        put("managerActions", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(manage))))
+                    }
+                claim(ok(staff, SECOND_MANAGER, invite), THIRD_MANAGER)
+                source.seedFinanceNight(club)
+                val path = "$C/clubs/$club/finance/shifts"
+                val before = ok("$path/$NIGHT", THIRD_MANAGER)
+                val draft = ok(path, THIRD_MANAGER, draft(before, "10000"))
+                val closing = close(draft, "Расхождение проверено")
+                assertEquals(HttpStatusCode.NotFound, requestAs(path, THIRD_MANAGER, closing).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs("$C/clubs/$other/finance/shifts", THIRD_MANAGER).status)
+                val current = ok(staff, SECOND_MANAGER)
+                val assignment =
+                    current
+                        .getValue("assignments")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                val add =
+                    buildJsonObject {
+                        put("action", "access_set")
+                        put("expectedVersion", current.string("version"))
+                        put("expectedAssignmentVersion", assignment.string("version"))
+                        put("assignmentId", assignment.string("id"))
+                        put("confirmed", true)
+                        val enable =
+                            buildJsonObject {
+                                put("permission", permission)
+                                put("enabled", true)
+                            }
+                        put("changes", kotlinx.serialization.json.JsonArray(listOf(enable)))
+                    }
+                ok(staff, SECOND_MANAGER, add)
+                ok(path, THIRD_MANAGER, closing)
+                assertEquals("CLOSED", source.scalar("SELECT status FROM shift_reports WHERE club_id=$club"))
             }
         }
 

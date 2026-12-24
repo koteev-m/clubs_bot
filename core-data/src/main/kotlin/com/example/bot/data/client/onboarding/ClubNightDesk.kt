@@ -319,16 +319,11 @@ internal class ClubNightDesk(
             if (hasNewPayment) fail("validation_error")
             return null
         }
-        if (!session.hasClubGrant(client, clubId, READ_TABLE_MONEY)) fail("not_found")
-        val existing =
-            bookingId?.let {
-                state.ledger.operations(null, it).sumOf { row -> row.long("amount_minor") } > 0 ||
-                    state.ledger.capturedBookingPayments(it).isNotEmpty()
-            } == true
-        return if (existing) {
+        return if (bookingId != null && state.ledger.hasBookingPayment(bookingId)) {
             if (hasNewPayment) fail("version_conflict")
             null
         } else {
+            if (!session.hasClubGrant(client, clubId, READ_TABLE_MONEY)) fail("not_found")
             newPayment(client, state, bookingId, body)
         }
     }

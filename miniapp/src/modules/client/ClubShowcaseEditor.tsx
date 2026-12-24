@@ -22,6 +22,7 @@ interface Props {
   initialNightId?: string;
   initialNightDate?: string;
   canEditNights?: boolean;
+  postersOnly?: boolean;
   back: () => void;
   reportDirty?: (dirty: boolean) => void;
   reportPending?: (pending: boolean) => void;
@@ -34,6 +35,10 @@ export default function ClubShowcaseEditor(props: Props) {
 function ShowcaseWorkspace(props: Props) {
   const [picked, setPicked] = useState<{ id: string; date: string }>();
   const nightId = props.initialNightId ?? (props.canEditNights ? picked?.id : undefined);
+  if (props.postersOnly && !nightId) return <Shell title="Афиши вечеринок" back={props.back}>
+    <ShowcaseNightPicker clubId={props.clubId} credential={props.credential} disabled={false} expandedInitially
+      choose={(id, date) => setPicked({ id, date })} />
+  </Shell>;
   return <Editor key={nightId ?? 'club'} {...props} nightId={nightId} businessDate={props.initialNightDate ?? picked?.date}
     back={picked?.id === nightId && picked ? () => setPicked(undefined) : props.back}
     openNight={!nightId && props.canEditNights ? (id, date) => setPicked({ id, date }) : undefined} />;
@@ -391,13 +396,14 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   </Shell>;
 }
 
-function ShowcaseNightPicker({ credential, clubId, choose, disabled }: {
+function ShowcaseNightPicker({ credential, clubId, choose, disabled, expandedInitially = false }: {
+  expandedInitially?: boolean;
   credential: string;
   clubId: string;
   choose: (nightId: string, date: string) => void;
   disabled: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(expandedInitially);
   const upcoming = useRemote<CalendarView>(credential, expanded ? '/api/client/clubs/' + clubId + '/calendar' : null,
     undefined, { onSuccess(view) {
       if (!validCalendarView(view, clubId)) throw new OnboardingError(502, 'invalid_response');
@@ -405,9 +411,9 @@ function ShowcaseNightPicker({ credential, clubId, choose, disabled }: {
   const archive = useRemote<{ nights: { id: string; date: string; title?: string }[] }>(
     credential, expanded ? '/api/client/clubs/' + clubId + '/showcase/archive' : null,
   );
-  const nights = upcoming.data?.canWrite ? upcoming.data.nights
+  const nights = upcoming.data ? upcoming.data.nights
     .filter((night) => night.nightId && Date.parse(night.closesAt) > Date.now()) : undefined;
-  return <details className="po-card ob-card cse-section cse-night-picker"
+  return <details open={expanded} className="po-card ob-card cse-section cse-night-picker"
     onToggle={(event) => setExpanded(event.currentTarget.open)}>
     <summary><CalendarDays aria-hidden="true" size={18} /> Оформление ночей</summary>
     {upcoming.loading && <p role="status">Загружаем сформированные ночи…</p>}

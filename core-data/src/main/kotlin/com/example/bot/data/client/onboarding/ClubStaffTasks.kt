@@ -14,7 +14,10 @@ internal class ClubStaffTasks(
     internal val club: Long,
 ) {
     internal val sql get() = session.sql
-    internal val access = ClubTaskAuthority(session, club)
+    internal val access =
+        ClubTaskAuthority(session, club).also {
+            if (it.assignments.isEmpty()) fail("not_found")
+        }
     internal val now get() = session.now
     private val user get() = access.user
     private val photos by lazy { ClubTaskPhotos(this) }

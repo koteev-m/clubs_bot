@@ -14,7 +14,7 @@ internal fun OnboardingSession.floorOnly(
     clubId: Long,
 ): Boolean {
     val roles = managerRoleCodes(clientId, clubId)
-    return "FLOOR_MANAGER" in roles &&
+    return roles.any { it in managerKinds } &&
         !hasIndependentCalendarWrite(clientId, clubId) &&
         businessOwnerRef(clientId, clubId) == null
 }
