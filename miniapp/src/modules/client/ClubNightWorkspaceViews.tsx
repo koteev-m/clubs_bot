@@ -31,7 +31,8 @@ const metrics = [
 
 export type GuestMode = { open: () => void; disabled: boolean; tasks: React.ReactNode };
 
-export function WorkspaceHeader({ name, title, view, timezone, menu, clubs, chooseClub, manage, guestMode }: {
+export function WorkspaceHeader({ name, title, view, timezone, menu, clubs, chooseClub, manage, guestMode, employee }: {
+  employee?: boolean;
   name: string;
   title?: string;
   view?: Desk;
@@ -71,7 +72,7 @@ export function WorkspaceHeader({ name, title, view, timezone, menu, clubs, choo
             ? 'Недоступна' : view.future ? 'Запланирована' : view.historical ? 'Завершена' : 'Открыта'}</span>}
       </div>
       {manage && <div className={guestMode ? 'night-manager-actions' : undefined}>
-        <button type="button" className="ob-button club-management-entry" onClick={manage}>Управление клубом</button>
+        <button type="button" className="ob-button club-management-entry" onClick={manage}>{employee ? 'К разделам' : 'Управление клубом'}</button>
         {guestMode?.tasks}
       </div>}
       {expanded && (

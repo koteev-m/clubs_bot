@@ -86,6 +86,7 @@ type Props = {
   credential: string;
   profile: ClubProfile;
   initialTable?: { nightId: string; tableId: string };
+  entryTab?: WorkspaceTab;
   initialBooking?: { nightId: string; bookingId: string };
   reportDirty?: (dirty: boolean) => void;
   reportPending?: (pending: boolean) => void;
@@ -352,14 +353,16 @@ export default function ClubNightDesk(props: Props) {
 
 function NightDesk({
   credential, profile, reportDirty, reportPending, reportBack, openClub, openLayout, openCalendar, openManagement, guestMode,
-  menu = [], financialReport, workspaceMemory, initialTable, initialBooking,
+  menu = [], financialReport, workspaceMemory, initialTable, initialBooking, entryTab,
 }: Props) {
   const path = '/api/client/clubs/' + profile.id + '/operations';
   const scope = useClubRequestScope();
-  const savedLocation = workspaceMemory?.get(profile.id);
+  const location = workspaceMemory?.get(profile.id);
+  const savedLocation = entryTab ? undefined : location;
   const [selectedNight, setSelectedNight] = useState(() => {
     if (initialTable) return initialTable.nightId;
     if (initialBooking) return initialBooking.nightId;
+    if (entryTab && location) return location.nights[entryTab] ?? '';
     const query = new URLSearchParams(window.location.search);
     const night = query.get('night');
     return query.get('screen') === 'club' && query.get('resource') === profile.id &&
@@ -380,7 +383,7 @@ function NightDesk({
   const [bookingDraft, setBookingDraft] = useState<BookingDraft>();
   const [findingTable, setFindingTable] = useState<'seat' | 'booking'>();
   const pickerOrigin = useRef<WorkspaceTab>('shift');
-  const [tab, setTab] = useState<WorkspaceTab>(initialBooking ? 'bookings' : initialTable ? 'tables' : savedLocation?.tab ?? 'shift');
+  const [tab, setTab] = useState<WorkspaceTab>(initialBooking ? 'bookings' : initialTable ? 'tables' : entryTab ?? savedLocation?.tab ?? 'shift');
   const [statusFilter, setStatusFilter] = useState<TableStatus | undefined>(savedLocation?.status);
   const [tableId, setTableId] = useState(initialTable?.tableId ?? savedLocation?.tableId);
   const [tableMap, setTableMap] = useState(savedLocation?.tableMap ?? false);
@@ -389,7 +392,7 @@ function NightDesk({
   const [formVisible, setFormVisible] = useState(true);
   const [bookingSearch, setBookingSearch] = useState(savedLocation?.search ?? '');
   const [bookingFilter, setBookingFilter] = useState(savedLocation?.filter ?? '');
-  const nightChoices = useRef<Partial<Record<WorkspaceTab, string>>>({ ...savedLocation?.nights });
+  const nightChoices = useRef<Partial<Record<WorkspaceTab, string>>>({ ...location?.nights });
   const content = useRef<HTMLDivElement>(null);
   const context = useRemote<{ clients: ClientSummary[] }>(credential, openClub ? '/api/client/context' : null);
   const clubs = context.data?.clients.flatMap((client) => client.clubs ?? []) ?? [];
@@ -837,7 +840,7 @@ function NightDesk({
         chooseTab(pickerOrigin.current);
         return true;
       }
-      if (tab !== 'shift') {
+      if (!entryTab && tab !== 'shift') {
         setTab('shift');
         if (!dirty) setSelectedNight('');
         return true;
@@ -845,7 +848,7 @@ function NightDesk({
       return false;
     });
     return () => reportBack?.();
-  }, [reportBack, blocking, formVisible, draft, bookingDraft, bookingId, tableId, tab, dirty, findingTable, chooseTab]);
+  }, [reportBack, entryTab, blocking, formVisible, draft, bookingDraft, bookingId, tableId, tab, dirty, findingTable, chooseTab]);
 
   function returnToTables(kind: 'seat' | 'booking' = 'seat') {
     if (dirty) return;
@@ -980,7 +983,7 @@ function NightDesk({
   return (
     <section className={'night-desk night-workspace' + (compactBooking ? ' night-workspace-booking' : '')} aria-label="Рабочая ночь">
       {!compactBooking && <WorkspaceHeader guestMode={guestMode} name={profile.name} title={profile.positionTitle} view={view} timezone={profile.timezone}
-        menu={[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} />}
+        menu={[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} employee={Boolean(entryTab)} />}
       <div className="night-work-content" ref={content}>
       <RemoteState {...remote} />
       {remote.revalidating && (

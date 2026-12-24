@@ -1,11 +1,18 @@
 package com.example.bot.routes
 
+import com.example.bot.data.client.ClientAudience
+import com.example.bot.data.client.ClientWorkSessions
 import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
+import com.example.bot.data.client.onboarding.OnboardingActor
+import com.example.bot.data.client.onboarding.OnboardingFailure
 import com.example.bot.data.privacy.PhoneCipher
+import com.example.bot.plugins.TrustedBotConnection
+import com.example.bot.plugins.installClientContextAuth
 import com.example.bot.plugins.installJsonErrorPages
 import com.example.bot.webapp.TEST_BOT_TOKEN
+import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
@@ -29,6 +36,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -266,6 +274,76 @@ open class GuestInvitationRoutesTest : ClubNightDeskFixture() {
                     source.scalar("SELECT COUNT(*) FROM guest_personal_invitation_audit WHERE action='admit'"),
                 )
                 assertFalse(ok(routes.guest, GUEST).invitations().any { "qr" in it })
+            }
+        }
+
+    @Test
+    fun `promoter reads discard a work session revoked after resolving the caller`() =
+        database { source ->
+            val fixture = prepare(source)
+            withApp(source) {
+                val user = THIRD_MANAGER
+                claim(invite("$C/clubs/${fixture.club}/managers", SECOND_MANAGER, "PROMOTER"), user)
+                val sessions = ClientWorkSessions(source)
+                val at = Instant.now()
+                val proof = UUID.randomUUID().toString()
+                val cookie = checkNotNull(sessions.open(user, proof, at))
+                val session = checkNotNull(sessions.use(cookie, user, active = false))
+                val actor = OnboardingActor(user, "platform", workSession = session)
+                val invitations = GuestInvitationRepository(source, GuestProgramAuthority(source, Clock.systemUTC()))
+                val club = fixture.club.toLong()
+                assertEquals("true", invitations.staff(actor, club, null, promoterOnly = true).string("canIssue"))
+                sessions.end(cookie, user, proof, at)
+                val failure =
+                    assertFailsWith<OnboardingFailure> {
+                        invitations.staff(actor, club, null, promoterOnly = true)
+                    }
+                assertEquals("unauthorized", failure.code)
+            }
+        }
+
+    @Test
+    fun `working session accepts only the personal invitation selector with fresh club authority`() =
+        database { source ->
+            val fixture = prepare(source)
+            withApp(source) {
+                claim(invite("$C/clubs/${fixture.club}/managers", SECOND_MANAGER, "PROMOTER"), THIRD_MANAGER)
+            }
+            withInvites(source, fixture, sessions = true) { routes ->
+                val staff = routes.staff
+                val scope = "?scope=promoter"
+                val personal = staff + scope
+                val user = THIRD_MANAGER
+                assertEquals(HttpStatusCode.Unauthorized, client.get(personal).status)
+                assertEquals(HttpStatusCode.Unauthorized, requestAs("$personal&initData=invalid", user).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs(personal, SECOND_MANAGER).status)
+                val foreign = staff.substringBeforeLast('/') + "/${fixture.other}$scope"
+                assertEquals(HttpStatusCode.NotFound, requestAs(foreign, user).status)
+                val invalid =
+                    listOf(
+                        "$personal&scope=promoter",
+                        "$personal&other=1",
+                        "$staff?scope=club",
+                        "$staff/entrance$scope",
+                        "$C/context$scope",
+                    )
+                for (path in invalid) assertEquals(HttpStatusCode.BadRequest, requestAs(path, user).status)
+                val manager = create(staff, SECOND_MANAGER)
+                val issued = create(personal, user)
+                val view = ok(personal, user)
+                assertEquals("false", view.string("canDeliver"))
+                assertEquals("false", view.string("canAdmit"))
+                assertEquals(issued.card().string("id"), view.invitations().single().string("id"))
+                assertEquals(1, ok("$staff/search$scope", user, obj("query" to "Анна")).invitations().size)
+                val other = "$staff/${manager.card().string("id")}"
+                assertEquals(HttpStatusCode.NotFound, requestAs("$other/revoke$scope", user, obj()).status)
+                assertEquals(HttpStatusCode.NotFound, requestAs("$other/reissue$scope", user, obj()).status)
+                val mine = "$staff/${issued.card().string("id")}"
+                assertEquals(HttpStatusCode.BadRequest, requestAs("$mine/admit$scope", user, obj()).status)
+                val replacement = ok("$mine/reissue$scope", user, obj())
+                assertTrue(issued.link() != replacement.link())
+                val replacementId = replacement.card().string("id")
+                assertEquals("REVOKED", ok("$staff/$replacementId/revoke$scope", user, obj()).string("status"))
             }
         }
 
@@ -529,12 +607,19 @@ open class GuestInvitationRoutesTest : ClubNightDeskFixture() {
         source: DataSource,
         fixture: Fixture,
         delivery: GuestInvitationTelegramDelivery? = null,
+        sessions: Boolean = false,
         block: suspend ApplicationTestBuilder.(Routes) -> Unit,
     ) = testApplication {
         application {
             install(ContentNegotiation) { json() }
             installJsonErrorPages()
             val clock = Clock.systemUTC()
+            if (sessions) {
+                installClientContextAuth(
+                    TrustedBotConnection("platform", ClientAudience.Platform) { TEST_BOT_TOKEN },
+                    workSessions = ClientWorkSessions(source, clock),
+                )
+            }
             val authority = GuestProgramAuthority(source, clock)
             val cabinet =
                 GuestCabinetRepository(

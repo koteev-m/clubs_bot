@@ -146,10 +146,22 @@ private val identityKey = AttributeKey<VerifiedClientIdentity>("client.verified.
 private const val INIT_DATA_HEADER = "X-Telegram-Init-Data"
 private const val INIT_DATA_ALIAS = "X-Telegram-InitData"
 private val invitationStaffPathSegments = listOf("api", "guest-cabinet-invitations", "staff", "clubs")
+private val promoterInvitations = Regex("/api/guest-cabinet-invitations/staff/clubs/[1-9][0-9]{0,18}")
+private val promoterInvitationCommand =
+    Regex(promoterInvitations.pattern + "/(?:search|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/(?:revoke|reissue))")
 private val staffMusicPrefix = listOf("api", "guest-club-music")
 private val staffMusicQuery = Regex("(?:before|revision|v)=[1-9][0-9]{0,18}")
 private val clientPathSegments = listOf("api", "client")
 private val platformOnboardingPathSegments = listOf("api", "platform", "onboarding")
+
+private fun ApplicationCall.isPromoterInvitationRequest(): Boolean {
+    val path = request.path()
+    return when (request.httpMethod) {
+        HttpMethod.Get -> promoterInvitations.matches(path)
+        HttpMethod.Post -> promoterInvitations.matches(path) || promoterInvitationCommand.matches(path)
+        else -> false
+    }
+}
 
 private fun ApplicationCall.isStaffMusicPath(): Boolean {
     if (!matchesPathPrefix(staffMusicPrefix)) return false
@@ -196,7 +208,13 @@ internal fun Application.installClientContextAuth(
             return@intercept
         }
         val query = call.request.queryString()
-        val authQuery = if (musicStaff && staffMusicQuery.matches(query)) "" else query
+        // Only classify the exact selector for authentication. Routing must still see it to restrict the issuer.
+        val authQuery =
+            when {
+                musicStaff && staffMusicQuery.matches(query) -> ""
+                sessionStaffPath && query == "scope=promoter" && call.isPromoterInvitationRequest() -> ""
+                else -> query
+            }
         val targetHeader = TargetInitDataCredentials.header(headers, authQuery) != null
         val identity =
             try {

@@ -26,7 +26,8 @@ import {
   ClubRequestScopeProvider,
   createClubRequestScope,
 } from './clubRequestScope';
-import ClubManagement from './ClubManagement';
+import ClubManagement, { clubGuestLink, GuestLink } from './ClubManagement';
+import { availablePage, employeeGroups, EmployeeWorkspace, type EmployeePage } from './EmployeeWorkspace';
 import ClubShowcaseEditor from './ClubShowcaseEditor';
 import ClubPhotoReports from './ClubPhotoReports';
 import TableDepositSettings from './TableDepositSettings';
@@ -430,6 +431,9 @@ function Cabinet({
   const [asGuest, setAsGuest] = useState(false);
   useLayoutEffect(() => asGuest ? pauseWorkingActivity() : undefined, [asGuest]);
   const [noticeSettingsOpen, setNoticeSettingsOpen] = useState(false);
+  const [fromLink, setFromLink] = useState(Boolean(initialTable || initialBooking));
+  const [employeePage, setEmployeePage] = useState<EmployeePage | undefined>(() =>
+    initialBooking || initialTable ? { kind: 'desk', tab: initialBooking ? 'bookings' : 'tables' } : undefined);
   const [staffTasksOpen, setStaffTasksOpen] = useState(Boolean(initialTask));
   const [promoterOpen, setPromoterOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
@@ -498,6 +502,8 @@ function Cabinet({
   const clubManager = businessRole === 'CLUB_MANAGER';
   const directionSource = businessRole === 'ENTRANCE_MANAGER' || businessRole === 'FINANCE_MANAGER';
   const floorManager = businessRole === 'FLOOR_MANAGER' || (directionSource && profile?.managerProfile === true);
+  const staffHome = (mode === 'overview' || mode === 'choice' || mode === 'management' || mode === 'settings') &&
+    (floorManager || businessRole === 'PROMOTER' || (directionSource && profile?.promoterAssigned === true));
   const limitedStaff = directionSource && !floorManager;
   const permits = (permission: string) => profile?.permissions.includes('client.club.operations.' + permission);
   const floorSettings = profile?.permissions.some((permission) => [
@@ -565,13 +571,54 @@ function Cabinet({
     canManageMusic || photoReportsAccess || canSendNews || canEditBrand || canEditPosters || hasGuestProgram;
   const promoterEntry = profile?.promoterAssigned && (mode === 'overview' || mode === 'choice');
   const entranceEntry = ((limitedStaff && businessRole === 'ENTRANCE_MANAGER') || profile?.entranceAssigned) &&
-    (mode === 'overview' || mode === 'choice');
+    (staffHome || mode === 'overview' || mode === 'choice');
   const managesFinanceShift = profile?.permissions.includes('client.club.finance.shift.manage');
   const openFinanceShift = () => { if (canLeave()) setFinanceShiftOpen(true); };
   const openPromoter = () => { if (canLeave()) setPromoterOpen(true); };
   const openEntrance = () => { if (canLeave()) setEntranceOpen(true); };
   const canConfigureNotices = Boolean(profile?.staffNoticeCategories?.length);
   const openNoticeSettings = () => { if (canLeave()) setNoticeSettingsOpen(true); };
+  const guestLink = profile && floorManager && managementEntry ? clubGuestLink(profile) : undefined;
+  const channelAccess = Boolean(channels.data?.allowed && !channels.error && !channels.stale);
+  const groups = profile && staffHome ? employeeGroups(profile, {
+    brand: Boolean(canEditBrand), posters: Boolean(canEditPosters), photos: photoReportsAccess,
+    releases: canManageReleases, playlists: canManagePlaylists, news: canSendNews,
+    channels: channelAccess, bot: canOpenBot, guestLink,
+  }) : [];
+  const page = availablePage(groups, employeePage);
+  useLayoutEffect(() => {
+    if (profile && employeePage && !page) {
+      setEmployeePage(undefined);
+      setFromLink(false);
+    }
+  }, [profile, employeePage, page]);
+  const closePage = () => {
+    if (fromLink) {
+      (leaveClub ?? back)();
+      return;
+    }
+    setEmployeePage(undefined);
+    revalidateProfile();
+  };
+  const leaveHome = () => { if (canLeave()) (leaveClub ?? back)(); };
+  const logout = () => {
+    if (canLeave() && window.confirm('Завершить рабочую сессию?')) {
+      void endWorkingSession(credential).catch(() => window.alert('Не удалось завершить сессию. Повторите попытку.'));
+    }
+  };
+  // A later grant must never reopen a previous editor or its draft.
+  useLayoutEffect(() => {
+    if (!profile || !staffHome) return;
+    if (!canConfigureNotices) setNoticeSettingsOpen(false);
+    if (typeof profile.staffTaskPendingCount !== 'number') setStaffTasksOpen(false);
+    if (!profile.canViewSupport) setSupportOpen(false);
+    if (!entranceEntry) setEntranceOpen(false);
+    if (!managesFinanceShift) setFinanceShiftOpen(false);
+    if (!photoReportsAccess) setPhotoReportsOpen(false);
+    if (!canSendNews) setNewsOpen(false);
+    if (!channels.loading && !channels.data?.allowed) setChannelOpen(false);
+  }, [profile, staffHome, canConfigureNotices, entranceEntry, managesFinanceShift, photoReportsAccess, canSendNews,
+    channels.loading, channels.data?.allowed]);
   if (profile && noticeSettingsOpen && canConfigureNotices) {
     return <Shell title="Рабочие уведомления" subtitle={profile.name} backDisabled={pending}
       back={() => { if (canLeave()) setNoticeSettingsOpen(false); }}>
@@ -601,34 +648,35 @@ function Cabinet({
   }
   if (profile && typeof profile.staffTaskPendingCount === 'number' && staffTasksOpen) {
     return <StaffTasks initialTask={initialTask} key={id + ':' + credential} credential={credential} club={id} name={profile.name}
-      leave={() => { setStaffTasksOpen(false); revalidateProfile(); }} reportPending={trackPending} reportDirty={trackDirty} />;
+      leave={initialTask ? () => back() : () => { setStaffTasksOpen(false); revalidateProfile(); }} reportPending={trackPending} reportDirty={trackDirty} />;
   }
-  if (profile?.canViewSupport && supportOpen && floorManager && !permits('read')) {
+  if (profile?.canViewSupport && supportOpen && staffHome) {
     return <section lang="ru" className="night-desk">
       <SupportShell credential={credential} clubId={profile.id} onExit={() => setSupportOpen(false)} />
     </section>;
   }
   if (profile && entranceEntry && (entranceOpen ||
-      (limitedStaff && businessRole === 'ENTRANCE_MANAGER' && !promoterOpen && !financeShiftOpen))) {
+      (!staffHome && limitedStaff && businessRole === 'ENTRANCE_MANAGER' && !promoterOpen && !financeShiftOpen))) {
     return <EntranceCabinet key={id} credential={credential} profile={profile}
       leave={entranceOpen ? () => setEntranceOpen(false) : leaveClub ?? back}
       backLabel={entranceOpen ? 'Назад к клубу' : 'Другие кабинеты'}
       reportPending={trackPending}
-      otherWorkspaces={<>
+      otherWorkspaces={!staffHome && <>
         {taskEntry}{noticeEntry}
         {!entranceOpen && promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
         {!entranceOpen && managesFinanceShift && <button className="ob-button" type="button" onClick={openFinanceShift}>Финансовая смена</button>}
       </>} />;
   }
-  if (profile && (businessRole === 'PROMOTER' || (promoterEntry && promoterOpen))) {
+  if (profile && (page?.kind === 'promoter' || (promoterEntry && promoterOpen))) {
     return <PromoterCabinet key={id + ':' + profile.permissions.includes(PROMOTER_BOOKING_PERMISSION)} credential={credential} profile={profile}
-      leave={promoterOpen ? () => setPromoterOpen(false) : leaveClub ?? back}
+      initialSection={page?.kind === 'promoter' ? page.section : undefined}
+      leave={page?.kind === 'promoter' ? closePage : promoterOpen ? () => setPromoterOpen(false) : leaveClub ?? back}
       backLabel={promoterOpen ? 'Назад к клубу' : undefined}
       staffTasks={<>{taskEntry}{noticeEntry}</>}
       reportPending={trackPending} reportDirty={trackDirty} />;
   }
-  if (profile && (mode === 'overview' || mode === 'choice') && managesFinanceShift &&
-      ((limitedStaff && businessRole === 'FINANCE_MANAGER') || financeShiftOpen || (!floorManager && !permits('read')))) {
+  if (profile && (staffHome || mode === 'overview' || mode === 'choice') && managesFinanceShift &&
+      (financeShiftOpen || (!staffHome && ((limitedStaff && businessRole === 'FINANCE_MANAGER') || (!floorManager && !permits('read')))))) {
     const leaveFinanceShift = () => {
       if (!canLeave()) return;
       if (financeShiftOpen) setFinanceShiftOpen(false);
@@ -637,10 +685,10 @@ function Cabinet({
     const backLabel = financeShiftOpen ? 'Назад к клубу' : 'Другие кабинеты';
     return <Shell compact title="Финансовая смена" backDisabled={pending}
       back={leaveFinanceShift} backLabel={backLabel}>
-      {taskEntry}{noticeEntry}
+      {!staffHome && <>{taskEntry}{noticeEntry}
       {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
       {entranceEntry && !entranceOpen &&
-        <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}
+        <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}</>}
       <FinanceShiftWorkspace key={id} credential={credential} clubId={id} clubName={profile.name}
         canClose={!profile.managerProfile || profile.permissions.includes('client.club.finance.shift.close')}
         back={leaveFinanceShift} backLabel={backLabel} backDisabled={pending}
@@ -652,9 +700,51 @@ function Cabinet({
       <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions} />
     </Shell>;
   }
-  if (profile && (mode === 'overview' || mode === 'choice') && permits('read')) {
+  if (staffHome || mode === 'settings' || mode === 'management' || mode === 'table-conditions') {
+    if (profile && (musicOpen || page?.kind === 'music' || page?.kind === 'playlists') && canManageMusic) return <ClubMusicWorkspace key={id} credential={credential}
+      direct={page?.kind === 'music' || page?.kind === 'playlists' ? page.kind : undefined}
+      clubId={id} name={profile.name} backDisabled={pending} reportPending={trackPending}
+      canManageReleases={canManageReleases} canPreparePlaylists={canPreparePlaylists}
+      canPublishPlaylists={canPublishPlaylists} canLeave={canLeave} reportDirty={trackDirty}
+      canAnnounce={newsTopics.includes('MUSIC') && programPermissions.includes('music.publish')}
+      back={() => { if (canLeave()) { if (staffHome) closePage(); else setMusicOpen(false); } }} />;
+    if (newsOpen && canSendNews) return <ClubNewsComposer key={id + newsTopics.join()} credential={credential} club={id} topics={newsTopics}
+      back={() => setNewsOpen(false)} reportPending={trackPending} />;
+    if (photoReportsOpen && photoReportsAccess) return <ClubPhotoReports key={id} canPrepare={canPrepareReports} canPublish={canPublishReports}
+      credential={credential} clubId={id} back={() => setPhotoReportsOpen(false)} reportDirty={trackDirty} reportPending={trackPending} />;
+    if ((showcaseOpen || page?.kind === 'showcase' || page?.kind === 'posters') && (canEditBrand || canEditPosters)) return <ClubShowcaseEditor
+      credential={credential} clubId={id}
+      canEditNights={page?.kind !== 'showcase' && canEditPosters} postersOnly={page?.kind === 'posters' || !canEditBrand}
+      back={staffHome ? closePage : () => setShowcaseOpen(false)} reportDirty={trackDirty} reportPending={trackPending} />;
+  }
+  if (profile && staffHome && page?.kind !== 'desk') {
+    if (page?.kind === 'guest') return <Shell title={page.section === 'visits' ? 'История входа' :
+      page.section === 'loyalty' ? 'Лояльность' : 'Приглашения клуба'} subtitle={profile.name} back={closePage}>
+      <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions} only={page.section} />
+    </Shell>;
+    if (page?.kind === 'link' && guestLink) return <Shell title="Гостевая ссылка" subtitle={profile.name} back={closePage}>
+      <GuestLink key={guestLink} link={guestLink} busy={pending} />
+    </Shell>;
+    const local = {
+      tasks: () => setStaffTasksOpen(true), notices: openNoticeSettings, channels: openChannels,
+      bot: openBot, entrance: openEntrance, shift: openFinanceShift, support: () => setSupportOpen(true),
+      photos: () => setPhotoReportsOpen(true), news: () => setNewsOpen(true),
+    };
+    return <Shell compact minimal title={profile.name} back={leaveHome} backDisabled={pending}>
+      <RemoteState {...remote} />
+      <EmployeeWorkspace profile={profile} groups={groups} back={leaveHome} logout={logout}
+        disabled={pending || remote.loading || remote.stale || Boolean(remote.error)}
+        open={destination => {
+          if (!canLeave()) return;
+          if (destination.kind === 'route') open(destination.route);
+          else if (destination.kind === 'local') local[destination.action]();
+          else setEmployeePage(destination);
+        }} />
+    </Shell>;
+  }
+  if (profile && (staffHome || mode === 'overview' || mode === 'choice') && permits('read')) {
     const switchable = clubManager && profile.guestPublished === true;
-    const menu = [
+    const menu = staffHome ? [] : [
       ...(channels.data?.allowed ? [{ label: 'Публикации в каналах', run: openChannels }] : []),
       ...(canConfigureNotices ? [{ label: 'Рабочие уведомления', run: openNoticeSettings }] : []),
       ...(entranceEntry ? [{ label: 'Кабинет входа', run: openEntrance }] : []),
@@ -663,23 +753,22 @@ function Cabinet({
       ...(!managementEntry && permits('team.manage') ? [{ label: 'Команда клуба', run: () => safeOpen('managers') }] : []),
       ...(!managementEntry && permits('analytics.read') ? [{ label: 'Операционные показатели', run: () => safeOpen('operational-reports') }] : []),
       ...(hasGuestProgram ? [{ label: 'Гостевая программа', run: () => { if (canLeave()) setGuestProgramOpen(true); } }] : []),
-      { label: 'Завершить рабочую сессию', run: () => {
-        if (canLeave() && window.confirm('Завершить рабочую сессию?')) {
-          void endWorkingSession(credential).catch(() => window.alert('Не удалось завершить сессию. Повторите попытку.'));
-        }
-      } },
+      { label: 'Завершить рабочую сессию', run: logout },
       { label: 'Другие кабинеты', run: () => { if (canLeave()) (leaveClub ?? back)(); } },
     ];
     return (
       <Shell compact title={profile.name} backDisabled={pending} back={() => {
-        if (!deskBack.current?.() && canLeave()) (leaveClub ?? back)();
+        if (!deskBack.current?.() && canLeave()) { if (staffHome) closePage(); else (leaveClub ?? back)(); }
       }}>
         <RemoteState {...remote} />
-        {!switchable && taskEntry}
-        <ClubNightDesk credential={credential} profile={profile} initialTable={initialTable} initialBooking={initialBooking} reportDirty={trackDirty}
+        {!staffHome && !switchable && taskEntry}
+        <ClubNightDesk credential={credential} profile={profile} reportDirty={trackDirty}
+          entryTab={page?.kind === 'desk' ? page.tab : undefined}
+          initialTable={!staffHome || fromLink ? initialTable : undefined}
+          initialBooking={!staffHome || fromLink ? initialBooking : undefined}
           reportPending={trackPending} reportBack={(handler) => { deskBack.current = handler; }}
           openClub={openClub ? (clubId) => { if (canLeave()) openClub(clubId); } : undefined}
-          openManagement={managementEntry ? () => safeOpen('management') : undefined}
+          openManagement={staffHome ? () => { if (canLeave()) closePage(); } : managementEntry ? () => safeOpen('management') : undefined}
           openLayout={profile.permissions.includes('client.club.layout.write') ? callbacks.openLayout : undefined}
           openCalendar={profile.permissions.some((permission) =>
             permission === 'client.club.calendar.write' || permission === 'client.club.night.create')
@@ -696,20 +785,6 @@ function Cabinet({
     );
   }
   if (mode === 'settings' || mode === 'management' || mode === 'table-conditions') {
-    if (profile && musicOpen && canManageMusic) return <ClubMusicWorkspace key={id} credential={credential}
-      clubId={id} name={profile.name} backDisabled={pending} reportPending={trackPending}
-      canManageReleases={canManageReleases} canPreparePlaylists={canPreparePlaylists}
-      canPublishPlaylists={canPublishPlaylists} canLeave={canLeave} reportDirty={trackDirty}
-      canAnnounce={newsTopics.includes('MUSIC') && programPermissions.includes('music.publish')}
-      back={() => { if (canLeave()) setMusicOpen(false); }} />;
-    if (newsOpen && canSendNews) return <ClubNewsComposer key={id + newsTopics.join()} credential={credential} club={id} topics={newsTopics}
-      back={() => setNewsOpen(false)} reportPending={trackPending} />;
-    if (photoReportsOpen && photoReportsAccess) return <ClubPhotoReports key={id} canPrepare={canPrepareReports} canPublish={canPublishReports}
-      credential={credential} clubId={id} back={() => setPhotoReportsOpen(false)} reportDirty={trackDirty} reportPending={trackPending} />;
-    if (showcaseOpen && (canEditBrand || canEditPosters)) return <ClubShowcaseEditor
-      credential={credential} clubId={id}
-      canEditNights={canEditPosters} postersOnly={!canEditBrand}
-      back={() => setShowcaseOpen(false)} reportDirty={trackDirty} reportPending={trackPending} />;
     const close = () => { if (canLeave()) back(profile?.clientId); };
     const backgroundRefresh = profile && remote.stale && !remote.error;
     return <Shell title={profile?.name ?? 'Кабинет клуба'} minimal={Boolean(profile)} compact

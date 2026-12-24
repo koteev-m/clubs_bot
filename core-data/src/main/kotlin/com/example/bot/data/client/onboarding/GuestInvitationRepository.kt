@@ -168,6 +168,7 @@ class GuestInvitationRepository(
         if (promoterOnly) {
             if (!sql.guestProgramPresent) fail("not_found")
             OnboardingSession(sql, actor, user, null, clock).promoterAssignment(client, club)
+            sql.requireWorkingIdentity(actor, now)
             return GuestInvitationStaff(user, issue = true, manage = false, deliver = false, admit = false)
         }
         return GuestInvitationStaff(

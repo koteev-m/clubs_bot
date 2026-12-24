@@ -1,10 +1,13 @@
 package com.example.bot.data.client.onboarding
 
 import com.example.bot.data.client.assignments.ASSIGN_CLUB_MANAGER
+import com.example.bot.data.client.assignments.PROMOTER_BOOKING
+import com.example.bot.data.client.assignments.PROMOTER_GUEST_LISTS
 import com.example.bot.data.client.assignments.PlatformMembershipSourceRevocation
 import com.example.bot.data.client.assignments.READ_REPORTS
 import com.example.bot.data.client.assignments.REVOKE_CLUB_MANAGER
 import com.example.bot.data.client.assignments.targetManagerProfilePermissions
+import com.example.bot.data.client.assignments.targetManagerTuple
 import com.example.bot.data.security.Role
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -88,6 +91,12 @@ internal fun OnboardingSession.profilePermissions(
         }
     return buildList {
         addAll(granted)
+        // Only TARGET permissions come from live, assignment-bound delegations. Never project flat legacy grants.
+        val hasPromoterGrants = PROMOTER_BOOKING in effective || PROMOTER_GUEST_LISTS in effective
+        if (hasPromoterGrants && targetManagerTuple(clientId, clubId)) {
+            if (PROMOTER_BOOKING in effective) add(PROMOTER_BOOKING)
+            if (PROMOTER_GUEST_LISTS in effective) add(PROMOTER_GUEST_LISTS)
+        }
         if (hasFinancialShiftAssignment(clientId, clubId)) add(MANAGE_FINANCIAL_SHIFT)
         if (sql.managerProfilesPresent && hasFinancialShiftAssignment(clientId, clubId, CLOSE_FINANCIAL_SHIFT)) {
             add(CLOSE_FINANCIAL_SHIFT)
