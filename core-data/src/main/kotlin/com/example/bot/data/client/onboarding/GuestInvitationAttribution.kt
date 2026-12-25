@@ -29,6 +29,17 @@ internal class GuestInvitationAttribution(
         promoter: Long?,
         entry: Long? = null,
     ) {
+        if (sql.promoPresent) {
+            sql.update(
+                "UPDATE promoter_guest_registration_links SET closed_at=?,active_list_id=NULL " +
+                    "WHERE recipient_id=? AND closed_at IS NULL AND list_id IN " +
+                    "(SELECT list_id FROM promo_sources WHERE club_id=? AND night_id=?)",
+                scope.now,
+                user,
+                scope.club,
+                night,
+            )
+        }
         sql.update(
             "INSERT INTO guest_invitation_attributions(club_id,night_id,user_id,invitation_id,promoter_id,entry_id) " +
                 "VALUES (?,?,?,?,?,?)",
@@ -58,3 +69,19 @@ internal fun OnboardingSql.registrationAttributionPresent(): Boolean =
         "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
             "AND LOWER(TABLE_NAME)='guest_invitation_attributions'",
     ) != null
+
+internal fun OnboardingSql.reserved(
+    club: Long,
+    night: Long,
+    user: Long,
+    now: java.time.Instant,
+): DbRow? =
+    row(
+        "SELECT s.team_id FROM promo_sources s JOIN promoter_guest_registration_links r ON " +
+            "r.active_list_id=s.list_id " +
+            "WHERE s.club_id=? AND s.night_id=? AND r.recipient_id=? AND r.reserved_until>?",
+        club,
+        night,
+        user,
+        now,
+    )

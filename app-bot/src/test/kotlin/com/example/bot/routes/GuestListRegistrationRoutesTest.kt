@@ -23,7 +23,7 @@ open class GuestListRegistrationRoutesTest : GuestListRegistrationFixture() {
     @Test
     fun `open is read only and first registration wins without altering a self booking`() =
         database { source ->
-            val fixture = prepare(source, currentNight = true)
+            val fixture = existingClub(source, currentNight = true)
             withGuestApp(source, fixture, guestTime = Instant.now().plusSeconds(90)) {
                 val first = establish(fixture, A, "First")
                 val second = establish(fixture, B, "Second")
@@ -115,7 +115,7 @@ open class GuestListRegistrationRoutesTest : GuestListRegistrationFixture() {
     @Test
     fun `entrance converges manual and QR arrivals and promoter sees the selected records`() =
         database { source ->
-            val fixture = prepare(source, currentNight = true)
+            val fixture = existingClub(source, currentNight = true)
             withGuestApp(source, fixture, guestTime = Instant.now().plusSeconds(90)) {
                 val list = establish(fixture, A, "First list")
                 val roster = "$C/clubs/${fixture.club}/managers"
@@ -177,8 +177,8 @@ open class GuestListRegistrationRoutesTest : GuestListRegistrationFixture() {
     @Test
     fun `closing or revoking prevents new entries and different nights and clubs are independent`() =
         database { source ->
-            val fixture = prepare(source)
-            val sameNightOtherClub = prepare(source, customer = OTHER_OWNER, eventId = 8811)
+            val fixture = existingClub(source)
+            val sameNightOtherClub = existingClub(source, customer = OTHER_OWNER, eventId = 8811)
             val additionalNight = addNight(source, fixture)
             val clubs = setOf(fixture.club.toLong(), sameNightOtherClub.club.toLong())
             withGuestApp(

@@ -29,6 +29,7 @@ export default defineConfig({
     'staff-notices.spec.ts',
     'staff-tasks.spec.ts',
     'channel-posts.spec.ts',
+    'promo-collections.spec.ts',
     'manager-access.spec.ts',
     'managed-bot.spec.ts',
     'managed-bot-pilot.spec.ts',

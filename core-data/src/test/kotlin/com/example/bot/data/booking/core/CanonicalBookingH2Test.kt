@@ -78,6 +78,7 @@ internal class CanonicalBookingH2Test {
             assertEquals(1, flyway(source, "121").migrate().migrationsExecuted)
             assertEquals(1, flyway(source, "122").migrate().migrationsExecuted)
             assertEquals(1, flyway(source, "123").migrate().migrationsExecuted)
+            assertEquals(1, flyway(source, "124").migrate().migrationsExecuted)
             assertEquals("0", source.count("guest_booking_notices"))
             assertEquals("0", source.count("guest_music_favourites"))
             assertEquals(0, flyway(source).migrate().migrationsExecuted)

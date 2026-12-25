@@ -254,6 +254,7 @@ type Intent = {
     | 'revoke_legacy_assignment';
 };
 
+import { PromoEditor } from './PromoPanel';
 export default function ClubManagers({
   inviting,
   receiptId,
@@ -661,6 +662,8 @@ export default function ClubManagers({
               </section>}
               {currentStaff && <section className="po-card ob-card ob-team-detail" aria-label="Карточка сотрудника">
                 <StaffIdentity key={currentStaff.id} item={currentStaff} club={view.name} />
+                {currentManager?.role==='FLOOR_MANAGER' && !intent && currentManager.canRevoke &&
+                  <PromoEditor key={currentManager.id} credential={credential} club={id} assignment={currentManager.id}/>}
                 {currentManager && !intent && (<>
                     {currentManager.accessOptions?.length && !view.managerOptions ? <ManagerAccess key={currentManager.id + ':' + view.version}
                       options={currentManager.accessOptions} label={code => accessNames[code]} disabled={blocked}

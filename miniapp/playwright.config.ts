@@ -25,6 +25,7 @@ export default defineConfig({
     'financial-shift.spec.ts',
     'managed-bot.spec.ts',
     'channel-posts.spec.ts',
+    'promo-collections.spec.ts',
   ],
   outputDir: join(
     tmpdir(),

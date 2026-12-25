@@ -22,6 +22,13 @@ import javax.sql.DataSource
 internal class OnboardingSql(
     val connection: Connection,
 ) {
+    val promoPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='promo_calendar'",
+        ) != null
+    }
+
     val staffNoticesPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +

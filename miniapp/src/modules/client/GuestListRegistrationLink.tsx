@@ -58,7 +58,7 @@ export function GuestListRegistrationLink({ credential, path, editable, onPendin
       </div>
     </>}
     {link && !link.id && editable && <>
-      <label className="ob-field"><span>Условия приглашения</span>
+      <label className="ob-field"><span>Условия входа</span>
         <textarea value={conditions} maxLength={1000} onChange={(event) => setConditions(event.target.value)} />
       </label>
       <button type="button" className="ob-button po-primary" disabled={command.blocked}

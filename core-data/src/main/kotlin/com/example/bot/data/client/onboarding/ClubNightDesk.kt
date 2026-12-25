@@ -48,6 +48,23 @@ internal class ClubNightDesk(
         if (!sql.lockBookingAdmission(clubId)) fail("not_found")
         val club = session.calendarClub(clubId, lock = true)
         val id = body.id("nightId")
+        val member =
+            if (promoter) {
+                val chosen = body.string("member")?.let { body.id("member") }
+                if (chosen == null &&
+                    !session.canBookAsPromoter(session.promoterAssignment(client, clubId))
+                ) {
+                    fail("not_found")
+                }
+                if (chosen != null &&
+                    session.bookingOptions(client, clubId, id).none { it.long("member_id") == chosen }
+                ) {
+                    fail("not_found")
+                }
+                chosen
+            } else {
+                null
+            }
         val correcting = action in ClubSeatingCorrections.actions
         val current = selectedNight(client, id)
         val historical = if (correcting && current == null) readableNight(client, id) else null
@@ -85,9 +102,16 @@ internal class ClubNightDesk(
                 "seat" -> seat(client, state, table, body)
                 "release" -> release(state, table, body)
                 "top_up" -> topUp(client, state, table, body)
-                PROMOTER_CREATE_BOOKING -> state.bookings.createForPromoter(table, body)
+                PROMOTER_CREATE_BOOKING -> state.bookings.createForPromoter(table, JsonObject(body - "member"))
                 else -> ClubDeskReservations(state).apply(action, table, body)
             }
+        if (member != null) {
+            sql.update(
+                "INSERT INTO promo_booking_sources(booking_id,member_id) VALUES (?,?)",
+                checkNotNull(result.bookingId),
+                member,
+            )
+        }
         return saveReceipt(client, night.id, table.physicalId, action, result)
     }
 
@@ -133,6 +157,7 @@ internal class ClubNightDesk(
         if (authorize(action) != client) fail("not_found")
         if (action == PROMOTER_CREATE_BOOKING) {
             val bookingId = row["booking_id"]?.let(UUID::fromString) ?: fail("not_found")
+            if (sql.promoPresent) session.requireBookingSource(client, clubId, row.long("night_id"), bookingId)
             if (sql.row(
                     "SELECT id FROM bookings WHERE club_id=? AND id=? " +
                         "AND booking_channel='PROMOTER' AND promoter_user_id=?",

@@ -586,6 +586,7 @@ internal open class ManagedBotProvisioningHandoverTest : ManagedBotProvisioningF
         assertEquals(1, migrateBookingRulesFixture(source, dialect, "121"))
         assertEquals(1, migrateBookingRulesFixture(source, dialect, "122"))
         assertEquals(1, migrateBookingRulesFixture(source, dialect, "123"))
+        assertEquals(1, migrateBookingRulesFixture(source, dialect, "124"))
         assertEquals(0, migrateBookingRulesFixture(source, dialect))
         assertEquals(before, snapshot())
         val endpoint = old.epoch(1)
@@ -801,6 +802,7 @@ internal open class ManagedBotProvisioningHandoverTest : ManagedBotProvisioningF
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "121"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "122"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "123"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "124"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             assertEquals(
                 "1",

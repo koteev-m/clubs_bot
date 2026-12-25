@@ -22,6 +22,7 @@ export interface CalendarView extends Rules {
   canWrite: boolean;
   canMaterialize?: boolean;
   canManageDeposits?: boolean;
+  promoDesk?: boolean;
   nights: CalendarNight[];
   cancelledNights?: CalendarNight[];
   invalidDates: string[];
@@ -650,6 +651,7 @@ export function validCalendarView(view: CalendarView, clubId: string) {
     typeof view.version !== 'string' ||
     !/^[0-9]+$/.test(view.version) ||
     typeof view.canWrite !== 'boolean' ||
+    (view.promoDesk !== undefined && typeof view.promoDesk !== 'boolean') ||
     (view.canMaterialize !== undefined && typeof view.canMaterialize !== 'boolean') ||
     typeof view.timezone !== 'string'
   )

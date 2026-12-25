@@ -20,6 +20,33 @@ import kotlin.test.assertTrue
 
 class ChannelTelegramGatewayTest {
     @Test
+    fun prepareRegistrationDoesNotSendAndOnlyEnablesUserChoice() =
+        testApplication {
+            var requests = 0
+            val link = "https://t.me/ExampleBot?startapp=gc_42_s_example"
+            externalServices {
+                hosts(ENDPOINT) {
+                    routing {
+                        post("/savePreparedInlineMessage") {
+                            requests++
+                            val body = call.receiveText()
+                            assertTrue(body.contains("\"user_id\":901"))
+                            assertTrue(body.contains("\"allow_group_chats\":true"))
+                            assertTrue(body.contains("\"allow_user_chats\":true"))
+                            assertTrue(body.contains("\"text\":\"Записаться\""))
+                            assertTrue(body.contains(link))
+                            assertTrue(!body.contains("chat_id") && !body.contains("gc-invite:"))
+                            call.respondText("""{"ok":true,"result":{"id":"prepared"}}""")
+                        }
+                    }
+                }
+            }
+            val gateway = ChannelTelegramGateway(client, ENDPOINT, 900)
+            assertEquals("prepared", gateway.prepareRegistration(901, "Вечеринка", link))
+            assertEquals(1, requests)
+        }
+
+    @Test
     fun `private selection requests channel and live checks reject group bot without posting and wrong admin`() =
         testApplication {
             var picker = ""

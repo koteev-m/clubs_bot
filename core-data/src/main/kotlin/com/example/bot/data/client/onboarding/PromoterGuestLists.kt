@@ -77,7 +77,7 @@ internal class PromoterGuestLists(
             put("timezone", session.calendarClub(clubId)["timezone"])
             val own =
                 sql.rows(
-                    "$LIST_QUERY ORDER BY n.start_at DESC, l.id DESC LIMIT 100",
+                    "$LIST_QUERY$personalOnly ORDER BY n.start_at DESC, l.id DESC LIMIT 100",
                     client,
                     clubId,
                     actor,
@@ -109,6 +109,7 @@ internal class PromoterGuestLists(
         if (title.any(Char::isISOControl)) fail("validation_error")
         val night = upcomingNights(client).singleOrNull { it.long("id") == id } ?: fail("not_found")
         sql.workingNightDeadline = night.instant("end_at")
+        sql.collectionDeadline(clubId, id, session.now)
         return sql.insert(
             "INSERT INTO guest_lists(club_id,event_id,canonical_night_id,owner_type,owner_user_id," +
                 "promoter_id,title,canonical_title,capacity,status,created_at,updated_at) " +
@@ -137,7 +138,7 @@ internal class PromoterGuestLists(
         sql.workingNightDeadline = current.instant("end_at")
         val id = current.long("id")
         when (action) {
-            "add" -> add(id, body)
+            "add" -> add(id, body, sql.collectionDeadline(clubId, current.long("canonical_night_id"), session.now))
             "rename_entry", "remove_entry" -> changeEntry(current, body, action)
             else -> fail("validation_error")
         }
@@ -151,6 +152,7 @@ internal class PromoterGuestLists(
     private fun add(
         id: Long,
         body: JsonObject,
+        window: CollectionWindow?,
     ) {
         body.only(EDIT_FIELDS + listOf("names", "allowDuplicates"))
         val names = (body["names"] as? JsonArray)?.takeIf { it.size in 1..BATCH_SIZE } ?: fail("validation_error")
@@ -168,15 +170,25 @@ internal class PromoterGuestLists(
         if (existing.size + entries.size > LIST_CAPACITY) fail("guest_list_full")
         requireDuplicateConfirmation(existing, entries, body)
         entries.forEach { name ->
-            sql.update(
-                "INSERT INTO guest_list_entries(guest_list_id,display_name,full_name,status,created_at,updated_at) " +
-                    "VALUES (?,?,?,'ADDED',?,?)",
-                id,
-                name,
-                name,
-                session.now,
-                session.now,
-            )
+            val entry =
+                sql.insert(
+                    "INSERT INTO " +
+                        "guest_list_entries(guest_list_id,display_name,full_name,status,created_at,updated_at) " +
+                        "VALUES (?,?,?,'ADDED',?,?)",
+                    id,
+                    name,
+                    name,
+                    session.now,
+                    session.now,
+                )
+            if (window != null) {
+                sql.update(
+                    "UPDATE guest_list_entries SET promo_until=?,promo_conditions=? WHERE id=?",
+                    window.until,
+                    window.conditions,
+                    entry,
+                )
+            }
         }
     }
 
@@ -194,6 +206,7 @@ internal class PromoterGuestLists(
                 ?: fail("not_found")
         if (!isUnconfirmed(entry, mark(id, list.long("event_id")))) fail("invalid_transition")
         if (rename) {
+            sql.collectionDeadline(clubId, list.long("canonical_night_id"), session.now)
             val name = promoterGuestName(body.string("name").orEmpty())
             val others =
                 sql.rows(
@@ -225,12 +238,15 @@ internal class PromoterGuestLists(
         }
     }
 
+    private val personalOnly get() =
+        if (sql.promoPresent) " AND NOT EXISTS (SELECT 1 FROM promo_sources s WHERE s.list_id=l.id)" else ""
+
     private fun list(
         client: Long,
         id: Long,
         lock: Boolean = false,
     ): DbRow {
-        val row = sql.row("$LIST_QUERY AND l.id=?", client, clubId, actor, id) ?: fail("not_found")
+        val row = sql.row("$LIST_QUERY$personalOnly AND l.id=?", client, clubId, actor, id) ?: fail("not_found")
         if (lock) sql.row("SELECT id FROM guest_lists WHERE id=? FOR UPDATE", id) ?: fail("not_found")
         return row
     }
@@ -246,6 +262,12 @@ internal class PromoterGuestLists(
             put("date", list["business_date"])
             put("version", list["canonical_version"])
             put("editable", editable(list))
+            if (sql.promoPresent && editable(list)) {
+                val settings = PromoDates(sql, clubId).current(list.long("canonical_night_id"))
+                put("collecting", settings.enabled && session.now < settings.cutoff)
+                put("cutoff", settings.cutoff.toString())
+                put("until", settings.until.toString())
+            }
         }
 
     private fun detail(list: DbRow): JsonObject {

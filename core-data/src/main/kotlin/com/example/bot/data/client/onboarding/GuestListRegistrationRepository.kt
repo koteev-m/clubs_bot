@@ -20,7 +20,62 @@ class GuestListRegistrationRepository(
     private val source: DataSource,
     private val clock: Clock,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val configuredOwnerId: Long? = null,
 ) {
+    suspend fun promo(
+        actor: OnboardingActor,
+        club: Long,
+        selected: Long?,
+        command: UUID?,
+        change: JsonObject?,
+        token: (UUID) -> String,
+    ): JsonObject =
+        transaction(club) { scope ->
+            if (!scope.sql.promoPresent || actor.connectionKey != "platform") fail("not_found")
+            actor.requireFreshManagerIdentity(scope.now)
+            val sensitive =
+                change?.string("action") in setOf("editor", "batch", "connect", "replace", "sales", "disconnect")
+            if (sensitive) actor.requireFreshTelegramAuthorization(scope.now)
+            if (actor.telegramUserId == configuredOwnerId) fail("not_found")
+            val action = change?.string("action")
+            val user =
+                if (action ==
+                    "join"
+                ) {
+                    scope.provision(actor)
+                } else {
+                    scope.sql.user(actor.telegramUserId)?.long("id")
+                }
+            if (user == null && action != "resolve") fail("not_found")
+            val session = OnboardingSession(scope.sql, actor, user, configuredOwnerId, clock)
+            val desk = PromoDesk(session, scope, token)
+            val result =
+                if (change == null) {
+                    PromoView(desk).view(selected)
+                } else if (action == "resolve") {
+                    val row =
+                        PromoTeams(
+                            desk,
+                        ).pending(change.text("code", PROMO_CODE_LENGTH, true), includeActive = true)
+                    buildJsonObject {
+                        put("team", row["label"])
+                        put("club", scope.clubName)
+                        put("lead", row["leader_id"] == null)
+                        put("joined", row["user_id"] != null)
+                    }
+                } else if (action == "prepare") {
+                    PromoSources(desk).result(change.id("list")).also {
+                        if (it.string("linkId") != change.string("linkId")) fail("version_conflict")
+                    }
+                } else {
+                    desk.mutate(change, command ?: fail("validation_error"))
+                }
+            scope.sql.requireWorkingIdentity(actor, scope.now, lock = change != null, afterLock = clock::instant)
+            if (sensitive) actor.requireFreshTelegramAuthorization(scope.now)
+            scope.sql.invitationDeadline?.let { if (scope.now >= it) fail("invalid_transition") }
+            result
+        }
+
     suspend fun staff(
         actor: OnboardingActor,
         club: Long,
@@ -34,6 +89,7 @@ class GuestListRegistrationRepository(
             val actorId = sql.user(actor.telegramUserId)?.long("id") ?: fail("not_found")
             val session = OnboardingSession(sql, actor, actorId, null, clock)
             val list = scope.list(listId)
+            if (sql.promoSource(listId) != null) fail("not_found")
             if (list.long("owner_user_id") != actorId || !scope.creatorCanRegister(actor, actorId)) fail("not_found")
             session.requireBusinessIdentity()
             val current = scope.active(listId)
@@ -73,10 +129,12 @@ class GuestListRegistrationRepository(
         transaction(club) { scope ->
             val link = scope.link(token)
             val list = scope.list(link.long("list_id"))
-            scope.requireOpen(actor, link, list)
             val user = scope.sql.user(actor.telegramUserId)?.long("id") ?: fail("not_found")
             val nightId = list.long("canonical_night_id")
             val previous = GuestInvitationAttribution(scope).winner(nightId, user)
+            scope.recipient(link, user)
+            val source = scope.sql.promoSource(list.long("id"))
+            if (previous == null) scope.requireOpen(actor, link, list)
             val guestSession = OnboardingSession(scope.sql, actor, user, null, clock)
             val clubRow = scope.sql.row("SELECT timezone FROM clubs WHERE id=?", club) ?: fail("not_found")
             val cabinet = GuestCabinetSession(guestSession, club, clubRow)
@@ -90,13 +148,44 @@ class GuestListRegistrationRepository(
                 put("night", cabinet.showcaseNight(cabinet.night(nightId)))
                 put(
                     "promoter",
-                    promoter?.get("display_name")?.takeIf(String::isNotBlank)
+                    source?.takeIf { it.active("shared") }?.get("label")
+                        ?: promoter?.get("display_name")?.takeIf(String::isNotBlank)
                         ?: "Промоутер клуба",
                 )
-                put("conditions", link["conditions"])
+                if (previous == null) {
+                    put("conditions", link["conditions"])
+                } else {
+                    val views = GuestInvitationViews(scope)
+                    val original = views.byId(previous)
+                    put("conditions", original["conditions"])
+                    put("status", views.state(original))
+                }
                 put("registered", previous != null)
+                if (scope.sql.promoPresent && previous == null) {
+                    val settings = scope.terms(nightId, source)
+                    put(
+                        "cutoff",
+                        (link["reserved_until"]?.let { link.instant("reserved_until") } ?: settings.cutoff).toString(),
+                    )
+                    put("until", scope.entryDeadline(link, settings).toString())
+                    put("addressed", link["recipient_id"] != null)
+                    put("full", scope.full(source, link, nightId, user))
+                }
             }
         }
+
+    /** A reservation by this account in this team will be consumed by its first confirmation. */
+    private fun GuestInvitationScope.full(
+        source: DbRow?,
+        link: DbRow,
+        night: Long,
+        user: Long,
+    ): Boolean {
+        if (source == null || link["recipient_id"] != null) return false
+        val team = source.long("team_id")
+        val held = sql.reserved(club, night, user, now)?.long("team_id") == team
+        return !held && sql.promoUsed(club, night, team, now) >= source.long("quota")
+    }
 
     suspend fun confirm(
         actor: OnboardingActor,
@@ -109,6 +198,7 @@ class GuestListRegistrationRepository(
             val list = scope.list(link.long("list_id"))
             val nightId = list.long("canonical_night_id")
             val user = scope.sql.user(actor.telegramUserId)?.long("id") ?: fail("not_found")
+            scope.recipient(link, user)
             val attribution = GuestInvitationAttribution(scope)
             val existing = attribution.winner(nightId, user)
             if (existing != null) {
@@ -117,9 +207,34 @@ class GuestListRegistrationRepository(
             scope.requireOpen(actor, link, list)
             val name = promoterGuestName(rawName)
             if (name.split(' ').count { word -> word.any(Char::isLetter) } < 2) fail("validation_error")
+            val source = scope.sql.promoSource(list.long("id"))
+            if (scope.full(source, link, nightId, user)) fail("guest_list_full")
+            val until =
+                if (scope.sql.promoPresent) {
+                    val window = scope.terms(nightId, source)
+                    scope.sql.workingNightDeadline = minOf(window.cutoff, scope.entryDeadline(link, window))
+                    scope.entryDeadline(link, window)
+                } else {
+                    null
+                }
+            if (link["reserved_until"] != null) {
+                scope.sql.workingNightDeadline =
+                    minOf(link.instant("reserved_until"), checkNotNull(scope.sql.workingNightDeadline))
+                scope.sql.update(
+                    "UPDATE promoter_guest_registration_links SET active_list_id=NULL,closed_at=? WHERE id=?",
+                    scope.now,
+                    UUID.fromString(link["id"]),
+                )
+            }
             val entry = scope.addGuest(list, name, actor.telegramUserId)
-            val body = GuestInvitationIssue(nightId, name, link["conditions"].orEmpty(), null, null, false)
-            GuestInvitationOperations(scope, actor).issueForRegistration(list.long("owner_user_id"), user, body, entry)
+            val body = GuestInvitationIssue(nightId, name, link["conditions"].orEmpty(), until, null, false)
+            GuestInvitationOperations(scope, actor).issueForRegistration(
+                list.long("owner_user_id"),
+                user,
+                body,
+                entry,
+                source?.active("shared") == true,
+            )
         }
 
     private fun GuestInvitationScope.open(
@@ -144,6 +259,7 @@ class GuestListRegistrationRepository(
             return current
         }
         requireNight(list)
+        sql.collectionDeadline(club, list.long("canonical_night_id"), now)
         val link =
             current ?: run {
                 val linkId = UUID.randomUUID()
@@ -186,13 +302,49 @@ class GuestListRegistrationRepository(
         return null
     }
 
+    private fun GuestInvitationScope.recipient(
+        link: DbRow,
+        user: Long,
+    ) {
+        if (link["recipient_id"] != null && link.long("recipient_id") != user) fail("not_found")
+    }
+
+    private fun GuestInvitationScope.terms(
+        id: Long,
+        source: DbRow?,
+    ): CollectionWindow {
+        val dates = PromoDates(sql, club)
+        return if (source == null) dates.current(id) else dates.forTeam(id, source.long("team_id"))
+    }
+
+    private fun GuestInvitationScope.entryDeadline(
+        link: DbRow,
+        window: CollectionWindow,
+    ) = link["individual_until"]?.let { minOf(window.until, link.instant("individual_until")) } ?: window.until
+
     private fun GuestInvitationScope.requireOpen(
         actor: OnboardingActor,
         link: DbRow,
         list: DbRow,
     ) {
-        if (link["closed_at"] != null || !creatorCanRegister(actor, list.long("owner_user_id"))) fail("not_found")
+        if (link["closed_at"] != null) fail("not_found")
+        val source = sql.promoSource(list.long("id"))
+        if (source == null) {
+            if (!creatorCanRegister(actor, list.long("owner_user_id"))) fail("not_found")
+        } else {
+            sql.requireSourceOpen(source)
+        }
         requireNight(list)
+        if (sql.promoPresent) {
+            val settings = terms(list.long("canonical_night_id"), source)
+            if (!settings.enabled ||
+                now >= settings.cutoff ||
+                now >= entryDeadline(link, settings)
+            ) {
+                fail("invalid_transition")
+            }
+            if (link["reserved_until"] != null && now >= link.instant("reserved_until")) fail("invalid_transition")
+        }
     }
 
     private fun GuestInvitationScope.requireNight(list: DbRow) {
@@ -292,6 +444,7 @@ class GuestListRegistrationRepository(
                             )?.get("name") ?: fail("not_found")
                     val result = block(GuestInvitationScope(sql, club, client, name, clock))
                     currentCoroutineContext().ensureActive()
+                    sql.workingNightDeadline?.let { if (clock.instant() >= it) fail("invalid_transition") }
                     connection.commit()
                     result
                 } finally {

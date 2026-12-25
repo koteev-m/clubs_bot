@@ -29,6 +29,7 @@ open class PromoterGuestListsRoutesTest : ClientManagerRoutesFixture() {
             val clock = DeskClock()
             withApp(source, clock) {
                 val (club, other) = business(source)
+                seedPreviousCalendar(source, club)
                 val root = "$C/clubs/$club"
                 val roster = "$root/managers"
                 val path = "$root/promoter/guest-lists"

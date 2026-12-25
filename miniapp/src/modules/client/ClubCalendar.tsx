@@ -1,3 +1,5 @@
+import { PromoPanel, ScheduleLine } from './PromoPanel';
+import { type Desk, promoPath } from './promo';
 import TableDepositSettings from './TableDepositSettings';
 import ClubShowcaseEditor from './ClubShowcaseEditor';
 import { RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -101,12 +103,15 @@ function ConflictInterval({
 }
 
 function CalendarPreview({
+  promo, lists,
   view,
   heading,
   edit,
   deposit,
   showcase,
 }: {
+  lists: (id: string) => void;
+  promo?: Desk;
   view: CalendarView;
   heading: RefObject<HTMLHeadingElement>;
   edit: (date: string) => void;
@@ -145,6 +150,12 @@ function CalendarPreview({
                 ? 'Сформирована и сохранена'
                 : 'Правило сохранено · ночь ещё не сформирована'}
             </span>
+            {night.nightId && promo?.edit && promo.nights.some((n) => n.id === night.nightId) && (
+              <ScheduleLine
+                night={promo.nights.find((n) => n.id === night.nightId)}
+                open={() => lists(night.nightId!)}
+              />
+            )}
             <details>
               <summary>Посмотреть ночь {dateLabel(night.businessDate)}</summary>
               <p className="po-muted">
@@ -221,6 +232,7 @@ function ClubCalendarSession({
   reportDirty,
   reportPending,
 }: Props) {
+  const [collection, setCollection] = useState<string>();
   const [depositNight, setDepositNight] = useState<string>();
   const [showcaseNight, setShowcaseNight] = useState<string>();
   const path = '/api/client/clubs/' + id + '/calendar';
@@ -354,6 +366,10 @@ function ClubCalendarSession({
   const view =
     authorityLost(remote.error) || !authority.current ? undefined : latest;
   const checking = remote.loading || remote.revalidating || Boolean(remote.error);
+  const desk = useRemote<Desk>(
+    credential,
+    !collection && !remote.error && view && remote.data?.promoDesk === true ? promoPath(id) : null,
+  );
   const writeUnavailable = writeDenied && view?.canWrite;
   const stale = Boolean(
     base && view && calendarSnapshotKey(base) !== calendarSnapshotKey(view),
@@ -586,6 +602,8 @@ function ClubCalendarSession({
     setOverlapConsent('');
   };
 
+  if (collection) return <PromoPanel credential={credential} club={id} night={collection==='home'?undefined:collection}
+    initial={collection==='home'?'home':'date'} back={()=>setCollection(undefined)}/>;
   if (depositNight) return <TableDepositSettings credential={credential} club={id} initialNight={depositNight}
     back={() => setDepositNight(undefined)} />;
   if (showcaseNight && view?.canWrite) return <ClubShowcaseEditor
@@ -690,7 +708,8 @@ function ClubCalendarSession({
             aria-labelledby={tabsId + '-tab-upcoming'}
             hidden={area !== 'upcoming'}
           >
-            <CalendarPreview
+            {desk.data?.edit && !blocked && <ScheduleLine label="Списки и команды" open={()=>setCollection('home')}/>}
+            <CalendarPreview promo={!blocked ? desk.data : undefined} lists={setCollection}
               view={view}
               heading={previewHeading}
               deposit={(night) => { if (!command.blocked && leave()) setDepositNight(night); }}

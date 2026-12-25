@@ -1,3 +1,4 @@
+import { PromoLaunch } from '../modules/client/PromoPanel';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import GuestShell from '../modules/guest/pages/GuestShell';
 import EntryConsole from '../modules/entry/pages/EntryConsole';
@@ -161,6 +162,8 @@ export default function App() {
   if (workingMode === 'platform-owner' || (entry === 'protected' && workingMode !== 'guest')) {
     return <PlatformOwnerAccess onGuest={openGuest} />;
   }
+  const teamStart = /^pm_([1-9][0-9]*)_([0-9a-f]{32})$/.exec(start ?? search.get('tgWebAppStartParam') ?? search.get('startapp') ?? '');
+  if (teamStart && initData) return <PromoLaunch key={teamStart[0]} credential={initData} club={teamStart[1]} code={teamStart[2]}/>;
   if (staffLaunch) {
     return <ClientAccess key={staffLaunch} initialToken={null} initialStaffNotice={staffLaunch}
       onStaffNoticeClosed={() => {

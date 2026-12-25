@@ -42,7 +42,7 @@ import kotlin.test.assertTrue
 
 open class ClubStaffTasksRoutesTest : GuestCabinetRoutesFixture() {
     @Test
-    fun `populated V109 upgrades in order to V123 without issuing rights and repeats empty`() =
+    fun `populated V109 upgrades in order to V124 without issuing rights and repeats empty`() =
         databaseAt("109") { source ->
             val dialect =
                 if (source.connection.use { it.metaData.databaseProductName } ==
@@ -56,7 +56,7 @@ open class ClubStaffTasksRoutesTest : GuestCabinetRoutesFixture() {
             withApp(source) { club = staff(source).first }
             seedPlaylistRelease(source, club)
             val before = migrationCounts(source)
-            for (version in (110..123).map(Int::toString)) {
+            for (version in (110..124).map(Int::toString)) {
                 assertEquals(1, migrateBookingRulesFixture(source, dialect, version))
                 assertEquals(
                     version,
