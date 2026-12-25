@@ -1,3 +1,5 @@
+import { PromoPanel, PromoTeaser, ScheduleLine } from './PromoPanel';
+import { type Desk, promoPath } from './promo';
 import { Network, Store, Megaphone } from 'lucide-react';
 import { PromoterCabinet, PROMOTER_BOOKING_PERMISSION } from './PromoterCabinet';
 import { EntranceCabinet } from './EntranceCabinet';
@@ -580,6 +582,20 @@ function Cabinet({
   const openNoticeSettings = () => { if (canLeave()) setNoticeSettingsOpen(true); };
   const guestLink = profile && floorManager && managementEntry ? clubGuestLink(profile) : undefined;
   const channelAccess = Boolean(channels.data?.allowed && !channels.error && !channels.stale);
+  const [promoPage, setPromoPage] = useState<'home'|'invitations'|'guest-lists'>();
+  const [promoNight, setPromoNight] = useState<string>();
+  const ownLists = profile?.permissions.includes('client.club.promoter.guest_lists');
+  const personalInvite = profile?.promoterAssigned && profile.guestProgramPermissions?.includes('invitations.issue');
+  const promoSectionLost = (promoPage === 'guest-lists' && !ownLists) ||
+    (promoPage === 'invitations' && !personalInvite);
+  const promoSync = useRemote<Desk>(credential, profile?.promoDesk && (staffHome || mode === "overview" || mode === "choice") && !promoPage ? promoPath(id) : null);
+  const promoBack = useRef(0);
+  const openPromo = (night?: string) => {
+    if (!canLeave()) return;
+    promoBack.current = window.scrollY;
+    setPromoNight(night);
+    setPromoPage('home');
+  };
   const groups = profile && staffHome ? employeeGroups(profile, {
     brand: Boolean(canEditBrand), posters: Boolean(canEditPosters), photos: photoReportsAccess,
     releases: canManageReleases, playlists: canManagePlaylists, news: canSendNews,
@@ -587,11 +603,17 @@ function Cabinet({
   }) : [];
   const page = availablePage(groups, employeePage);
   useLayoutEffect(() => {
+    if (profile && !profile.promoDesk) {
+      setPromoPage(undefined);
+      setPromoNight(undefined);
+    } else if (profile && promoSectionLost) {
+      setPromoPage('home');
+    }
     if (profile && employeePage && !page) {
       setEmployeePage(undefined);
       setFromLink(false);
     }
-  }, [profile, employeePage, page]);
+  }, [profile, employeePage, page, promoSectionLost]);
   const closePage = () => {
     if (fromLink) {
       (leaveClub ?? back)();
@@ -654,6 +676,14 @@ function Cabinet({
     return <section lang="ru" className="night-desk">
       <SupportShell credential={credential} clubId={profile.id} onExit={() => setSupportOpen(false)} />
     </section>;
+  }
+  if (profile?.promoDesk && promoPage) {
+    if (promoPage !== 'home' && !promoSectionLost) return <PromoterCabinet key={promoPage} initialSection={promoPage}
+      credential={credential} profile={profile} leave={()=>setPromoPage('home')} reportPending={trackPending} reportDirty={trackDirty} />;
+    return <PromoPanel key={id} club={id} credential={credential} night={promoNight} remember={setPromoNight}
+      ownLists={ownLists ? ()=>setPromoPage('guest-lists') : undefined}
+      personalInvite={personalInvite ? ()=>setPromoPage('invitations') : undefined}
+      back={()=>{ setPromoPage(undefined); revalidateProfile(); requestAnimationFrame(()=>window.scrollTo(0,promoBack.current)); }} />;
   }
   if (profile && entranceEntry && (entranceOpen ||
       (!staffHome && limitedStaff && businessRole === 'ENTRANCE_MANAGER' && !promoterOpen && !financeShiftOpen))) {
@@ -728,13 +758,17 @@ function Cabinet({
       <GuestLink key={guestLink} link={guestLink} busy={pending} />
     </Shell>;
     const local = {
+      promo: () => openPromo(),
       tasks: () => setStaffTasksOpen(true), notices: openNoticeSettings, channels: openChannels,
       bot: openBot, entrance: openEntrance, shift: openFinanceShift, support: () => setSupportOpen(true),
       photos: () => setPhotoReportsOpen(true), news: () => setNewsOpen(true),
     };
     return <Shell compact minimal title={profile.name} back={leaveHome} backDisabled={pending}>
       <RemoteState {...remote} />
-      <EmployeeWorkspace profile={profile} groups={groups} back={leaveHome} logout={logout}
+      <EmployeeWorkspace profile={profile} groups={groups}
+        feature={profile.promoDesk && (promoSync.data?.focus && !promoSync.error ?
+          <PromoTeaser data={promoSync.data} id={promoNight} select={setPromoNight} enter={openPromo} /> :
+          <button className="ob-button" disabled={promoSync.loading} onClick={()=>openPromo()}>Приглашения и списки</button>)} back={leaveHome} logout={logout}
         disabled={pending || remote.loading || remote.stale || Boolean(remote.error)}
         open={destination => {
           if (!canLeave()) return;
@@ -747,6 +781,7 @@ function Cabinet({
   if (profile && (staffHome || mode === 'overview' || mode === 'choice') && permits('read')) {
     const switchable = clubManager && profile.guestPublished === true;
     const menu = staffHome ? [] : [
+      ...(profile.promoDesk && !promoSync.data?.focus ? [{label:'Гостевые списки и команды',run:()=>openPromo()}] : []),
       ...(channels.data?.allowed ? [{ label: 'Публикации в каналах', run: openChannels }] : []),
       ...(canConfigureNotices ? [{ label: 'Рабочие уведомления', run: openNoticeSettings }] : []),
       ...(entranceEntry ? [{ label: 'Кабинет входа', run: openEntrance }] : []),
@@ -764,6 +799,8 @@ function Cabinet({
       }}>
         <RemoteState {...remote} />
         {!staffHome && !switchable && taskEntry}
+        {!staffHome && promoSync.data?.focus && !promoSync.error &&
+          <ScheduleLine night={promoSync.data.focus} open={()=>openPromo(promoSync.data?.focus?.id)} />}
         <ClubNightDesk credential={credential} profile={profile} reportDirty={trackDirty}
           entryTab={page?.kind === 'desk' ? page.tab : undefined}
           initialTable={!staffHome || fromLink ? initialTable : undefined}

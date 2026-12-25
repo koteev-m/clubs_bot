@@ -168,6 +168,40 @@ internal class ChannelTelegramGateway(
         }
     }
 
+    // Preparation is scoped to the authenticated sender. Telegram alone chooses the destination.
+    suspend fun prepareRegistration(
+        sender: Long,
+        text: String,
+        url: String,
+    ): String? {
+        val button =
+            buildJsonObject {
+                put("text", "Записаться")
+                put("url", url)
+            }
+        val article =
+            buildJsonObject {
+                put("type", "article")
+                put(
+                    "id",
+                    java.util.UUID
+                        .randomUUID()
+                        .toString(),
+                )
+                put("title", "Приглашение на вечеринку")
+                put("input_message_content", buildJsonObject { put("message_text", text) })
+                put("reply_markup", buildJsonObject { put("inline_keyboard", rows(button)) })
+            }
+        val fields =
+            buildJsonObject {
+                put("user_id", sender)
+                put("result", article)
+                put("allow_user_chats", true)
+                put("allow_group_chats", true)
+            }
+        return call("savePreparedInlineMessage", fields)?.result?.field("id")?.takeIf { it.isNotBlank() }
+    }
+
     private data class Reply(
         val result: JsonObject?,
         val rejected: Boolean,

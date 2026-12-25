@@ -144,6 +144,7 @@ internal class ClubCalendarOperations(
             put("version", club["calendar_version"])
             val canWrite = session.hasClubGrant(clientId, clubId, WRITE_CALENDAR)
             put("canWrite", canWrite)
+            if (session.promoAvailable(clientId, clubId)) put("promoDesk", true)
             put("canManageDeposits", sql.depositRulesPresent && session.hasClubGrant(clientId, clubId, WRITE_LAYOUT))
             put(
                 "canMaterialize",

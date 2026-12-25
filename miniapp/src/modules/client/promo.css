@@ -1,0 +1,357 @@
+.pc,
+.pc fieldset,
+.pc-card,
+.pc-card form,
+.pc-line,
+.pc-night {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.pc,
+.pc-access {
+  --pc-edge: color-mix(in srgb, var(--ob-text) 12%, transparent);
+}
+.pc {
+  color: var(--ob-text);
+  margin-bottom: 16px;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+.pc fieldset {
+  border: 0;
+  padding: 0;
+}
+.pc fieldset:disabled {
+  opacity: 0.65;
+}
+.pc-card,
+.pc-night,
+.pc-access {
+  border: 1px solid var(--pc-edge);
+  border-radius: 20px;
+  background: var(--po-card);
+  padding: 17px;
+}
+.pc-night {
+  margin: 4px 0;
+  background: linear-gradient(130deg, color-mix(in srgb, var(--po-accent) 12%, var(--po-card)), var(--po-card));
+  position: relative;
+  gap: 9px;
+}
+.pc h2 {
+  font-size: 1.28rem;
+  font-weight: 700;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+.pc p,
+.pc small,
+.pc h3 {
+  margin: 0;
+}
+.pc small,
+.pc-access small,
+.pc-time {
+  display: block;
+  color: var(--po-muted);
+  font-weight: 450;
+  font-size: 0.89rem;
+  line-height: 1.4;
+}
+.pc-time,
+.pc button,
+.pc-access,
+.pc a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.pc label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.95rem;
+  font-weight: 550;
+}
+.pc button,
+.pc input,
+.pc select,
+.pc textarea,
+.pc a,
+.pc-access {
+  font: inherit;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  min-height: 46px;
+  border: 1px solid var(--pc-edge);
+  border-radius: 14px;
+  padding: 11px 12px;
+  background: var(--ob-soft);
+  color: var(--ob-text);
+  box-sizing: border-box;
+}
+.pc input,
+.pc textarea,
+.pc select {
+  font-size: 16px;
+}
+.pc button,
+.pc-access,
+.pc a {
+  justify-content: center;
+  text-align: center;
+  cursor: pointer;
+  line-height: 1.22;
+  font-weight: 600;
+}
+.pc button svg,
+.pc-access svg,
+.pc a svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+}
+.pc button.pc-main,
+.pc button[aria-pressed='true'] {
+  background: var(--po-accent);
+  color: var(--po-bg);
+  border-color: transparent;
+}
+.pc button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pc .pc-access,
+.pc-access {
+  justify-content: flex-start;
+  text-align: left;
+  margin: 4px 0;
+}
+.pc-access span {
+  flex: 1;
+}
+.pc label.pc-check {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+}
+.pc input[type='checkbox'] {
+  width: 21px;
+  height: 21px;
+  min-height: 0;
+  flex: none;
+  accent-color: var(--po-accent);
+}
+.pc-toggle,
+.pc-counts,
+.pc-week,
+.pc-space {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.pc-toggle button,
+.pc-week button {
+  flex: 1 1 58px;
+  padding: 9px 5px;
+  font-size: 0.89rem;
+}
+.pc-week button {
+  flex: 1 0 30px;
+}
+.pc-space progress {
+  accent-color: var(--po-accent);
+  width: 100%;
+  height: 9px;
+}
+.pc-counts > div {
+  flex: 1 1 64px;
+}
+.pc-counts strong {
+  font-size: 1.3rem;
+}
+.pc-counts small {
+  font-size: 0.79rem;
+}
+.pc summary {
+  cursor: pointer;
+  min-height: 36px;
+  font-weight: 620;
+  padding: 6px 0;
+}
+.pc details[open] > :not(summary) {
+  margin-top: 10px;
+}
+.pc-line {
+  border-top: 1px solid var(--pc-edge);
+  padding-top: 10px;
+}
+.pc .pc-danger,
+.pc .pc-warning {
+  color: var(--po-danger, #dc5652);
+}
+.pc-copy {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.pc-poster {
+  display: block;
+  width: 100%;
+  max-height: 310px;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.pc .pc-select {
+  position: relative;
+  justify-self: start;
+  min-height: 36px;
+  align-items: center;
+  color: var(--po-accent);
+  font-size: 0.94rem;
+}
+.pc-select select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  height: 100%;
+  min-height: 0;
+  cursor: pointer;
+}
+.pc-select:focus-within {
+  outline: 2px solid currentColor;
+  border-radius: 6px;
+}
+.pc-review {
+  display: grid;
+  gap: 6px;
+}
+.pc-alert {
+  margin: 12px 0;
+}
+@media (max-width: 365px) {
+  .pc-card,
+  .pc-night {
+    padding: 12px;
+  }
+  .pc-toggle button {
+    flex-basis: 72px;
+  }
+  .pc label {
+    font-size: 0.91rem;
+  }
+}
+
+.pc.pc-frame {
+  padding: 14px clamp(10px, 4vw, 22px) calc(30px + env(safe-area-inset-bottom));
+  max-width: 620px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  width: 100%;
+}
+.pc-heading {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.pc .pc-heading button {
+  border-radius: 50%;
+  width: 44px;
+  min-height: 44px;
+  flex: none;
+  background: var(--po-card);
+}
+.pc-heading h1 {
+  font-size: 1.18rem;
+  line-height: 1.17;
+  margin: 2px 0;
+  letter-spacing: -0.02em;
+}
+.employee-home .pc.pc-night h2 {
+  margin: 0;
+  padding: 0;
+}
+.pc input[type='datetime-local'] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  max-width: 100%;
+  min-height: 46px;
+}
+.pc label {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pc textarea {
+  resize: vertical;
+}
+
+.pc .pc-date {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 7px;
+  padding: 11px 12px;
+  min-height: 46px;
+  border: 1px solid var(--pc-edge);
+  border-radius: 14px;
+  background: var(--ob-soft);
+  font-weight: 500;
+}
+.pc-date::after {
+  content: '›';
+  font-size: 20px;
+  margin-left: auto;
+  line-height: 1;
+  color: var(--po-accent);
+}
+.pc .pc-date input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  height: 100%;
+  cursor: pointer;
+}
+.pc .pc-date input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.pc-date:focus-within {
+  outline: 2px solid var(--po-accent);
+}
+.pc-toggle button {
+  overflow-wrap: normal;
+  flex-basis: auto;
+  min-width: max-content;
+  padding: 10px;
+}
+.pc .pc-warning,
+.pc .pc-danger {
+  color: color-mix(in srgb, var(--po-danger, #d24848) 63%, var(--ob-text));
+}
+.pc .pc-main:disabled {
+  color: var(--ob-text);
+  background: var(--ob-soft);
+  opacity: 0.76;
+}
+.pc-space progress {
+  appearance: none;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--ob-soft);
+}
+.pc-space progress::-webkit-progress-bar {
+  background: var(--ob-soft);
+}
+.pc-space progress::-webkit-progress-value {
+  background: var(--po-accent);
+  border-radius: 12px;
+}

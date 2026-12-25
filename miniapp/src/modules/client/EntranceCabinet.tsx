@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, CalendarDays, Check, ClipboardList, ScanLine, Search, Ticket } from 'lucide-react';
 import { useTelegram } from '../../app/providers/TelegramProvider';
 import { guestInvitationRoot, type GuestInvitationCard, type GuestInvitationNight } from '../guest-cabinet/GuestInvitations';
+import { when } from './promo';
 import { businessDate, nightHours, shortDate, time } from '../guest-cabinet/guest-format';
 import { CommandState, RemoteState, Shell } from './OnboardingShared';
 import { authorityLost, endWorkingSession, OnboardingError } from './onboarding.api';
@@ -29,7 +30,7 @@ type Invitation = GuestInvitationCard & {
 };
 type ScanReceipt = { already: boolean; invitation: Invitation };
 type Guest = Omit<Booking, 'table' | 'hall'> & {
-  list: string; invitationUpdatedAt: string | null; conditions: string | null;
+  list: string; until?: string; invitationUpdatedAt: string | null; conditions: string | null;
 };
 type Entry = Booking | Invitation | Guest;
 type Target = { resource: 'bookings' | 'invitations' | 'guests'; record: Entry };
@@ -210,7 +211,7 @@ function EntranceNight({ credential, path, night, unavailable, refreshNight, rep
       }}>
         <label className="ob-field">Найти гостя
           <input value={query} onChange={(event) => setQuery(event.target.value)} maxLength={160}
-            placeholder="Имя и фамилия или номер стола" enterKeyHint="search" disabled={command.blocked} required />
+            placeholder="Найти гостя по имени или фамилии" enterKeyHint="search" disabled={command.blocked} required />
         </label>
         <div className="entrance-actions">
           <button className="ob-button" type="submit" disabled={blocked || !query.trim()}>
@@ -259,6 +260,7 @@ function EntranceNight({ credential, path, night, unavailable, refreshNight, rep
               {status}{record.arrivedAt && ' · ' + time(record.arrivedAt, night.timezone)}
             </p>
             {'conditions' in record && record.conditions && <p>{record.conditions}</p>}
+            {'until' in record && record.until && <p>Вход по списку до {when(record.until, night.timezone)}</p>}
           </div>
           {!record.arrived && (record.canAdmit || invite?.readmitVersion) &&
             (selected

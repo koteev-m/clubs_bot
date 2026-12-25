@@ -107,7 +107,9 @@ internal class EntranceGuestLists(
     ): Boolean =
         mark == null &&
             if (row["telegram_user_id"] == null) {
-                row["status"] in setOf("ADDED", "PLANNED") && row["checked_in_at"] == null
+                row["status"] in setOf("ADDED", "PLANNED") &&
+                    row["checked_in_at"] == null &&
+                    (row["promo_until"] == null || scope.now < row.instant("promo_until"))
             } else {
                 linked != null &&
                     invitations.isOpenForAdmission(linked) &&
@@ -128,13 +130,20 @@ internal class EntranceGuestLists(
             put("updatedAt", row.instant("updated_at").toString())
             put("attendanceVersion", linked?.get("visit_version"))
             put("invitationUpdatedAt", linked?.instant("updated_at")?.toString())
-            put("conditions", linked?.get("conditions"))
+            put("conditions", linked?.get("conditions") ?: row["promo_conditions"])
+            if (linked != null) {
+                put("until", minOf(linked.instant("expires_at"), linked.instant("end_at")).toString())
+            } else {
+                row["promo_until"]?.let { put("until", row.instant("promo_until").toString()) }
+            }
             put("arrivedAt", arrived)
             put("arrived", arrived != null)
             put("canAdmit", arrived == null && allowed(row, checkin, linked))
         }
 
     private fun markManual(id: Long) {
+        val locked = entry(id)
+        if (locked["promo_until"] != null) sql.invitationDeadline = locked.instant("promo_until")
         val now = scope.now
         sql.update(
             "INSERT INTO checkins(club_id,event_id,subject_type,subject_id,checked_by,method," +

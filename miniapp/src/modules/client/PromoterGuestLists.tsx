@@ -1,3 +1,4 @@
+import { PromoBulk } from './PromoBulk';
 import { useEffect, useId, useRef, useState } from 'react';
 import { localDay, nightHours, time } from '../guest-cabinet/guest-format';
 import { CommandState, RemoteState, Shell } from './OnboardingShared';
@@ -21,7 +22,7 @@ const statusLabels: Record<string, string> = {
 };
 
 type Night = { id: string; date: string; start: string; end: string };
-type List = { id: string; title: string; nightId: string; date: string; version: string; editable: boolean };
+type List = { collecting?: boolean; id: string; title: string; nightId: string; date: string; version: string; editable: boolean };
 type Entry = { id: string; name: string; status: string; editable: boolean; registered?: boolean };
 type Detail = List & { entries: Entry[] };
 type Overview = { timezone: string; nights: Night[]; lists: List[] };
@@ -47,6 +48,7 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
   const [night, setNight] = useState('');
   const [mode, setMode] = useState<Mode>();
   const [entry, setEntry] = useState<Entry>();
+  const [bulkDirty,setBulkDirty] = useState(false);
   const [raw, setRaw] = useState('');
   const [review, setReview] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -66,7 +68,7 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
   const blocked = command.blocked || linkBusy;
   const detail = view.data?.id === selected ? view.data : undefined;
   const fresh = Boolean(detail && !view.loading && !view.stale && !view.error);
-  const draft = selected ? Boolean(raw.trim() || mode === 'rename') : Boolean(title.trim() || night);
+  const draft = selected ? Boolean(bulkDirty || raw.trim() || mode === 'rename') : Boolean(title.trim() || night);
   const preview = previewGuestNames(raw, detail?.entries.filter((item) => item.id !== entry?.id).map((item) => item.name) ?? [], mode === 'bulk');
 
   useEffect(() => {
@@ -89,6 +91,7 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
 
   function showEditor(next?: Mode, item?: Entry) {
     setMode(next);
+    setBulkDirty(false);
     setEntry(item);
     setRaw(item?.name ?? '');
     setReview(false);
@@ -173,21 +176,25 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
         </section>
       </>}
       {detail && <>
-        {mode && <form className="po-card ob-card promoter-form" onSubmit={(event) => {
+        {mode === 'bulk' && <div className="pc"><fieldset disabled={!fresh||blocked||!detail.editable||detail.collecting===false}>
+          <PromoBulk finished={()=>{showEditor(); setNotice('Гости добавлены.');}} remaining={1000-detail.entries.length} dirty={setBulkDirty} existing={detail.entries.map(e=>e.name)}
+            save={(names,allowDuplicates,done)=> command.run(path, {
+              action:'add',listId:detail.id,expectedVersion:detail.version,names,allowDuplicates,
+            },()=>{done();view.refresh();})}/>
+          </fieldset></div>}
+        {mode && mode !== 'bulk' && <form className="po-card ob-card promoter-form" onSubmit={(event) => {
           event.preventDefault();
           if (!review || !preview.valid || (preview.duplicates && !confirmed)) return;
           const names = preview.rows.map((row) => row.name);
           if (mode === 'rename' && entry) edit('rename_entry', { entryId: entry.id, name: names[0], allowDuplicates: confirmed }, 'Имя сохранено.');
           else edit('add', { names, allowDuplicates: confirmed }, 'Гости добавлены.');
         }}>
-          <h2 ref={editorHeading} tabIndex={-1}>{mode === 'bulk' ? 'Добавление списка ФИО' : mode === 'rename' ? 'Изменение имени' : 'Добавление гостя'}</h2>
+          <h2 ref={editorHeading} tabIndex={-1}>{mode === 'rename' ? 'Изменение имени' : 'Добавление гостя'}</h2>
           <fieldset className="ob-fields" disabled={blocked}>
-            <label className="ob-field"><span>{mode === 'bulk' ? 'Одно ФИО на строку' : 'ФИО гостя'}</span>
-              {mode === 'bulk' ? <textarea value={raw} rows={6} onChange={(event) => {
+            <label className="ob-field"><span>ФИО гостя</span>
+              <input required value={raw} maxLength={80} onChange={(event) => {
                 setRaw(event.target.value); setReview(false); setConfirmed(false);
-              }} /> : <input required value={raw} maxLength={80} onChange={(event) => {
-                setRaw(event.target.value); setReview(false); setConfirmed(false);
-              }} />}
+              }} />
             </label>
             <button type="button" className="ob-button" disabled={!raw.trim()} onClick={() => setReview(true)}>Проверить ФИО</button>
             {review && <>
@@ -219,12 +226,13 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
         </button>}
       </div>
       {detail && !mode && <GuestListRegistrationLink credential={credential} key={detail.id}
-        path={path + '/' + detail.id + '/registration'} editable={detail.editable} onPending={setLinkBusy} />}
+        path={path + '/' + detail.id + '/registration'} editable={detail.editable && detail.collecting!==false} onPending={setLinkBusy} />}
       {detail &&
         <section className="po-card ob-card">
           <h2>Гости</h2>
           {!detail.editable && <p>Список доступен для просмотра.</p>}
-          {detail.editable && !mode && <div className="cm-actions">
+          {detail.collecting===false && <p>Новая запись закрыта.</p>}
+          {detail.editable && detail.collecting!==false && !mode && <div className="cm-actions">
             <button className="ob-button" disabled={!fresh || blocked} onClick={() => showEditor('single')}>Добавить гостя</button>
             <button className="ob-button" disabled={!fresh || blocked} onClick={() => showEditor('bulk')}>Вставить список ФИО</button>
           </div>}

@@ -20,7 +20,7 @@ type Night = { id: string; date: string; start: string; end: string };
 type Table = { id: string; number: string; capacity: number; hall: string; available: boolean };
 type Booking = { id: string; status: string; date: string; guestName: string; tableNumber: string };
 type Workspace = { canBook: boolean; timezone: string; nights: Night[]; bookings?: Booking[] };
-type NightView = { night: Night; bookable: boolean; tables: Table[] };
+type NightView = { sources?: {member:string;name:string}[]; personal?: boolean; night: Night; bookable: boolean; tables: Table[] };
 type Section = 'home' | 'calendar' | 'bookings' | 'invitations' | 'guest-lists' | 'analytics';
 
 export type PromoterSection = Exclude<Section, 'home'>;
@@ -38,6 +38,7 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
   const [section, setSection] = useState<Section>(initialSection ?? 'home');
   const [night, setNight] = useState<Night>();
   const [table, setTable] = useState<Table>();
+  const [member,setMember] = useState('');
   const [guestName, setGuestName] = useState('');
   const [guests, setGuests] = useState('1');
   const [notice, setNotice] = useState('');
@@ -52,6 +53,8 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
     path + '/nights/' + night.id : null, undefined, { retainOnFailure: true, retainOnForeground: true });
   const command = useCommand<{ bookingId: string }>(credential);
   const tables = availability.data?.night.id === night?.id ? availability.data : undefined;
+  const origins = [...(tables?.personal!==false?[{member:'own',name:'Личная бронь'}]:[]),...(tables?.sources??[])];
+  const origin = origins.length===1 ? origins[0] : origins.find(o=>o.member===member);
   const waiting = availability.loading || availability.stale || Boolean(availability.error);
   const draft = Boolean(guestName.trim() || guests !== '1');
 
@@ -127,7 +130,7 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
         {overview.data.nights.length === 0 && <p>Предстоящих ночей пока нет.</p>}
         <ul className="promoter-list">{overview.data.nights.map((item) => <li key={item.id}>
           {canBook && overview.data?.canBook ?
-            <button className="ob-button" onClick={() => setNight(item)}>{time(item)}</button> :
+            <button className="ob-button" onClick={() => {setMember('');setNight(item);}}>{time(item)}</button> :
             <span>{time(item)}</span>}
         </li>)}</ul>
       </section>}
@@ -150,9 +153,9 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
         </section>}
         {table && <form className="po-card ob-card promoter-form" onSubmit={(event) => {
           event.preventDefault();
-          if (waiting || command.blocked || !guestName.trim() || !tables?.tables.some((item) => item.id === table.id && item.available)) return;
+          if (!origin || waiting || command.blocked || !guestName.trim() || !tables?.tables.some((item) => item.id === table.id && item.available)) return;
           command.run(path + '/bookings', {
-            action: 'promoter_create_booking', nightId: night.id, tableId: table.id,
+            action: 'promoter_create_booking', ...(origin.member==='own'?{}:{member:origin.member}), nightId: night.id, tableId: table.id,
             guestName: guestName.trim(), guests: Number(guests), confirmed: true,
           }, (result) => {
             if (!result.bookingId) return false;
@@ -166,6 +169,9 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
         }}>
           <h2>Стол {table.number} · {table.hall}</h2>
           <fieldset className="ob-fields" disabled={command.blocked}>
+            {origins.length>1 && <label className="ob-field"><span>От чьего имени</span><select required value={member} onChange={e=>setMember(e.target.value)}>
+              <option value="">Выберите источник</option>{origins.map(o=><option key={o.member} value={o.member}>{o.name}</option>)}</select></label>}
+            {origin && origin.member!=='own' && <p>Команда · {origin.name}</p>}
             <label className="ob-field"><span>Имя гостя</span><input value={guestName} onChange={(event) => setGuestName(event.target.value)} maxLength={160} required /></label>
             <label className="ob-field"><span>Количество гостей</span><input type="number" inputMode="numeric" value={guests} min={1} max={table.capacity}
               onChange={(event) => setGuests(event.target.value)} required /></label>

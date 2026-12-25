@@ -207,7 +207,12 @@ private class PromoterOutcomeQueries(
                 "LEFT JOIN checkins c ON c.club_id=l.club_id AND c.event_id=l.event_id " +
                 "AND c.subject_type='GUEST_LIST_ENTRY' AND c.subject_id=CAST(e.id AS VARCHAR) " +
                 "AND c.result_status IN ('ARRIVED','LATE') " +
-                "WHERE l.club_id=? AND l.owner_user_id=? AND l.owner_type='PROMOTER' AND e.telegram_user_id IS NULL",
+                "WHERE l.club_id=? AND l.owner_user_id=? AND l.owner_type='PROMOTER' AND e.telegram_user_id IS NULL" +
+                if (sql.promoPresent) {
+                    " AND NOT EXISTS (SELECT 1 FROM promo_sources src WHERE src.list_id=l.id)"
+                } else {
+                    ""
+                },
             "l.canonical_night_id",
             nights,
         ).associateBy { it.long("night_id") }
@@ -222,7 +227,13 @@ private class PromoterOutcomeQueries(
                 "LEFT JOIN club_visits v ON v.club_id=a.club_id AND v.night_start_utc=n.legacy_start_at " +
                 "AND v.user_id=a.user_id AND v.first_checkin_at IS NOT NULL " +
                 "AND v.entry_type IN ('BOOKING','GUEST_LIST_ENTRY') AND v.guest_admission_voided_at IS NULL " +
-                "WHERE a.club_id=? AND a.promoter_id=?$visible",
+                "WHERE a.club_id=? AND a.promoter_id=?$visible" +
+                if (sql.promoPresent) {
+                    " AND NOT EXISTS (SELECT 1 FROM guest_list_entries ge " +
+                        "JOIN promo_sources src ON src.list_id=ge.guest_list_id WHERE ge.id=a.entry_id)"
+                } else {
+                    ""
+                },
             "a.night_id",
             nights,
         ).associateBy { it.long("night_id") }
@@ -234,7 +245,12 @@ private class PromoterOutcomeQueries(
                 "JOIN canonical_night_event_links n ON n.club_id=b.club_id AND n.event_id=b.event_id " +
                 "AND n.legacy_start_at=b.slot_start AND n.legacy_end_at=b.slot_end " +
                 "WHERE b.club_id=? AND b.promoter_user_id=? AND b.booking_channel='PROMOTER' " +
-                "AND b.status IN ('BOOKED','CONFIRMED','SEATED','CANCELLED','NO_SHOW')",
+                "AND b.status IN ('BOOKED','CONFIRMED','SEATED','CANCELLED','NO_SHOW')" +
+                if (sql.promoPresent) {
+                    " AND NOT EXISTS (SELECT 1 FROM promo_booking_sources src WHERE src.booking_id=b.id)"
+                } else {
+                    ""
+                },
             "n.canonical_night_id",
             nights,
             ",b.status",

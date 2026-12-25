@@ -104,11 +104,13 @@ internal class GuestInvitationOperations(
         guest: Long,
         body: GuestInvitationIssue,
         entry: Long,
+        shared: Boolean = false,
     ): JsonObject {
-        val expiry = expiry(views.eligibleNight(body.night), null)
-        val id = store(promoter, body, guest, UUID.randomUUID().toString(), expiry, promoter)
+        val expiry = expiry(views.eligibleNight(body.night), body.earlierExpiry)
+        val attributed = promoter.takeUnless { shared }
+        val id = store(promoter, body, guest, UUID.randomUUID().toString(), expiry, attributed)
         bind(id, guest)
-        GuestInvitationAttribution(scope).record(body.night, guest, id, promoter, entry)
+        GuestInvitationAttribution(scope).record(body.night, guest, id, attributed, entry)
         return views.card(views.byId(id))
     }
 
@@ -154,6 +156,7 @@ internal class GuestInvitationOperations(
         command: GuestInvitationCommand?,
     ): GuestInvitationIssued {
         val row = views.byId(id)
+        if (views.isRegistration(row, teamOnly = true) && (!staff.manage || command != null)) fail("not_found")
         if (!staff.manage && (!staff.issue || row.long("creator_id") != staff.user)) fail("not_found")
         return if (command == null) revoke(staff, row, id) else rotate(staff, row, id, earlierExpiry, command)
     }
@@ -185,6 +188,7 @@ internal class GuestInvitationOperations(
         val night = views.eligibleNight(row.long("night_id"))
         val currentExpiry = minOf(row.instant("expires_at"), night.instant("end_at")).takeIf { it > scope.now }
         val expiry = expiry(night, earlierExpiry ?: currentExpiry)
+        if (views.isRegistration(row) && (currentExpiry == null || expiry > currentExpiry)) fail("invalid_transition")
         val now = scope.now
         sql.update(
             "UPDATE guest_personal_invitations SET token_hash=?,qr_id=?,expires_at=?,revoked_at=NULL," +

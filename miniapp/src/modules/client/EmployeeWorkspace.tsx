@@ -29,7 +29,7 @@ type Options = {
   guestLink?: string;
 };
 
-type Local = 'tasks' | 'notices' | 'channels' | 'bot' | 'entrance' | 'shift' | 'support' | 'photos' | 'news';
+type Local = 'promo' | 'tasks' | 'notices' | 'channels' | 'bot' | 'entrance' | 'shift' | 'support' | 'photos' | 'news';
 type Destination = EmployeePage | { kind: 'local'; action: Local } | { kind: 'route'; route: Section };
 type Card = { name: string; icon: LucideIcon; destination: Destination; subtitle?: string; count?: number };
 type Group = { label: string; cards: Card[] };
@@ -62,9 +62,9 @@ export function employeeGroups(profile: ClubProfile, access: Options): Group[] {
     const book = profile.permissions.includes(PROMOTER_BOOKING_PERMISSION);
     if (book) promo('Мои бронирования', ClipboardList, { kind: 'promoter', section: 'bookings' }, 'Только мои гости');
     promo('Календарь ночей', CalendarRange, { kind: 'promoter', section: 'calendar' }, book ? 'Создать бронь' : undefined);
-    if (profile.permissions.includes(PROMOTER_GUEST_LISTS_PERMISSION))
+    if (!profile.promoDesk && profile.permissions.includes(PROMOTER_GUEST_LISTS_PERMISSION))
       promo('Гостевые списки', Users, { kind: 'promoter', section: 'guest-lists' });
-    if (program('invitations.issue')) promo('Приглашения', Ticket, { kind: 'promoter', section: 'invitations' });
+    if (!profile.promoDesk && program('invitations.issue')) promo('Приглашения', Ticket, { kind: 'promoter', section: 'invitations' });
     promo('Моя статистика', BarChart3, { kind: 'promoter', section: 'analytics' });
   }
 
@@ -124,7 +124,8 @@ export function availablePage(groups: Group[], page?: EmployeePage) {
   return allowed ? page : undefined;
 }
 
-export function EmployeeWorkspace({ profile, groups, disabled, open, back, logout }: {
+export function EmployeeWorkspace({ feature, profile, groups, disabled, open, back, logout }: {
+  feature?: React.ReactNode;
   profile: ClubProfile;
   groups: Group[];
   disabled: boolean;
@@ -144,6 +145,7 @@ export function EmployeeWorkspace({ profile, groups, disabled, open, back, logou
       <p>{manager ? profile.positionTitle || 'Менеджер' : 'Промоутер'}
         {manager && profile.promoterAssigned && <span>Промоутер</span>}</p>
     </div>
+    {feature}
     {groups.map(({ label, cards }) => <nav key={label} aria-label={label}>
       <h2>{label}</h2>
       <div className="employee-grid">{cards.map(({ name, icon: Icon, destination, subtitle, count }) =>

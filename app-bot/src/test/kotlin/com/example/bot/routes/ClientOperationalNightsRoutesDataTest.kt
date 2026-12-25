@@ -225,6 +225,7 @@ open class ClientOperationalNightsRoutesDataTest : ClientOnboardingRoutesTestBas
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "121"))
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "122"))
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "123"))
+            assertEquals(1, migrateBookingRulesFixture(source, vendor, "124"))
             assertEquals(0, migrateBookingRulesFixture(source, vendor))
             withApp(source, CLOCK) {
                 val path = "$C/clubs/8801/calendar"

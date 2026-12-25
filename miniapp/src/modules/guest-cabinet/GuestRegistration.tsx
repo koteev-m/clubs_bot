@@ -1,9 +1,10 @@
+import { when } from '../client/promo';
 import { useEffect, useState } from 'react';
 import { ShowcaseNightDetails, ShowcasePicture, publishedNight } from './GuestShowcaseMedia';
 import { InvitationDetails, type GuestInvitationCard } from './GuestInvitations';
 import { errorCode, errorStatus, guestError, type guestApi, type Night } from './guest-api';
 
-type Registration = { club: string; promoter: string; conditions: string; registered: boolean; night: Night };
+type Registration = { status?: GuestInvitationCard['status']; until?:string; cutoff?:string; full?:boolean; addressed?:boolean; club: string; promoter: string; conditions: string; registered: boolean; night: Night };
 
 export function GuestRegistration({ request, club, credential, token, name, enabled, invitations }: {
   request: ReturnType<typeof guestApi>;
@@ -27,12 +28,15 @@ export function GuestRegistration({ request, club, credential, token, name, enab
     if (!enabled) return;
     const controller = new AbortController();
     setFailure('');
+    setFull(false);
+    setData(undefined);
     void request<Registration>(path + '/preview', { method: 'POST', data: { token }, signal: controller.signal }).then(
       (response) => { if (!controller.signal.aborted) setData(response); },
       (error) => {
         if (!controller.signal.aborted) {
           setData(undefined);
-          setFailure(errorStatus(error) === 404 ? 'Запись по ссылке недоступна.' : guestError(error));
+          setFailure(errorCode(error)==='invalid_transition' ? 'Запись закрыта. Принятые приглашения остаются в кабинете.' :
+            errorStatus(error) === 404 ? 'Запись по ссылке недоступна.' : guestError(error));
         }
       },
     );
@@ -62,6 +66,8 @@ export function GuestRegistration({ request, club, credential, token, name, enab
   }
 
   if (accepted) return <section className="gc-card">
+    <h2>{accepted.status==='ACCEPTED'?'Вы в списке':'Ваше приглашение'}</h2>
+    {data && <p>Приглашает {data.promoter}</p>}
     <p role="status">Приглашение доступно в гостевом кабинете.</p>
     <InvitationDetails invite={accepted} guest />
     <button className="gc-primary" onClick={invitations}>Мои приглашения</button>
@@ -79,16 +85,22 @@ export function GuestRegistration({ request, club, credential, token, name, enab
         poster={poster && <ShowcasePicture image={poster} className="gs-poster" />} />
       <section className="gc-card">
         <p>{data.club}</p>
-        <p>Приглашает {data.promoter}</p>
+        {!data.registered && <p>Приглашает {data.promoter}</p>}
+        {data.addressed && <p>Именное приглашение · место зарезервировано</p>}
+        {data.cutoff && <p>Запись до {when(data.cutoff,data.night.timezone)}</p>}
+        {data.until && <p>Вход по списку до {when(data.until,data.night.timezone)}</p>}
+        {data.conditions && <strong>Условия входа</strong>}
         {data.conditions && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{data.conditions}</p>}
         {data.registered
-          ? <><p>На эту ночь у вас уже есть регистрация.</p>
+          ? <><p>{data.status==='EXPIRED'?'Срок вашего приглашения истёк.':
+            data.status==='REVOKED'?'Приглашение отозвано.':data.status==='USED'?'Ваш вход уже отмечен.':
+            'На эту ночь у вас уже есть регистрация.'}</p>
             <button className="gc-primary" onClick={invitations}>Мои приглашения</button></>
-          : !full && <form onSubmit={(event) => { event.preventDefault(); void register(); }}>
+          : data.full ? <p>Места по этому списку закончились.</p> : !full && <form onSubmit={(event) => { event.preventDefault(); void register(); }}>
             <label>Имя и фамилия
               <input value={value} onChange={(event) => setValue(event.target.value)} maxLength={80} required disabled={pending} />
             </label>
-            <button className="gc-primary" disabled={!value.trim() || !enabled || pending}>
+            <button className="gc-primary" style={{scrollMarginBottom: 'calc(90px + var(--gc-nav-bottom-inset, 8px))'}} disabled={!value.trim() || !enabled || pending}>
               {pending ? 'Записываем…' : 'Записаться и получить приглашение'}
             </button>
           </form>}

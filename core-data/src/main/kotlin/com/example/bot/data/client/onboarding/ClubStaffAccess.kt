@@ -6,6 +6,7 @@ import com.example.bot.data.client.assignments.PROMOTER_GUEST_LISTS
 import com.example.bot.data.client.assignments.PlatformMembershipSourceRevocation
 import com.example.bot.data.client.assignments.READ_REPORTS
 import com.example.bot.data.client.assignments.REVOKE_CLUB_MANAGER
+import com.example.bot.data.client.assignments.managerSources
 import com.example.bot.data.client.assignments.targetManagerProfilePermissions
 import com.example.bot.data.client.assignments.targetManagerTuple
 import com.example.bot.data.security.Role
@@ -96,6 +97,14 @@ internal fun OnboardingSession.profilePermissions(
         if (hasPromoterGrants && targetManagerTuple(clientId, clubId)) {
             if (PROMOTER_BOOKING in effective) add(PROMOTER_BOOKING)
             if (PROMOTER_GUEST_LISTS in effective) add(PROMOTER_GUEST_LISTS)
+        }
+        if (sql.promoPresent && PROMOTER_BOOKING !in effective && targetManagerTuple(clientId, clubId)) {
+            val source = managerSources(clientId, clubId).singleOrNull { it["role_code"] == "PROMOTER" }
+            if (source != null &&
+                teamBookings(clientId, clubId, source).any { it["sales"] != "OFF" }
+            ) {
+                add(PROMOTER_BOOKING)
+            }
         }
         if (hasFinancialShiftAssignment(clientId, clubId)) add(MANAGE_FINANCIAL_SHIFT)
         if (sql.managerProfilesPresent && hasFinancialShiftAssignment(clientId, clubId, CLOSE_FINANCIAL_SHIFT)) {

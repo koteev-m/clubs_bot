@@ -674,21 +674,21 @@ test.describe('promoter guest lists', () => {
       await page.getByRole('button', { name: 'Создать список' }).click();
       await expect(page.getByRole('heading', { name: newList.title })).toBeVisible();
       await page.getByRole('button', { name: 'Вставить список ФИО' }).click();
-      const input = page.getByRole('textbox', { name: 'Одно ФИО на строку' });
+      const input = page.getByRole('textbox', { name: 'По одному гостю на строку' });
       await input.fill('А'.repeat(5001));
-      await page.getByRole('button', { name: 'Проверить ФИО' }).click();
+      await page.getByRole('button', { name: 'Проверить список' }).click();
       await expect(page.getByText('Текст слишком длинный.', { exact: false })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Подтвердить добавление' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Добавить выбранных' })).toBeDisabled();
       await expect(input).toHaveValue('А'.repeat(5001));
       await input.fill('Анна Смирнова\nАнна  Смирнова');
-      await page.getByRole('button', { name: 'Проверить ФИО' }).click();
-      await expect(page.getByText('возможно, имя уже есть в списке')).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Подтвердить добавление' })).toBeDisabled();
+      await page.getByRole('button', { name: 'Проверить список' }).click();
+      await expect(page.getByText('Возможное совпадение')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Добавить выбранных' })).toBeDisabled();
       expect(commits).toHaveLength(0);
-      await page.getByLabel('Сохранить совпадающие имена отдельными записями').check();
-      await page.getByRole('button', { name: 'Подтвердить добавление' }).scrollIntoViewIfNeeded();
+      await page.getByLabel('Сохранить совпадающие имена отдельно').check();
+      await page.getByRole('button', { name: 'Добавить выбранных' }).scrollIntoViewIfNeeded();
       await shot('preview');
-      await page.getByRole('button', { name: 'Подтвердить добавление' }).click();
+      await page.getByRole('button', { name: 'Добавить выбранных' }).click();
       const outcome = page.getByText('Результат операции пока неизвестен');
       await expect(outcome).toBeVisible();
       await expect(outcome.locator('xpath=ancestor::div[@tabindex=-1]')).toBeFocused();
@@ -700,7 +700,7 @@ test.describe('promoter guest lists', () => {
       await expect(page.getByText('Пришёл', { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Изменить Анна Смирнова' })).toHaveCount(1);
       await shot('entries');
-      await page.getByLabel('Условия приглашения').fill('Вход по имени после 23:00');
+      await page.getByLabel('Условия входа').fill('Вход по имени после 23:00');
       await page.getByRole('button', { name: 'Создать ссылку' }).click();
       await expect(page.getByLabel('Ссылка для гостей')).toHaveValue(registration.link!);
       await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
@@ -763,7 +763,7 @@ test.describe('registration by promoter link', () => {
         if (pathname === publicRoot + '/preview') {
           expect(req.postDataJSON()).toEqual({ token: signupToken });
           return route.fulfill({ json: { club: invitation.club, promoter: 'Мария Светлова', conditions: invitation.conditions,
-            registered: false, night: { ...fixtureNight, poster: { preview: poster, full: poster } },
+            cutoff: '2026-12-12T21:30:00Z', until: fixtureNight.endsAt, registered: false, night: { ...fixtureNight, poster: { preview: poster, full: poster } },
           } });
         }
         if (pathname === posterUrl) return route.fulfill({ contentType: 'image/png', body: cover });
@@ -788,12 +788,23 @@ test.describe('registration by promoter link', () => {
       await expect(page.getByRole('button', { name: 'Выбрать стол' })).toHaveCount(0);
       expect(confirms).toBe(0);
       const target = process.env.CLB_REGISTRATION_SCREENS;
+      await page.evaluate(async () => { await document.fonts.ready; await Promise.all(Array.from(document.images, img => img.decode())); });
+      await expect(page.getByText(/Вход по списку до/)).toBeVisible();
+      if (target) await page.screenshot({path: join(target, info.project.name+'-'+width+'-preview.png')});
       if (target) await page.screenshot({ path: join(target, `${info.project.name}-${width}-${theme}-guest.png`), fullPage: true });
       const register = page.getByRole('button', { name: 'Записаться и получить приглашение' });
+      await register.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+      await expect.poll(()=>register.evaluate(el=>{
+        const r = el.getBoundingClientRect();
+        return r.top>=0 && r.bottom<=innerHeight && el.contains(document.elementFromPoint(r.left+r.width/2,r.bottom-3));
+      })).toBe(true);
+      if (target) await page.screenshot({path: join(target, info.project.name+'-'+width+'-lower.png')});
       await register.click();
       await expect(page.getByRole('alert')).toBeVisible();
       await register.click();
       await expect(page.getByText('Приглашение доступно в гостевом кабинете.')).toBeVisible();
+      await expect(page.getByRole('heading',{name:'Вы в списке'})).toBeVisible();
+      if (target) await page.screenshot({path: join(target, info.project.name+'-'+width+'-accepted.png')});
       const entryHint = page.getByText('На входе покажите QR-код или назовите имя из приглашения.');
       await expect(entryHint).toBeVisible();
       await page.getByRole('button', { name: 'Мои приглашения' }).click();

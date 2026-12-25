@@ -17,7 +17,12 @@ internal fun OnboardingSession.requirePromoter(
 ): Long {
     val client = requireClubGrant(clubId, lockClient = booking)
     val source = promoterAssignment(client, clubId)
-    if (booking && !canBookAsPromoter(source)) fail("not_found")
+    if (booking &&
+        !canBookAsPromoter(source) &&
+        teamBookings(client, clubId, source).none { it["sales"] != "OFF" }
+    ) {
+        fail("not_found")
+    }
     return client
 }
 
@@ -27,7 +32,7 @@ internal fun OnboardingSession.promoterAssignment(
 ): DbRow =
     managerSources(client, clubId).singleOrNull { it["role_code"] == StaffRole.PROMOTER.name } ?: fail("not_found")
 
-private fun OnboardingSession.canBookAsPromoter(source: DbRow): Boolean =
+internal fun OnboardingSession.canBookAsPromoter(source: DbRow): Boolean =
     liveManagerDelegations(source).any { it["permission_code"] == PROMOTER_BOOKING }
 
 internal class PromoterWorkspace(
@@ -38,7 +43,10 @@ internal class PromoterWorkspace(
 
     fun get(body: JsonObject): JsonObject {
         val client = session.requireClubGrant(clubId, lockClient = false)
-        val canBook = session.canBookAsPromoter(session.promoterAssignment(client, clubId))
+        val assignment = session.promoterAssignment(client, clubId)
+        val canBook =
+            session.canBookAsPromoter(assignment) ||
+                session.teamBookings(client, clubId, assignment).any { it["sales"] != "OFF" }
         val timezone = session.calendarClub(clubId)["timezone"]
         val id = body.string("nightId")?.let { body.id("nightId") }
         return if (id == null) overview(client, canBook, timezone) else availability(client, id, canBook, timezone)
@@ -70,18 +78,39 @@ internal class PromoterWorkspace(
         )
     }
 
-    private fun ownBookings(client: Long): List<JsonObject> =
-        sql
-            .rows(
-                "SELECT b.id,b.status,b.guest_name,b.table_number,n.business_date FROM bookings b " +
+    // A separate personal grant must not expose the guest of a restricted team booking.
+    private fun bookingPredicate(grant: DbRow): String =
+        when (grant["sales"]) {
+            "ALL" -> " OR src.member_id=?"
+            "SHOW" ->
+                " OR (src.member_id=? AND EXISTS (SELECT 1 FROM promo_people p " +
+                    "JOIN promo_slots s ON s.team_id=p.team_id WHERE p.id=src.member_id " +
+                    "AND s.club_id=n.club_id AND s.night_id=n.id AND s.showcase=TRUE))"
+            else -> fail("not_found")
+        }
+
+    private fun ownBookings(client: Long): List<JsonObject> {
+        val assignment = session.promoterAssignment(client, clubId)
+        val personal = session.canBookAsPromoter(assignment)
+        val active = session.teamBookings(client, clubId, assignment).filter { it["sales"] != "OFF" }
+        val visible =
+            if (!sql.promoPresent) {
+                ""
+            } else {
+                " AND (" +
+                    (if (personal) "src.member_id IS NULL" else "1=0") +
+                    active.joinToString("") { bookingPredicate(it) } + ") "
+            }
+        val origin = if (sql.promoPresent) "LEFT JOIN promo_booking_sources src ON src.booking_id=b.id " else ""
+        return sql
+            .rowsWithArguments(
+                "SELECT b.id,b.status,b.guest_name,b.table_number,n.business_date FROM bookings b " + origin +
                     "JOIN canonical_night_event_links l ON l.event_id=b.event_id AND l.club_id=b.club_id " +
                     "JOIN club_operational_nights n ON n.id=l.canonical_night_id AND n.club_id=l.club_id " +
                     "WHERE n.client_id=? AND b.club_id=? AND b.booking_channel='PROMOTER' AND b.promoter_user_id=? " +
-                    "AND b.status IN ('BOOKED','CONFIRMED','CANCELLED','SEATED','NO_SHOW') " +
+                    visible + "AND b.status IN ('BOOKED','CONFIRMED','CANCELLED','SEATED','NO_SHOW') " +
                     "ORDER BY n.start_at DESC,b.created_at DESC,b.id LIMIT 100",
-                client,
-                clubId,
-                checkNotNull(session.userId),
+                listOf(client, clubId, checkNotNull(session.userId)) + active.map { it.long("member_id") },
             ).map {
                 buildJsonObject {
                     put("id", it["id"])
@@ -91,6 +120,7 @@ internal class PromoterWorkspace(
                     put("date", it["business_date"])
                 }
             }
+    }
 
     private fun availability(
         client: Long,
@@ -99,12 +129,15 @@ internal class PromoterWorkspace(
         timezone: String?,
     ): JsonObject {
         if (!canBook) fail("not_found")
+        val options = session.bookingOptions(client, clubId, id)
+        val personal = session.canBookAsPromoter(session.promoterAssignment(client, clubId))
         val record = nights(client, id).singleOrNull() ?: fail("not_found")
         val event = record["event_id"]?.toLong()
         val night = event?.let { sql.verifiedLinkedCanonicalNight(clubId, it, timezone) }?.takeIf { it.id == id }
         val state = if (night != null) ClubWorkingNight(session, clubId, event, night) else null
         val bookable =
             state != null &&
+                (personal || options.isNotEmpty()) &&
                 if (sql.ownedWorkingEvent(clubId, id) == event) {
                     session.now < state.bookingCutoff(client)
                 } else {
@@ -113,6 +146,18 @@ internal class PromoterWorkspace(
         return buildJsonObject {
             put("night", record.nightView())
             put("bookable", bookable)
+            put("personal", personal)
+            put(
+                "sources",
+                JsonArray(
+                    options.map {
+                        buildJsonObject {
+                            put("member", it["member_id"])
+                            put("name", it["label"])
+                        }
+                    },
+                ),
+            )
             put("tables", JsonArray(if (state != null && bookable) tables(state) else emptyList()))
         }
     }

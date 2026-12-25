@@ -14,6 +14,13 @@ import javax.sql.DataSource
 import kotlin.test.assertEquals
 
 open class GuestListRegistrationFixture : GuestCabinetRoutesFixture() {
+    protected fun existingClub(
+        source: DataSource,
+        currentNight: Boolean = false,
+        customer: Long = RECIPIENT,
+        eventId: Long = 8801,
+    ) = prepare(source, currentNight, customer, eventId).also { seedPreviousCalendar(source, it.club) }
+
     protected fun guestMatches(result: JsonObject): List<JsonObject> =
         result.getValue("guests").jsonArray.map { it.jsonObject }
 
@@ -37,28 +44,31 @@ open class GuestListRegistrationFixture : GuestCabinetRoutesFixture() {
     protected fun addNight(
         source: DataSource,
         fixture: Fixture,
+        offset: Long = 1,
     ): String {
+        val event = 8889 + offset * 2
+        val night = event + 1
         val club = fixture.club
         val client = source.scalar("SELECT client_id FROM client_clubs WHERE club_id=$club")
         val zone = source.scalar("SELECT timezone FROM clubs WHERE id=$club")
-        val start = fixture.start.plusSeconds(86400)
+        val start = fixture.start.plusSeconds(86400 * offset)
         val end = start.plusSeconds(6 * 3600)
         val date = start.atZone(ZoneId.of(zone)).toLocalDate()
         source.connection.use { connection ->
             connection.createStatement().use { statement ->
                 listOf(
-                    "INSERT INTO events(id,club_id,start_at,end_at) VALUES (8891,$club,'$start','$end')",
+                    "INSERT INTO events(id,club_id,start_at,end_at) VALUES ($event,$club,'$start','$end')",
                     "INSERT INTO club_operational_nights(id,client_id,club_id,business_date,timezone,start_at,end_at," +
                         "source,status,created_at,updated_at) " +
-                        "VALUES (8892,$client,$club,'$date','$zone','$start','$end'," +
+                        "VALUES ($night,$client,$club,'$date','$zone','$start','$end'," +
                         "'EXCEPTION','SCHEDULED','$start','$start')",
                     "INSERT INTO canonical_night_event_links(club_id,canonical_night_id,event_id,legacy_start_at," +
-                        "legacy_end_at) VALUES ($club,8892,8891,'$start','$end')",
-                    "INSERT INTO client_working_night_events(club_id,night_id,event_id) VALUES ($club,8892,8891)",
+                        "legacy_end_at) VALUES ($club,$night,$event,'$start','$end')",
+                    "INSERT INTO client_working_night_events(club_id,night_id,event_id) VALUES ($club,$night,$event)",
                 ).forEach(statement::executeUpdate)
             }
         }
-        return "8892"
+        return night.toString()
     }
 
     protected suspend fun ApplicationTestBuilder.establish(

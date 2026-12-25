@@ -39,6 +39,7 @@ fun Application.guestListRegistrationRoutes(
     repository: GuestListRegistrationRepository,
     guestCabinet: GuestCabinetRepository,
     username: String?,
+    prepareCard: (suspend (Long, String, String) -> String?)? = null,
     tokenProvider: () -> String,
 ) {
     rejectMiniAppInitDataQuery(REGISTRATION_API)
@@ -47,6 +48,18 @@ fun Application.guestListRegistrationRoutes(
         route(STAFF_REGISTRATION_API) {
             intercept(ApplicationCallPipeline.Setup) { call.ensureMiniAppNoStoreHeaders() }
             withMiniAppAuth(allowInitDataFromBody = false, botTokenProvider = tokenProvider)
+            route("/{club}/promo") {
+                get { call.guestReply { promo(repository, name, tokenProvider, null) } }
+                post {
+                    call.guestReply {
+                        val body = registrationBody()
+                        if (body.field("action") in setOf("source", "prepare")) {
+                            guestCabinet.requirePublishedClub(guestActor(), registrationId("club"))
+                        }
+                        promo(repository, name, tokenProvider, body, prepareCard)
+                    }
+                }
+            }
             route("/{club}/promoter/guest-lists/{list}/registration") {
                 get { call.guestReply { registrationStaff(repository, name, tokenProvider, null) } }
                 post { call.guestReply { registrationStaff(repository, name, tokenProvider, registrationBody()) } }
@@ -60,6 +73,75 @@ fun Application.guestListRegistrationRoutes(
     }
 }
 
+private fun ApplicationCall.registrationKey(error: String): UUID =
+    request.headers["Idempotency-Key"]?.let {
+        runCatching { UUID.fromString(it) }.getOrNull()?.takeIf { uuid -> uuid.toString() == it }
+    } ?: throw OnboardingFailure(error)
+
+private suspend fun ApplicationCall.promo(
+    repository: GuestListRegistrationRepository,
+    username: String?,
+    tokenProvider: () -> String,
+    body: JsonObject?,
+    prepareCard: (suspend (Long, String, String) -> String?)? = null,
+) {
+    val club = registrationId("club")
+    val night =
+        request.queryParameters["night"]?.let {
+            it.toLongOrNull()?.takeIf { n -> n > 0 }
+                ?: throw OnboardingFailure("validation_error")
+        }
+    val key =
+        if (body == null || body.field("action") == "resolve") {
+            null
+        } else {
+            registrationKey("missing_idempotency_key")
+        }
+    if (username == null && body?.field("action") in setOf("connect", "invite", "replace", "source", "prepare")) {
+        throw OnboardingFailure("invalid_transition")
+    }
+    val view = repository.promo(guestActor(), club, night, key, body) { registrationToken(tokenProvider(), club, it) }
+    val prepared =
+        if (body?.field("action") == "prepare" &&
+            username != null &&
+            view["named"] == JsonPrimitive(false)
+        ) {
+            val link = "https://t.me/$username?startapp=gc_${club}_s_${view.field("token")}"
+            prepareCard?.invoke(guestActor().telegramUserId, promoMessage(view), link)
+        } else {
+            null
+        }
+    respond(
+        buildJsonObject {
+            prepared?.let { put("prepared", it) }
+            view.forEach { (field, value) -> if (field != "token" && field != "join") put(field, value) }
+            if (username != null) {
+                put("bot", username)
+                if ("token" in view) put("link", "https://t.me/$username?startapp=gc_${club}_s_${view.field("token")}")
+                if ("join" in view) put("joinLink", "https://t.me/$username?startapp=pm_${club}_${view.field("join")}")
+            }
+        },
+    )
+}
+
+internal fun promoMessage(view: JsonObject): String {
+    val formatter =
+        java.time.format.DateTimeFormatter
+            .ofPattern("d MMMM yyyy · HH:mm", java.util.Locale.forLanguageTag("ru"))
+            .withZone(java.time.ZoneId.of(view.field("timezone")))
+
+    fun time(field: String) = formatter.format(java.time.Instant.parse(view.field(field)))
+    return listOf(
+        view.field("title"),
+        view.field("club"),
+        time("start"),
+        "Приглашает " + view.field("author"),
+        view.field("conditions"),
+        "Запись до " + time("cutoff"),
+        "Вход до " + time("until"),
+    ).filter(String::isNotBlank).joinToString("\n")
+}
+
 private suspend fun ApplicationCall.registrationStaff(
     repository: GuestListRegistrationRepository,
     username: String?,
@@ -70,9 +152,7 @@ private suspend fun ApplicationCall.registrationStaff(
     val club = registrationId("club")
     val command =
         if (change != null) {
-            request.headers["Idempotency-Key"]?.let {
-                runCatching { UUID.fromString(it) }.getOrNull()?.takeIf { uuid -> uuid.toString() == it }
-            } ?: throw OnboardingFailure("validation_error")
+            registrationKey("validation_error")
         } else {
             null
         }

@@ -113,8 +113,6 @@ import com.example.bot.routes.clubsRoutes
 import com.example.bot.routes.errorCodesRoutes
 import com.example.bot.routes.guestCabinetRoutes
 import com.example.bot.routes.guestClubNewsRoutes
-import com.example.bot.routes.installChannelPosts
-import com.example.bot.telegram.handle
 import com.example.bot.routes.guestGamificationRoutes
 import com.example.bot.routes.guestInvitationRoutes
 import com.example.bot.routes.guestListInviteRoutes
@@ -128,6 +126,7 @@ import com.example.bot.routes.hostCheckinRoutes
 import com.example.bot.routes.hostChecklistRoutes
 import com.example.bot.routes.hostEntranceRoutes
 import com.example.bot.routes.hostWaitlistRoutes
+import com.example.bot.routes.installChannelPosts
 import com.example.bot.routes.invitationRoutes
 import com.example.bot.routes.layoutRoutes
 import com.example.bot.routes.meBookingsRoutes
@@ -162,6 +161,7 @@ import com.example.bot.telegram.TelegramCallbackRouter
 import com.example.bot.telegram.TelegramClient
 import com.example.bot.telegram.TelegramGuestBookingFallback
 import com.example.bot.telegram.TelegramGuestFallbackHandler
+import com.example.bot.telegram.handle
 import com.example.bot.telegram.installDefaultCabinetMenu
 import com.example.bot.telegram.managed.installNightConciergeManagedPilot
 import com.example.bot.telegram.webhook.TelegramWebhookIngressMetrics
@@ -476,13 +476,27 @@ fun Application.module() {
         config.bot.username,
         telegramGuestInvitationDelivery(guestInvitationGateway),
     ) { config.bot.token }
+    val shareHttp =
+        com.example.bot.workers
+            .noticeHttpClient()
+    monitor.subscribe(io.ktor.server.application.ApplicationStopped) { shareHttp.close() }
+    val shareGateway =
+        com.example.bot.telegram.ChannelTelegramGateway(
+            shareHttp,
+            "https://api.telegram.org/bot${config.bot.token}",
+            config.bot.token
+                .substringBefore(':')
+                .toLongOrNull() ?: 0L,
+        )
     guestListRegistrationRoutes(
         com.example.bot.data.client.onboarding.GuestListRegistrationRepository(
             checkNotNull(DataSourceHolder.dataSource),
             appClock,
+            configuredOwnerId = config.bot.ownerId,
         ),
         guestCabinet,
         config.bot.username,
+        prepareCard = shareGateway::prepareRegistration,
     ) { config.bot.token }
     guestMusicRoutes(
         GuestMusicRepository(

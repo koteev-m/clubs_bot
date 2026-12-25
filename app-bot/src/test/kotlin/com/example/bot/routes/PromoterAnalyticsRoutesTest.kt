@@ -24,6 +24,7 @@ open class PromoterAnalyticsRoutesTest : GuestCabinetRoutesFixture() {
     fun `counts first electronic source and actual arrivals separately from bookings and foreign outcomes`() =
         database { source ->
             val fixture = prepare(source, currentNight = true)
+            seedPreviousCalendar(source, fixture.club)
             val club = fixture.club
             val night = fixture.night
             val event = (night.toLong() - 1).toString()

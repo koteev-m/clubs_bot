@@ -54,6 +54,7 @@ export interface ClubProfile {
   staffTaskPendingCount?: number;
   businessRole?: BusinessRole | null;
   promoterAssigned?: boolean;
+  promoDesk?: boolean;
   entranceAssigned?: boolean;
   guestProgramPermissions?: string[];
   guestPublished?: boolean;

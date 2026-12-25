@@ -153,9 +153,17 @@ internal class GuestInvitationViews(
             put("night", nightView(row))
             if (staff == null && status == "ACCEPTED") put("qr", "gc-invite:" + row["qr_id"])
             if (staff != null) {
-                val canManage = staff.manage || (staff.issue && row.long("creator_id") == staff.user)
+                val locked = isRegistration(row, teamOnly = true)
+                val canManage = staff.manage || (!locked && staff.issue && row.long("creator_id") == staff.user)
                 put("canRevoke", canManage && claimable)
-                put("canReissue", canManage && status != "USED" && nightStillUsable(row))
+                put(
+                    "canReissue",
+                    !locked &&
+                        canManage &&
+                        status != "USED" &&
+                        nightStillUsable(row) &&
+                        (!isRegistration(row) || row.instant("expires_at") > scope.now),
+                )
                 if (staff.admit && status == "CORRECTED" && isOpenForAdmission(row)) {
                     put("readmitVersion", row["visit_version"])
                 }
@@ -196,6 +204,25 @@ internal class GuestInvitationViews(
             scope.now,
         )
 
+    fun isRegistration(
+        row: DbRow,
+        teamOnly: Boolean = false,
+    ): Boolean {
+        if (!sql.promoPresent) return false
+        val team =
+            if (teamOnly) {
+                "JOIN guest_list_entries e ON e.id=a.entry_id JOIN promo_sources s ON s.list_id=e.guest_list_id "
+            } else {
+                ""
+            }
+        return sql.row(
+            "SELECT 1 FROM guest_invitation_attributions a " + team +
+                "WHERE a.invitation_id=? AND a.club_id=? AND a.entry_id IS NOT NULL",
+            UUID.fromString(row["id"]),
+            scope.club,
+        ) != null
+    }
+
     private fun staffRows(
         staff: GuestInvitationStaff,
         search: String?,
@@ -207,6 +234,14 @@ internal class GuestInvitationViews(
                 append("$SELECT WHERE i.club_id=?")
                 if (own) {
                     append(" AND i.creator_id=?")
+                    if (sql.promoPresent) {
+                        append(
+                            " AND NOT EXISTS (SELECT 1 FROM guest_invitation_attributions a " +
+                                "JOIN guest_list_entries ge ON ge.id=a.entry_id JOIN promo_sources s ON " +
+                                "s.list_id=ge.guest_list_id " +
+                                "WHERE a.invitation_id=i.id)",
+                        )
+                    }
                     args.add(staff.user)
                 }
                 if (search != null) {

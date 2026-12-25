@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Eye } from 'lucide-react';
 import { CommandState, Field, Shell, useTelegramClosingConfirmation, useUnsavedChanges } from './OnboardingShared';
 import { authorityLost, errorMessage, OnboardingError } from './onboarding.api';
+import { PromoPanel, ScheduleLine } from './PromoPanel';
+import { type Desk, promoPath } from './promo';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { dateLabel, nightTitle, validCalendarView, type CalendarView } from './calendar';
 import ClubShowcaseAsset, { ShowcaseUploadField } from './ClubShowcaseAssets';
@@ -62,6 +64,8 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
 }) {
   const path = '/api/client/clubs/' + clubId + '/showcase' + (nightId ? '/nights/' + nightId : '');
   const night = Boolean(nightId);
+  const [lists,setLists] = useState(false);
+  const policy = useRemote<Desk>(credential, nightId && !lists ? promoPath(clubId)+'?night='+nightId : null);
   const [editor, setEditor] = useState<EditorState>();
   const [uploaded, setUploaded] = useState<Record<string, ShowcaseAsset>>({});
   const [confirming, setConfirming] = useState(false);
@@ -247,8 +251,10 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
     command.reset();
   }
 
+  if (lists && nightId) return <PromoPanel club={clubId} credential={credential} night={nightId} initial="date" back={()=>setLists(false)}/>;
   return <Shell title={title} subtitle={editor?.current.club.name} back={backToPrevious} backDisabled={blocked}>
     <div className="cse-editor" ref={editorSurface}>
+      {!blocked && policy.data?.edit && policy.data.focus && <ScheduleLine night={policy.data.focus} open={()=>setLists(true)}/>}
       {remote.loading && <p role="status" aria-busy="true">Загружаем черновик…</p>}
       {Boolean(error) && <div className="po-notice" role="alert">
         <p>{showcaseErrorMessage(error) ?? errorMessage(error)}</p>

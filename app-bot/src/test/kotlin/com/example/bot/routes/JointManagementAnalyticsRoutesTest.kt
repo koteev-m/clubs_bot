@@ -21,7 +21,7 @@ open class JointManagementAnalyticsRoutesTest : GuestListRegistrationFixture() {
     @Test
     fun `promoter and club analytics agree on V104 facts from the same overnight admissions`() =
         database { source ->
-            val fixture = prepare(source, currentNight = true)
+            val fixture = existingClub(source, currentNight = true)
             val date = source.moveAcrossMidnight(fixture)
             withGuestApp(source, fixture, guestTime = Instant.now().plusSeconds(10)) {
                 val first = establish(fixture, A, "First promoter")
