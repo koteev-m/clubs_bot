@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { musicUploadServer } from './music-upload-server';
 import { contrast, telegramTheme } from './telegram-theme';
 
 const club = 'Клуб на набережной';
@@ -261,12 +262,35 @@ test('manager reaches the four programme tools from the club cabinet', async ({ 
   const tabs = page.getByRole('navigation', { name: 'Настройки гостевой программы' });
   await expect(page.getByText('Черновик', { exact: true })).toBeVisible();
   await screenshot(page, '07-staff-music');
+  // Both the alternate programme tab and Telegram Back must protect the same draft.
+  await page.getByRole('button', { name: 'Добавить трек или DJ-сет' }).click();
+  await page.getByLabel('Название', { exact: true }).fill('Оставить в редакторе');
+  const dismissed: string[] = [];
+  page.on('dialog', dismissLeave);
+  async function dismissLeave(dialog: import('@playwright/test').Dialog) {
+    dismissed.push(dialog.message());
+    await dialog.dismiss();
+  }
+  await tabs.getByRole('button', { name: 'История входа' }).click();
+  await expect(page.getByLabel('Название', { exact: true })).toHaveValue('Оставить в редакторе');
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { Telegram: { WebView: { receiveEvent: (name: string, value: object) => void } } }).Telegram.WebView;
+    bridge.receiveEvent('back_button_pressed', {});
+  });
+  await expect(page.getByLabel('Название', { exact: true })).toHaveValue('Оставить в редакторе');
+  expect(dismissed).toHaveLength(2);
+  page.off('dialog', dismissLeave);
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Закрыть форму' }).click();
   await page.getByLabel(/Добавить аудио/).setInputFiles({
     name: 'synthetic.mp3', mimeType: 'audio/mpeg', buffer: readFileSync(new URL('./fixtures/guest-program-silent.mp3', import.meta.url)),
   });
   await expect(page.getByLabel(/Заменить аудио/)).toBeEnabled();
   const cover = page.getByLabel(/Добавить обложку/);
   const file = { name: 'sample.png', mimeType: 'image/png', buffer: await sampleCover(page) };
+  await cover.setInputFiles({ ...file, buffer: Buffer.from('broken image') });
+  await expect(page.getByRole('alert')).toContainText('Не удалось открыть обложку');
+  expect(coverUploads).toBe(0);
   await cover.setInputFiles(file);
   await expect(page.getByRole('alert')).toContainText('Этот формат файла не поддерживается.');
   await expect(cover).toBeEnabled();
@@ -1533,4 +1557,220 @@ test('delegated photo publisher opens a saved album without editing actions', as
   await screenshot(page, 'permissions-photo-publish-320');
   await playlistBack(page);
   await expect(page.getByRole('button', { name: /Ночь на набережной/ })).toBeVisible();
+});
+
+test.describe('music upload from the packaged Mini App', () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const width of [320, 390, 430]) for (const theme of ['light', 'dark'] as const) {
+    test(`new DJ set at ${width} in ${theme}`, async ({ page, baseURL }, info) => {
+      const height = width === 320 ? 690 : width === 390 ? 844 : 900;
+      await page.setViewportSize({ width, height });
+      let credential = new URLSearchParams({
+        user: JSON.stringify({ id: 880011, first_name: 'Ирина' }), auth_date: '1', hash: 'fixture',
+      }).toString();
+      const profile = {
+        id: '1', clientId: '7', clientName: club, name: club, timezone: night.timezone,
+        businessRole: 'CLUB_MANAGER', permissions: ['client.club.read', 'client.club.operations.read'],
+        guestProgramPermissions: ['music.upload', 'music.publish', 'music.playlists.prepare'], availableActions: [],
+      };
+      let release = { ...track, published: false, hasCover: false, hasAudio: false };
+      const reopen = width === 320 && theme === 'light';
+      let creates = 0;
+      let creationKey: string | string[] | undefined;
+      let coverAttempts = 0;
+      let nightAvailable = true;
+      const writes: string[] = [];
+      const staff = music + '/staff';
+      const sample = readFileSync(new URL('./fixtures/guest-program-silent.mp3', import.meta.url));
+      const png = await sampleCover(page);
+      const server = await musicUploadServer(baseURL!, (req, res, { pathname, searchParams }, bytes) => {
+        const json = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+        if (pathname === '/api/client/clubs/1/profile') return json(profile);
+        if (pathname === '/api/client/clubs/1/operations') return json({ clubId: '1', clientId: '7', blocked: 'no_current_night' });
+        if (!pathname.startsWith(staff)) return res.writeHead(404).end('{}');
+        expect(req.headers['x-telegram-init-data']).toBe(credential);
+        if (req.method === 'GET') {
+          if (pathname === staff) return json({
+            upload: true, publish: true, catalogue: { items: creates ? [release] : [], next: null }, nights: nightAvailable ? [night] : [],
+          });
+          if (pathname === staff + '/22/cover') return res.writeHead(200, { 'content-type': 'image/png' }).end(png);
+          if (pathname === staff + '/22/audio') return res.writeHead(200, { 'content-type': 'audio/mpeg' }).end(sample);
+          return res.writeHead(404).end();
+        }
+        expect(req.method).toBe('POST');
+        writes.push(pathname.slice(staff.length) || 'create');
+        if (pathname === staff) {
+          const key = req.headers['idempotency-key'];
+          expect(key).toBeTruthy();
+          expect(JSON.parse(bytes.toString())).toEqual({ title: track.title, artist: track.artist, type: 'SET', nightId: night.id });
+          if (!creationKey) {
+            creationKey = key;
+            creates++;
+            if (reopen) {
+              res.writeHead(200, { 'content-length': 32, 'content-type': 'application/json' });
+              res.write('{', () => res.destroy());
+              return;
+            }
+          } else {
+            expect(key).toBe(creationKey);
+          }
+        } else if (pathname === staff + '/22/publication') {
+          expect(JSON.parse(bytes.toString())).toEqual({ revision: release.revision, publish: !release.published, rightsConfirmed: !release.published });
+          release = { ...release, published: !release.published, revision: String(Number(release.revision) + 1) };
+        } else {
+          expect(req.headers['content-type']).toContain('multipart/form-data');
+          expect(searchParams.get('revision')).toBe(release.revision);
+          if (pathname.endsWith('/audio')) {
+            expect(bytes.includes(sample)).toBe(true);
+            release = { ...release, revision: '2', hasAudio: true };
+          } else {
+            expect(pathname).toBe(staff + '/22/cover');
+            expect(bytes.includes(png)).toBe(true);
+            // Interrupt a response in progress. Dropping an idle keep-alive socket
+            // before headers lets Chromium transparently retry the connection.
+            if (++coverAttempts === 1) {
+              res.writeHead(200, { 'content-length': 32, 'content-type': 'application/json' });
+              res.write('{', () => res.destroy());
+              return;
+            }
+            release = { ...release, revision: '3', hasCover: true };
+          }
+        }
+        json(release);
+      });
+      const capture = async (label: string) => {
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>('.gc-music-staff img'), img => img.decode()));
+        });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        expect(await page.locator('.gc-music-staff').evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
+        const folder = process.env.CLB_MUSIC_SCREENSHOTS;
+        if (folder) await page.screenshot({ path: join(folder, [info.project.name, width, theme, label].join('-') + '.png') });
+      };
+      try {
+        const entry = new URLSearchParams({ tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
+        await page.goto(server.origin + '/app?mode=client&screen=management&resource=1#' + entry);
+        await telegramTheme(page, theme);
+        await page.getByRole('button', { name: /Музыка.*Треки и DJ-сеты/ }).click();
+        await page.getByRole('button', { name: 'Добавить трек или DJ-сет' }).click();
+        const audio = page.getByLabel('Выбрать аудиофайл');
+        const cover = page.getByLabel('Добавить обложку');
+        const save = page.getByRole('button', { name: 'Сохранить черновик' });
+        await expect(audio).toBeInViewport();
+        await expect(cover).toBeInViewport();
+        await expect(page.getByText(/50 МиБ/)).toBeVisible();
+        await expect(page.getByText(/5 МиБ/)).toBeVisible();
+        if (width >= 390) await expect(save).toBeInViewport({ ratio: 1 });
+        await capture('01-start');
+        await page.getByRole('button', { name: 'DJ-сет' }).click();
+        const choice = page.waitForEvent('filechooser');
+        await audio.click();
+        await (await choice).setFiles({ name: 'DJ Severn - Глубокий звук.mp3', mimeType: 'audio/mpeg', buffer: sample });
+        await cover.setInputFiles({ name: 'Винил.png', mimeType: 'image/png', buffer: png });
+        await expect(page.getByText('Винил.png', { exact: true })).toBeVisible();
+        if (width === 390) {
+          await cover.setInputFiles({ name: 'Broken.png', mimeType: 'image/png', buffer: Buffer.from('not a PNG') });
+          await expect(page.getByRole('alert')).toContainText('Осталась прежняя обложка');
+          await expect(page.getByText('Винил.png', { exact: true })).toBeVisible();
+          await save.scrollIntoViewIfNeeded();
+          await capture('08-unreadable');
+          expect(writes).toEqual([]);
+        }
+        await expect(page.getByLabel('Название')).toHaveValue(track.title);
+        await page.getByLabel('Клубная ночь').selectOption(night.id);
+        await audio.evaluate(node => {
+          const f = new File(['x'], 'Сет.mp3', { type: 'audio/mpeg' });
+          Object.defineProperty(f, 'size', { value: 144000000 });
+          Object.defineProperty(node, 'files', { configurable: true, value: [f] });
+          node.dispatchEvent(new Event('change', { bubbles: true }));
+          Reflect.deleteProperty(node, 'files');
+        });
+        await expect(page.getByRole('alert')).toContainText('50 МиБ');
+        await expect(page.getByText('DJ Severn - Глубокий звук.mp3')).toBeVisible();
+        await save.scrollIntoViewIfNeeded();
+        await capture('02-limit');
+        await cover.setInputFiles({ name: 'Винил.png', mimeType: 'image/png', buffer: png });
+        await save.scrollIntoViewIfNeeded();
+        await save.click({ trial: true });
+        await capture('03-ready');
+        if (width === 390) {
+          // Simulate returning to a cancelled night and a temporarily full WebView.
+          nightAvailable = false;
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+          await expect(page.getByRole('alert')).toContainText('Ночь больше недоступна');
+          await expect(save).toBeDisabled();
+          await save.scrollIntoViewIfNeeded();
+          await capture('09-night');
+          await page.getByLabel('Клубная ночь').selectOption('');
+          nightAvailable = true;
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+          await page.getByLabel('Клубная ночь').selectOption(night.id);
+          await page.evaluate(() => {
+            const original = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+              if (!key.startsWith('nc.music.pending.')) return original.call(this, key, value);
+              Storage.prototype.setItem = original;
+              throw new DOMException('Full', 'QuotaExceededError');
+            };
+          });
+          await save.click();
+          await expect(page.getByRole('alert')).toContainText('Запрос не отправлен');
+          await expect(page.getByLabel('Название')).toHaveValue(track.title);
+          await expect(page.getByText('Винил.png', { exact: true })).toBeVisible();
+          await save.scrollIntoViewIfNeeded();
+          await capture('10-storage');
+        }
+        expect(writes).toEqual([]);
+        await save.click();
+        if (reopen) {
+          await expect(page.getByText(/Сохранение не подтверждено/)).toBeVisible();
+          // Plain reload has no launch data. A new launch supplies a fresh Telegram session.
+          await page.reload();
+          await expect(page.getByText('Нужна авторизация в Telegram')).toBeVisible();
+          await page.goto('about:blank');
+          credential = credential.replace('auth_date=1', 'auth_date=2');
+          entry.set('tgWebAppData', credential);
+          await page.goto(server.origin + '/app?mode=client&screen=management&resource=1#' + entry);
+          await telegramTheme(page, theme);
+          await page.getByRole('button', { name: /Музыка.*Треки и DJ-сеты/ }).click();
+          await expect(page.getByText('Черновик', { exact: true })).toBeVisible();
+          expect(writes).toEqual(['create']);
+          await page.getByRole('button', { name: 'Добавить трек или DJ-сет' }).click();
+          await page.getByRole('button', { name: 'DJ-сет' }).click();
+          await audio.setInputFiles({ name: 'DJ Severn - Глубокий звук.mp3', mimeType: 'audio/mpeg', buffer: sample });
+          await cover.setInputFiles({ name: 'Винил.png', mimeType: 'image/png', buffer: png });
+          await page.getByLabel('Клубная ночь').selectOption(night.id);
+          await save.click();
+        }
+        const retry = page.getByRole('button', { name: 'Повторить загрузку обложки' });
+        await expect(retry).toBeEnabled();
+        await retry.scrollIntoViewIfNeeded();
+        await expect(page.getByText('Сохранено', { exact: true })).toBeVisible();
+        await capture('04-retry');
+        await retry.click();
+        await expect(page.getByText('Черновик сохранён в медиатеке.')).toBeVisible();
+        await expect(page.locator('img.gc-music-cover')).toBeVisible();
+        expect(writes).toEqual([...(reopen ? ['create', 'create'] : ['create']), '/22/audio', '/22/cover', '/22/cover']);
+        const publish = page.getByRole('button', { name: 'Опубликовать', exact: true });
+        await expect(publish).toBeDisabled();
+        await page.locator('.gc-music-staff').evaluate(node => node.scrollIntoView({ block: 'start' }));
+        await capture('05-saved');
+        await publish.scrollIntoViewIfNeeded();
+        await expect(publish).toBeInViewport({ ratio: 1 });
+        await page.getByRole('checkbox', { name: /Подтверждаю права/ }).check();
+        await expect(publish).toBeEnabled();
+        await capture('06-rights');
+        await publish.click();
+        await expect(page.getByText('Опубликовано', { exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'Слушать', exact: true }).click();
+        await expect(page.locator('audio')).toHaveAttribute('src', /^blob:/);
+        await expect(page.locator('img.gc-music-cover')).toBeVisible();
+        await capture('07-published');
+        await page.getByRole('button', { name: 'Снять с публикации' }).click();
+        await expect(page.getByText('Черновик', { exact: true })).toBeVisible();
+        expect(creates).toBe(1);
+      } finally { server.close(); }
+    });
+  }
 });

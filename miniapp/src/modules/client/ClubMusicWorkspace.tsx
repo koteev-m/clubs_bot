@@ -14,6 +14,7 @@ export function ClubMusicWorkspace({
   canAnnounce: boolean; canManageReleases: boolean; canPreparePlaylists: boolean; canPublishPlaylists: boolean; canLeave: () => boolean;
   reportPending: (pending: boolean) => void; reportDirty: (dirty: boolean) => void;
 }) {
+  const [editing, setEditing] = useState(false);
   const [target, setTarget] = useState<MusicNewsTarget>();
   const [showPlaylists, setShowPlaylists] = useState(direct === 'playlists');
   const [playlist, setPlaylist] = useState<string>();
@@ -41,10 +42,10 @@ export function ClubMusicWorkspace({
   const title = announcing ? 'Новости клуба' : managingPlaylists ? 'Подборки клуба' : 'Музыка';
   return <Shell title={title} subtitle={name} back={goBack} backDisabled={backDisabled}>
     <div hidden={announcing || managingPlaylists}>
-      {!direct && canManagePlaylists && <button type="button" className="ob-button" disabled={backDisabled}
+      {!direct && !editing && canManagePlaylists && <button type="button" className="ob-button" disabled={backDisabled}
         onClick={() => { if (canLeave()) setShowPlaylists(true); }}><ListMusic size={18} />Подборки клуба</button>}
       {direct !== 'playlists' && canManageReleases && <div className="gc-shell gc-staff-program">
-        <GuestMusicStaff credential={credential} clubId={clubId} reportPending={reportPending}
+        <GuestMusicStaff credential={credential} clubId={clubId} reportPending={reportPending} reportDirty={reportDirty} reportEditing={setEditing}
           openNews={canAnnounce ? (release, button) => {
             trigger.current = button;
             setTarget({ id: release.id, title: release.title, revision: release.revision });
