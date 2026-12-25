@@ -4,7 +4,11 @@ import { GuestInvitationStaff } from '../guest-cabinet/GuestInvitationStaff';
 import { GuestLoyaltyStaff, GuestVisitStaff } from './GuestVisitStaff';
 import '../guest-cabinet/guest-cabinet.css';
 
-export function ClubGuestProgramStaff({ clubId, credential, permissions, only }: {
+export function ClubGuestProgramStaff({ clubId, credential, permissions, only, music }: {
+  music?: {
+    canLeave: () => boolean; pending: boolean;
+    reportDirty: (dirty: boolean) => void; reportPending: (pending: boolean) => void;
+  };
   only?: 'invitations' | 'visits' | 'loyalty';
   clubId: string;
   credential: string;
@@ -12,7 +16,8 @@ export function ClubGuestProgramStaff({ clubId, credential, permissions, only }:
 }) {
   const props = { clubId, credential };
   const sections = [
-    { id: 'music', label: 'Музыка', visible: permissions.some((code) => code === 'music.upload' || code === 'music.publish'), content: <GuestMusicStaff {...props} /> },
+    { id: 'music', label: 'Музыка', visible: permissions.some((code) => code === 'music.upload' || code === 'music.publish'), content: <GuestMusicStaff {...props}
+      reportDirty={music?.reportDirty} reportPending={music?.reportPending} /> },
     { id: 'invitations', label: 'Приглашения и вход', visible: permissions.some((code) => code.startsWith('invitations.')), content: <GuestInvitationStaff {...props} /> },
     { id: 'visits', label: 'История входа', visible: permissions.includes('visits.correct'), content: <GuestVisitStaff {...props} /> },
     { id: 'loyalty', label: 'Лояльность', visible: permissions.includes('loyalty.manage'), content: <GuestLoyaltyStaff {...props} /> },
@@ -23,7 +28,10 @@ export function ClubGuestProgramStaff({ clubId, credential, permissions, only }:
   return <div className="gc-shell gc-staff-program">
     {sections.length > 1 && <nav className="ob-actions" aria-label="Настройки гостевой программы">
       {sections.map((section) => <button key={section.id} className="ob-button" aria-pressed={active.id === section.id}
-        onClick={() => select(section.id)}>{section.label}</button>)}
+        disabled={active.id === 'music' && music?.pending}
+        onClick={() => {
+          if (active.id !== section.id && (active.id !== 'music' || !music || music.canLeave())) select(section.id);
+        }}>{section.label}</button>)}
     </nav>}
     {active.content}
   </div>;

@@ -63,7 +63,7 @@ it('a publication-only employee approves the displayed revision and cannot uploa
   fireEvent.click(publish);
   await screen.findByRole('button', { name: 'Снять с публикации' });
   expect(request).toHaveBeenCalledWith(base + '/staff/12/publication', {
-    method: 'POST', data: { publish: true, rightsConfirmed: true, revision: '3' },
+    method: 'POST', data: { publish: true, rightsConfirmed: true, revision: '3' }, signal: expect.any(AbortSignal),
   });
 });
 

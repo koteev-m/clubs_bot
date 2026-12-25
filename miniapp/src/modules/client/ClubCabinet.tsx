@@ -696,8 +696,10 @@ function Cabinet({
     </Shell>;
   }
   if (profile && guestProgramOpen && hasGuestProgram) {
-    return <Shell title="Гостевая программа" subtitle={profile.name} back={() => setGuestProgramOpen(false)}>
-      <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions} />
+    return <Shell title="Гостевая программа" subtitle={profile.name} backDisabled={pending}
+      back={() => { if (canLeave()) setGuestProgramOpen(false); }}>
+      <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions}
+        music={{ canLeave, pending, reportDirty: trackDirty, reportPending: trackPending }} />
     </Shell>;
   }
   if (staffHome || mode === 'settings' || mode === 'management' || mode === 'table-conditions') {

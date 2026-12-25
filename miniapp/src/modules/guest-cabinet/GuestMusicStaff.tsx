@@ -1,146 +1,266 @@
-import { useEffect, useRef, useState } from 'react';
-import axios from 'axios';
-import { FilePickerInput, fileUploadPaused, useFileUploadReady } from '../../shared/ui/FilePickerInput';
-import { commandKey } from '../../shared/api/commandKey';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Plus } from 'lucide-react';
+import { FilePickerSession, fileUploadPaused } from '../../shared/ui/FilePickerInput';
 import { errorStatus, guestApi, guestError } from './guest-api';
-import { musicPath, nightLabel, ReleaseCard, type MusicContext, type MusicWorkspace, type Release } from './GuestMusic';
+import { musicPath, ReleaseCard, type MusicContext, type MusicWorkspace, type Release } from './GuestMusic';
+import { MusicDraftForm, MusicPicker, type Change } from './MusicDraftForm';
+import { findStaffRelease, mediaError, mediaProblem, uploadMedia, type MediaKind } from './musicUpload';
 
 type StaffMusicContext = MusicContext & {
   openNews?: (release: Release, trigger: HTMLButtonElement) => void;
   reportPending?: (pending: boolean) => void;
+  reportEditing?: (active: boolean) => void;
+  reportDirty?: (dirty: boolean) => void;
 };
 
 export function GuestMusicStaff(props: StaffMusicContext) {
   return <MusicWorkspaceView key={props.clubId + '/' + props.credential} {...props} />;
 }
 
-function MusicWorkspaceView({ clubId, credential, openNews, reportPending }: StaffMusicContext) {
+const accessLost = (error: unknown) => [401, 403, 404].includes(errorStatus(error) ?? 0);
+
+function MusicWorkspaceView({ clubId, credential, openNews, reportPending, reportDirty, reportEditing }: StaffMusicContext) {
   const [workspace, setWorkspace] = useState<MusicWorkspace>();
   const [cursor, setCursor] = useState<string | null>(null);
   const [attempt, retry] = useState(0);
   const [selected, select] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [readFailed, setReadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const uploadReady = useFileUploadReady();
-  const mutating = useRef(false);
   const [newDraft, showForm] = useState(false);
-  const [title, setTitle] = useState('');
-  const [artist, setArtist] = useState('');
-  const [type, setType] = useState('TRACK');
-  const [night, setNight] = useState('');
-  const creation = useRef<{ json: string; key: string }>();
+  const session = useContext(FilePickerSession);
+  const active = useRef<AbortController>();
+  const reading = useRef<AbortController>();
+  const refreshAfterWrite = useRef(false);
+  const mounted = useRef(false);
   const base = musicPath(clubId) + '/staff';
   const request = guestApi(credential);
+
   useEffect(() => {
+    mounted.current = true;
+    function pause() {
+      reading.current?.abort();
+      active.current?.abort();
+      setLoading(true);
+    }
+    function resume() {
+      if (document.hidden) pause();
+      else { setLoading(true); retry(n => n + 1); }
+    }
+    function restored(event: PageTransitionEvent) { if (event.persisted) resume(); }
+    window.addEventListener('pageshow', restored);
+    window.addEventListener('pagehide', pause);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      mounted.current = false;
+      active.current?.abort();
+      window.removeEventListener('pageshow', restored);
+      window.removeEventListener('pagehide', pause);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session.ready) {
+      setLoading(true);
+      active.current?.abort();
+      return;
+    }
+    if (document.hidden) return;
+    if (active.current) {
+      refreshAfterWrite.current = true;
+      return;
+    }
     const controller = new AbortController();
-    setLoading(true); setError('');
+    reading.current = controller;
+    setLoading(true);
+    setError('');
     void guestApi(credential)<MusicWorkspace>(base + (cursor ? '?before=' + cursor : ''), { signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) setWorkspace(value); })
-      .catch(reason => { if (!controller.signal.aborted) { setError(guestError(reason)); setWorkspace(undefined); } })
+      .then(value => {
+        if (controller.signal.aborted) return;
+        if (!value.upload) showForm(false);
+        setReadFailed(false);
+        setWorkspace(value);
+      })
+      .catch(reason => {
+        if (controller.signal.aborted) return;
+        select('');
+        setReadFailed(true);
+        setError(guestError(reason));
+        if (accessLost(reason)) {
+          setWorkspace(undefined);
+          showForm(false);
+          setNotice('');
+        }
+      })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [base, credential, cursor, attempt]);
+  }, [base, credential, cursor, attempt, session.ready]);
+
+  useEffect(() => {
+    reportEditing?.(newDraft);
+    return () => reportEditing?.(false);
+  }, [newDraft, reportEditing]);
+
   useEffect(() => {
     reportPending?.(busy);
     return () => reportPending?.(false);
   }, [busy, reportPending]);
-  async function change(action: () => Promise<void>) {
-    if (mutating.current) return;
-    mutating.current = true; setBusy(true); setError('');
-    try { await action(); }
-    catch (reason) {
-      if ([401, 403, 404].includes(errorStatus(reason) ?? 0)) setWorkspace(undefined);
-      setError(errorStatus(reason) === 413 ? 'Файл превышает допустимый размер.' :
-        errorStatus(reason) === 415 ? 'Этот формат файла не поддерживается.' :
-          errorStatus(reason) === 409 ? 'Материал изменился. Обновите список и проверьте текущую версию.' : guestError(reason));
+
+  const blocked = busy || loading || readFailed || !session.ready;
+  const change: Change = async (action, failed) => {
+    if (blocked || active.current) return;
+    if (!session.isCurrent() || document.hidden) { setError(fileUploadPaused); return; }
+    const controller = new AbortController();
+    reading.current?.abort();
+    active.current = controller;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await action(controller.signal);
+    } catch (reason) {
+      if (!mounted.current) return;
+      if (accessLost(reason)) {
+        setWorkspace(undefined);
+        showForm(false);
+        setError('Доступ к музыке изменился. Обновите медиатеку.');
+      } else if (failed) failed(reason);
+      else setError(errorStatus(reason) === 409 ? 'Материал изменился. Обновите список и проверьте текущую версию.' :
+        controller.signal.aborted ? 'Действие прервано. Проверьте состояние материала.' : guestError(reason));
+    } finally {
+      active.current = undefined;
+      if (mounted.current) {
+        setBusy(false);
+        if (refreshAfterWrite.current) {
+          refreshAfterWrite.current = false;
+          retry(n => n + 1);
+        }
+      }
     }
-    finally { mutating.current = false; setBusy(false); }
-  }
+  };
+
   function updated(release: Release) {
     setWorkspace(current => current && ({
       ...current, catalogue: { ...current.catalogue, items: current.catalogue.items.map(it => it.id === release.id ? release : it) },
     }));
   }
-  const create = () => change(async () => {
-    const draft = { title: title.trim(), artist: artist.trim(), type, nightId: night || null };
-    const json = JSON.stringify(draft);
-    if (creation.current?.json !== json) creation.current = { json, key: commandKey() };
-    await request<Release>(base, { method: 'POST', data: draft, key: creation.current.key });
-    creation.current = undefined; showForm(false); setTitle(''); setArtist(''); setNight(''); setCursor(null);
-    retry(n => n + 1);
-  });
-  return <section className="gc-music-staff">
-    <h2>Музыка клуба</h2>
-    {loading && <p role="status">Загружаем материалы…</p>}
-    {error && <p role="alert">{error} <button type="button" className="gc-link" onClick={() => retry(n => n + 1)}>Обновить</button></p>}
-    {!loading && workspace && <>
-      {workspace.upload && !newDraft && <button className="gc-secondary" onClick={() => showForm(true)}>Добавить трек или DJ-сет</button>}
-      {workspace.upload && newDraft && <form onSubmit={e => { e.preventDefault(); void create(); }}>
-        <label>Формат<select value={type} onChange={e => setType(e.target.value)}><option value="TRACK">Трек</option><option value="SET">DJ-сет</option></select></label>
-        <label>Название<input maxLength={160} required value={title} onChange={e => setTitle(e.target.value)} /></label>
-        <label>Исполнитель<input maxLength={160} required value={artist} onChange={e => setArtist(e.target.value)} /></label>
-        <label>Клубная ночь<select value={night} onChange={e => setNight(e.target.value)}>
-          <option value="">Без привязки к ночи</option>
-          {workspace.nights.map(n => <option key={n.id} value={n.id}>{[nightLabel(n.date), n.title].filter(Boolean).join(' · ')}</option>)}
-        </select></label>
-        <button type="submit" className="gc-primary" disabled={busy || !title.trim() || !artist.trim()}>Создать черновик</button>
-        <button type="button" className="gc-link" disabled={busy} onClick={() => showForm(false)}>Закрыть</button>
-      </form>}
-      {!workspace.catalogue.items.length && <p>В клубной медиатеке пока нет материалов.</p>}
-      {workspace.catalogue.items.map(item => <ReleaseCard key={item.id} item={item} base={base} credential={credential}
-        selected={selected === item.id} listen={() => select(item.id)}>
-        <MusicReleaseEditor key={item.id + '/' + item.revision} item={item} workspace={workspace} busy={busy}
-          upload={async (kind, file) => {
-            if (!uploadReady()) {
-              setError(fileUploadPaused);
-              return;
-            }
-            await change(async () => {
-              const data = new FormData(); data.set('file', file);
-              const result = await axios.post<Release>(base + '/' + item.id + '/' + kind + '?revision=' + item.revision, data, {
-                headers: { 'X-Telegram-Init-Data': credential }, timeout: 300_000,
-              });
-              updated(result.data);
-            });
-          }}
-          publish={confirmed => change(async () => updated(await request<Release>(base + '/' + item.id + '/publication', {
-            method: 'POST', data: { revision: item.revision, publish: !item.published, rightsConfirmed: confirmed },
-          })))} />
-        {workspace.publish && item.published && openNews && <button className="gc-secondary" type="button"
-          disabled={busy} onClick={event => { select(''); openNews(item, event.currentTarget); }}>
-          К предпросмотру новости
-        </button>}
-      </ReleaseCard>)}
-      {workspace.catalogue.next && <button className="gc-secondary" onClick={() => setCursor(workspace.catalogue.next)}>Следующие материалы</button>}
-      {cursor && <button className="gc-link" onClick={() => setCursor(null)}>К новым материалам</button>}
-    </>}
-  </section>;
+  function close(release?: Release, message = '', before: string | null = null) {
+    showForm(false);
+    setNotice(message);
+    setSaved(!!release);
+    if (release) {
+      setWorkspace(previous => previous && ({
+        ...previous, catalogue: { ...previous.catalogue, items: [release, ...previous.catalogue.items.filter(it => it.id !== release.id)] },
+      }));
+    }
+    if (release || message) { setCursor(before); retry(n => n + 1); }
+  }
+
+  // FilePickerInput retains a native selection until the refreshed workspace
+  // confirms access. A different revision or account remounts its editor.
+  return <FilePickerSession.Provider value={{ ready: !blocked, isCurrent: session.isCurrent }}>
+    <section className="gc-music-staff">
+      {loading && <p role="status">Загружаем материалы…</p>}
+      {error && <p role="alert" className="gc-media-alert">{error} <button type="button" className="gc-link"
+        disabled={busy || loading} onClick={() => retry(n => n + 1)}>Обновить</button></p>}
+      {workspace && (workspace.upload && newDraft ?
+        <MusicDraftForm clubId={clubId} credential={credential} workspace={workspace} busy={blocked}
+          change={change} reportDirty={reportDirty} close={close} refreshed={setWorkspace} /> :
+        <>
+          <h2>Медиатека</h2>
+          {workspace.upload && <button type="button" className="gc-primary gc-music-add" disabled={blocked}
+            onClick={() => { setError(''); setNotice(''); select(''); showForm(true); }}>
+            <Plus size={18} aria-hidden />Добавить трек или DJ-сет
+          </button>}
+          {notice && <div role="status" className="gc-music-notice">{saved && <CheckCircle2 size={18} aria-hidden />}{notice}</div>}
+          {!loading && !readFailed && !workspace.catalogue.items.length && <p>В клубной медиатеке пока нет материалов.</p>}
+          <div hidden={readFailed}>{workspace.catalogue.items.map(item => <ReleaseCard key={item.id} item={item} base={base} credential={credential}
+            selected={selected === item.id} listen={() => select(item.id)}>
+            <MusicReleaseEditor key={item.id + '/' + item.revision + '/' + workspace.upload + '/' + workspace.publish}
+              item={item} workspace={workspace} busy={blocked}
+              upload={(kind, file, failed, retrying) => change(async signal => {
+                if (retrying) {
+                  const { page, found, before } = await findStaffRelease(request, base, item.id, signal);
+                  if (signal.aborted) return;
+                  if (!page.upload || !found || found.revision !== item.revision || found.published) {
+                    setCursor(before);
+                    setWorkspace(page);
+                    setSaved(false);
+                    setNotice('Материал изменился. Проверьте сохранённые файлы.');
+                    return;
+                  }
+                }
+                if (!session.isCurrent() || document.hidden) { setError(fileUploadPaused); return; }
+                const result = await uploadMedia(base, credential, item, kind, file, signal);
+                if (!signal.aborted) updated(result);
+              }, failed)}
+              refresh={() => retry(n => n + 1)}
+              publish={confirmed => change(async signal => {
+                const saved = await request<Release>(base + '/' + item.id + '/publication', {
+                  method: 'POST', data: { revision: item.revision, publish: !item.published, rightsConfirmed: confirmed }, signal,
+                });
+                if (!signal.aborted) updated(saved);
+              })} />
+            {workspace.publish && item.published && openNews && <button className="gc-secondary" type="button"
+              disabled={blocked} onClick={event => { select(''); openNews(item, event.currentTarget); }}>
+              К предпросмотру новости
+            </button>}
+          </ReleaseCard>)}</div>
+          {workspace.catalogue.next && <button className="gc-secondary" disabled={blocked}
+            onClick={() => setCursor(workspace.catalogue.next)}>Следующие материалы</button>}
+          {cursor && <button className="gc-link" disabled={blocked} onClick={() => setCursor(null)}>К новым материалам</button>}
+        </>)}
+    </section>
+  </FilePickerSession.Provider>;
 }
 
-function MusicReleaseEditor({ item, workspace, busy, upload, publish }: {
+function MusicReleaseEditor({ item, workspace, busy, upload, publish, refresh }: {
   item: Release; workspace: MusicWorkspace; busy: boolean;
-  upload: (kind: 'audio' | 'cover', file: File) => Promise<void>; publish: (confirmed: boolean) => Promise<void>;
+  upload: (kind: MediaKind, file: File, failed: (reason: unknown) => void, retrying: boolean) => Promise<void>;
+  publish: (confirmed: boolean) => Promise<void>; refresh: () => void;
 }) {
+  const [inspecting, setInspecting] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [failure, setFailure] = useState<{ message: string; retry?: () => void; conflict?: boolean }>();
+  const [pending, setPending] = useState('');
+  async function replace(kind: MediaKind, file: File, retrying = false) {
+    const problem = mediaProblem(kind, file);
+    if (problem) { setFailure({ message: problem }); return; }
+    setFailure(undefined);
+    setPending(file.name);
+    setConfirmed(false);
+    await upload(kind, file, reason => {
+      const status = errorStatus(reason);
+      if (status === 409) setFailure({ message: 'Версия изменилась. Сверьте файлы в медиатеке.', retry: refresh, conflict: true });
+      else setFailure({ message: mediaError(kind, reason), retry: !status || status >= 500 ? () => void replace(kind, file, true) : undefined });
+    }, retrying);
+    setPending('');
+  }
   return <div className="gc-music-actions">
     <strong>{item.published ? 'Опубликовано' : 'Черновик'}</strong>
     {workspace.upload && !item.published && <>
-      <label>{item.hasAudio ? 'Заменить аудио' : 'Добавить аудио'} · до 50 МБ
-        <FilePickerInput accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg" disabled={busy} onFiles={([file]) => {
-          if (file) void upload('audio', file);
-        }} /></label>
-      <label>{item.hasCover ? 'Заменить обложку' : 'Добавить обложку'} · до 5 МБ
-        <FilePickerInput accept="image/jpeg,image/png,image/webp" disabled={busy} onFiles={([file]) => {
-          if (file) void upload('cover', file);
-        }} /></label>
+      {(!item.hasAudio || !item.hasCover) && <small className="gc-muted">Выберите недостающие файлы заново на устройстве.</small>}
+      <MusicPicker kind="audio" label={item.hasAudio ? 'Заменить аудио' : 'Добавить аудио'} disabled={busy || inspecting}
+        pick={file => void replace('audio', file)} />
+      <MusicPicker kind="cover" label={item.hasCover ? 'Заменить обложку' : 'Добавить обложку'} disabled={busy}
+        inspecting={setInspecting} reject={message => {
+          setConfirmed(false);
+          setFailure({ message });
+        }} pick={file => void replace('cover', file)} />
+      {pending && <div role="status" className="gc-upload-progress">Загружаем {pending}…</div>}
+      {failure && <div role="alert" className="gc-media-alert">{failure.message}
+        {failure.retry && <button type="button" className="gc-link" disabled={busy} onClick={failure.retry}>
+          {failure.conflict ? 'Обновить' : 'Повторить'}
+        </button>}</div>}
     </>}
     {workspace.publish && (item.published ?
       <button className="gc-secondary" disabled={busy} onClick={() => void publish(false)}>Снять с публикации</button> :
       item.hasAudio && item.hasCover ? <>
-        <label className="gc-music-rights"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+        <label className="gc-music-rights"><input type="checkbox" disabled={busy} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
           Подтверждаю права клуба на публикацию аудио и обложки.</label>
-        <button disabled={busy || !confirmed} className="gc-primary" onClick={() => void publish(confirmed)}>Опубликовать</button>
-      </> : <p>Для публикации нужны аудио и обложка.</p>)}
+        <button disabled={busy || inspecting || !!failure?.retry || !confirmed} className="gc-primary" onClick={() => void publish(confirmed)}>Опубликовать</button>
+      </> : !workspace.upload && <p>Для публикации нужны аудио и обложка.</p>)}
   </div>;
 }

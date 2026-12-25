@@ -35,6 +35,51 @@ class MusicUploadLifecycleTest {
     val deadline: Timeout = Timeout.seconds(20)
 
     @Test
+    fun `club music accepts the last byte but not the next byte of either media limit`() =
+        runBlocking {
+            assertEquals(50L * 1024 * 1024, MAX_AUDIO_SIZE_BYTES)
+            assertEquals(5L * 1024 * 1024, MAX_COVER_SIZE_BYTES)
+            val before = tempFiles()
+            for ((limit, type, types) in listOf(
+                Triple(MAX_AUDIO_SIZE_BYTES, ContentType.Audio.MPEG, AUDIO_CONTENT_TYPES),
+                Triple(MAX_COVER_SIZE_BYTES, ContentType.Image.PNG, COVER_CONTENT_TYPES),
+            )) {
+                for (size in listOf(0L, limit - 1, limit, limit + 1)) {
+                    val channel = ByteChannel(autoFlush = true)
+                    val producer =
+                        launch {
+                            val block = ByteArray(32 * 1024)
+                            repeat((size / block.size).toInt()) { channel.writeFully(block) }
+                            if (size % block.size != 0L) channel.writeFully(ByteArray((size % block.size).toInt()))
+                            channel.flushAndClose()
+                        }
+                    val parts = Parts(file(channel, type = type))
+                    val result = receiveMusicUpload(parts, ByteChannel(), limit, types)
+                    producer.join()
+                    when {
+                        size == 0L ->
+                            assertEquals(HttpStatusCode.BadRequest, assertIs<MusicUploadResult.Error>(result).status)
+                        size > limit -> {
+                            val error = assertIs<MusicUploadResult.Error>(result)
+                            assertEquals(HttpStatusCode.PayloadTooLarge, error.status)
+                        }
+                        else -> {
+                            val saved = assertIs<MusicUploadResult.Ok>(result)
+                            try {
+                                assertEquals(size, saved.sizeBytes)
+                                assertEquals(size, Files.size(saved.tempFile))
+                            } finally {
+                                Files.deleteIfExists(saved.tempFile)
+                            }
+                        }
+                    }
+                    assertEquals(1, parts.disposed)
+                    assertEquals(before, tempFiles())
+                }
+            }
+        }
+
+    @Test
     fun `failed multipart body preserves request limit instead of empty upload`() =
         runBlocking {
             val before = tempFiles()
