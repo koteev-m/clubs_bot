@@ -1,6 +1,10 @@
-model = "gpt-6.2-sol"
-model_reasoning_effort = "medium"
+# Модель ведущего и уровень рассуждения. При смене модели проверь поддержку уровня.
+model = "gpt-6.3-astra"
+model_reasoning_effort = "xhigh"
 service_tier = "default"
 
 [agents]
+# Общие настройки помощников. Не дублируй их в файлах ролей.
+default_subagent_model = "gpt-6.2-sol"
+default_subagent_reasoning_effort = "high"
 max_concurrent_threads_per_session = 2
