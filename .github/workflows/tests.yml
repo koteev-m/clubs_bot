@@ -213,7 +213,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [application, application-club, data-client, data-other]
+        shard: [application, application-club, application-guest-bot, data-client, data-other]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -270,12 +270,17 @@ jobs:
               suite=com.example.bot.tools.BootstrapValidatePostgresIT
               cases=('PostgreSQL 16 validation preserves full dump on positive and negative evidence')
               ;;
-            application-club)
+            application-club|application-guest-bot)
               tasks=(:app-bot:test --rerun "-PciApplicationShard=$PG_SHARD")
               module=app-bot
               check_xml=--verify-junit-case
-              suite=com.example.bot.routes.BusinessOwnershipPostgresRoutesIT
-              cases=('existing prepared reads survive ownership and manager migrations on the same connection')
+              if [[ "$PG_SHARD" == application-club ]]; then
+                suite=com.example.bot.routes.BusinessOwnershipPostgresRoutesIT
+                cases=('existing prepared reads survive ownership and manager migrations on the same connection')
+              else
+                suite=com.example.bot.routes.GuestClubNewsPostgresIT
+                cases=('isolated rehearsal limits all three queues to one guest and one opted in employee')
+              fi
               ;;
             data-client)
               check_xml=--verify-junit-case

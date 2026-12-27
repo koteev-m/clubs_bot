@@ -143,12 +143,19 @@ tasks.test {
     providers.gradleProperty("ciPostgresShard").orNull?.let { shard ->
         require(providers.gradleProperty("runIT").orNull == "true") { "PostgreSQL shards require -PrunIT=true" }
         useJUnitPlatform { includeTags("it") }
-        val clientClasses =
-            listOf("com/example/bot/data/client/onboarding/**", "com/example/bot/data/client/bindings/**")
-        when (shard) {
-            "data-client" -> include(clientClasses)
-            "data-other" -> exclude(clientClasses)
-            else -> error("Unknown PostgreSQL data shard: $shard")
+        require(shard == "data-client" || shard == "data-other") { "Unknown PostgreSQL data shard: $shard" }
+        // Never prune a directory: data-other owns some files inside bindings.
+        val client = "com/example/bot/data/client/"
+        exclude { file ->
+            if (file.isDirectory) return@exclude false
+            val path = file.relativePath.pathString
+            val maintenance =
+                path.substringBeforeLast('/') == "${client}bindings" &&
+                    file.name.startsWith("CommitMaintenance") &&
+                    file.name.endsWith(".class")
+            val clientClass =
+                path.startsWith("${client}onboarding/") || (path.startsWith("${client}bindings/") && !maintenance)
+            clientClass != (shard == "data-client")
         }
     }
     if (project.hasProperty("runIT")) {

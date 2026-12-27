@@ -29,7 +29,8 @@ ALLOWED_SKIPS = {
 
 
 def verify(shard, started_ns):
-    if shard not in {"application", "application-club", "data-client", "data-other"}:
+    app_only = {"application-club", "application-guest-bot"}
+    if shard not in {"application", *app_only, "data-client", "data-other"}:
         raise SystemExit("unknown PostgreSQL shard")
     reports = 0
     skips = 0
@@ -37,7 +38,7 @@ def verify(shard, started_ns):
         module = path.parents[3].as_posix()
         if (module == "core-data") != (shard in {"data-client", "data-other"}):
             continue
-        if shard == "application-club" and module != "app-bot":
+        if shard in app_only and module != "app-bot":
             continue
         if path.is_symlink() or not path.is_file() or path.stat().st_mtime_ns <= started_ns:
             raise SystemExit(f"invalid or stale JUnit report: {path}")
@@ -46,8 +47,11 @@ def verify(shard, started_ns):
         cases = suite.findall("testcase")
         skipped = [case for case in cases if case.find("skipped") is not None]
         if (suite.tag != "testsuite" or not cases or int(suite.attrib["tests"]) != len(cases)
-                or int(suite.attrib["skipped"]) != len(skipped)):
-            raise SystemExit(f"inconsistent JUnit counts: {path}")
+                or int(suite.attrib["skipped"]) != len(skipped)
+                or any(int(suite.get(key, "0")) for key in ("errors", "failures"))
+                or any(not case.get("name") or case.get("classname") != suite.attrib["name"]
+                       or case.find("failure") is not None or case.find("error") is not None for case in cases)):
+            raise SystemExit(f"inconsistent or failing JUnit report: {path}")
         for case in skipped:
             allowed = ALLOWED_SKIPS.get((shard, module, suite.attrib["name"]), ())
             if case.attrib["classname"] != suite.attrib["name"] or case.attrib["name"] not in allowed:
