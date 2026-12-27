@@ -1358,6 +1358,7 @@ module WorkflowCapabilityPolicy
         },
         {
           "name" => "Verify resolved production dependency graph (blocking)",
+          "env" => {"CLB_MAVEN_HANDOFF" => "job"},
           "run" =>
             "./scripts/retry-command.sh --maven-429 ./gradlew verifyResolvedProductionDependencyGraph " \
             "--dependency-verification=strict --no-configuration-cache --console=plain",

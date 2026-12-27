@@ -87,6 +87,7 @@ module TestsWorkflow
       "Guard: no dynamic versions in version catalogs", "Validate Gradle Wrapper", "Set up JDK 21",
       "Gradle cache & setup", "Env versions", "Guard: no project-level repositories",
     ], "#{PATH}: setup and dependency guards")
+    policy.validate_exact_value(setup.last["env"], {"CLB_MAVEN_HANDOFF" => "job"}, "#{PATH}: Maven handoff")
     policy.validate_exact_value(setup[4], {
       "name" => "Validate Gradle Wrapper",
       "uses" => "gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92",

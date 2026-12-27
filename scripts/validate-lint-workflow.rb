@@ -123,6 +123,7 @@ expected_lint_steps = [
   "Checkout",
   "Set up JDK 21",
   "Gradle cache & setup",
+  "Resolve Gradle configuration",
   "Validate payment hardening structure",
   "Payment hardening required runtime",
   "Quality gate regression self-check",
@@ -345,8 +346,14 @@ expected_setup = [
     "with" => {"cache-disabled" => false, "gradle-version" => "wrapper", "cache-provider" => "basic",
                "cache-read-only" => true},
   },
+  {
+    "name" => "Resolve Gradle configuration",
+    "env" => {"CLB_MAVEN_HANDOFF" => "job"},
+    "run" => "./scripts/retry-command.sh --maven-429 ./gradlew help --dependency-verification=strict " \
+             "--no-configuration-cache --no-build-cache --console=plain",
+  },
 ]
-reject_contract("core checkout/JDK/cache setup changed") unless lint_steps.first(3) == expected_setup
+reject_contract("core checkout/JDK/cache setup changed") unless lint_steps.first(expected_setup.length) == expected_setup
 
 unless jobs.fetch("lint-scope") == {"uses" => "./.github/workflows/change-scope.yml"}
   reject_contract("change scope workflow must run unconditionally")

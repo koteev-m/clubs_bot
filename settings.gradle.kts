@@ -4,14 +4,20 @@ rootProject.name = "bot_for_add_prod"
 
 pluginManagement {
     repositories {
+        // Match the temporary buildSrc fallback. Normally use the portal first.
+        if (providers.environmentVariable("CLB_KOTLIN_MIRROR").orNull == "1") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2") {
+                content {
+                    includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")
+                }
+            }
+        }
         gradlePluginPortal()
         mavenCentral()
-        // Fallback на mirror Google, если repo.maven.apache.org даёт 5xx
+        // Retain the existing fallback scope for other JetBrains and Ktor modules.
         maven("https://maven-central.storage-download.googleapis.com/maven2") {
             content {
-                // Kotlin Gradle Plugin и родственные артефакты
                 includeGroupByRegex("org\\.jetbrains(\\..+)?")
-                // Если потребуется, сюда можно добавить другие используемые плагины
                 includeGroup("io.ktor")
             }
         }
@@ -21,11 +27,17 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        if (providers.environmentVariable("CLB_KOTLIN_MIRROR").orNull == "1") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2") {
+                content {
+                    includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")
+                }
+            }
+        }
         mavenCentral()
-        // Тот же fallback на mirror Google — ограничиваем контентом, чтобы не «ловить» чужие группы
         maven("https://maven-central.storage-download.googleapis.com/maven2") {
             content {
-                includeGroupByRegex("org\\.jetbrains(\\..+)?") // Kotlin, kotlinx, compose и т.д.
+                includeGroupByRegex("org\\.jetbrains(\\..+)?")
                 includeGroup("io.ktor")
             }
         }
@@ -41,5 +53,5 @@ include(
     "core-telemetry",
     "core-security",
     "core-testing",
-    "tools:perf"
+    "tools:perf",
 )

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -37,7 +38,62 @@ BUILD FAILED in 39s
 """
 
 
+MIRROR = 'maven("https://maven-central.storage-download.googleapis.com/maven2") {'
+KOTLIN = r'includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")'
+SWITCH = 'if (providers.environmentVariable("CLB_KOTLIN_MIRROR").orNull == "1") {'
+
+
+def check_settings(source, build_src):
+    # Compare complete declarations, including their order. Counting known lines
+    # would also accept an extra repository, a second URL or a broader filter.
+    lines = [line.strip() for line in source.splitlines() if line.strip() and not line.strip().startswith("//")]
+    primary = [SWITCH, MIRROR, "content {", KOTLIN, "}", "}", "}"]
+    fallback = [] if build_src else [
+        MIRROR, "content {", r'includeGroupByRegex("org\\.jetbrains(\\..+)?")', 'includeGroup("io.ktor")', "}", "}"]
+    plugins = ["gradlePluginPortal()"] if build_src else ["gradlePluginPortal()", "mavenCentral()"]
+    expected = [
+        "import org.gradle.api.initialization.resolve.RepositoriesMode",
+        'rootProject.name = "buildSrc"' if build_src else 'rootProject.name = "bot_for_add_prod"',
+        "pluginManagement {", "repositories {", *primary, *plugins, *fallback, "}", "}",
+        "dependencyResolutionManagement {", "repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)",
+        "repositories {", *primary, "mavenCentral()", *fallback, "}", "}",
+    ]
+    if not build_src:
+        expected.append('enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")')
+        # Leave the module inventory independent of repository policy.
+        if not re.fullmatch(r'include\(\s*(?:"[\w:-]+"\s*,\s*)*"[\w:-]+"\s*,?\s*\)',
+                            "\n".join(lines[len(expected):])):
+            raise ValueError("unexpected statements after repository declarations")
+    if lines[:len(expected)] != expected or (build_src and len(lines) != len(expected)):
+        raise ValueError("unexpected Gradle repository contract")
+
+
 class GradleCacheTest(unittest.TestCase):
+    def test_kotlin_resolution_policy(self):
+        self.assertIn("kotlinVersion=2.2.20", (ROOT / "gradle.properties").read_text().splitlines())
+        for build_src in (True, False):
+            path = (ROOT / "buildSrc" if build_src else ROOT) / "settings.gradle.kts"
+            source = path.read_text()
+            check_settings(source, build_src)
+            portal_first = source.replace("gradlePluginPortal()", "", 1).replace(
+                MIRROR, "gradlePluginPortal()\n" + MIRROR, 1)
+            mutations = {
+                "always": source.replace(SWITCH, "if (true) {", 1),
+                "inverted": source.replace('== "1"', '!= "1"'),
+                "http": source.replace("https://", "http://", 1),
+                "origin": source.replace("storage-download.googleapis.com", "example.invalid", 1),
+                "credentials": source.replace(MIRROR, MIRROR + "\ncredentials {}", 1),
+                "version": source.replace(KOTLIN, 'includeGroup("org.jetbrains.kotlin")', 1),
+                "group": source.replace(KOTLIN, KOTLIN + '\nincludeGroup("other")'),
+                "order": portal_first,
+                "local": source.replace("mavenCentral()", "mavenLocal()"),
+                "project": source.replace("FAIL_ON_PROJECT_REPOS", "PREFER_SETTINGS"),
+                "extra": source + '\nrepositories { maven("https://example.invalid") }\n',
+            }
+            for label, mutation in mutations.items():
+                with self.subTest(file=path, mutation=label), self.assertRaises(ValueError):
+                    check_settings(mutation, build_src)
+
     def test_live_setup_uses_pinned_basic_cache_and_supported_inputs(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))
         # Check the live workflow steps, including aliases in the JVM workflow.
@@ -129,22 +185,111 @@ class GradleCacheTest(unittest.TestCase):
         self.assertEqual(self.run_fixture("> Task :buildSrc:compileKotlin\n" + FAILURE, HELP), (39, 1))
         self.assertEqual(self.run_fixture(FAILURE, HELP + ["--refresh-dependencies"]), (2, 0))
 
-    def run_fixture(self, diagnostic, args=INSTALL, attempts="3", failures=1, mode=("--maven-429",)):
+    def exercise(self, diagnostics, args, attempts="3", mode=("--maven-429",), handoff=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             wrapper = root / "gradlew"
-            wrapper.write_text('#!/bin/sh\necho call >>calls\n'
-                               'if [ "$(wc -l <calls)" -gt "$FAILURES" ]; then exit 0; fi\n'
-                               'cat diagnostic >&2\nexit 39\n')
+            wrapper.write_text('#!/bin/sh\necho "$CLB_KOTLIN_MIRROR" >>calls\n'
+                               'file=diagnostic$(wc -l <calls | tr -d " ")\n'
+                               'if [ ! -f "$file" ]; then exit 0; fi\n'
+                               'cat "$file" >&2\nexit 39\n')
             wrapper.chmod(0o700)
-            (root / "diagnostic").write_text(diagnostic)
+            for n, diagnostic in enumerate(diagnostics, 1):
+                (root / f"diagnostic{n}").write_text(diagnostic)
             calls = root / "calls"
             calls.touch()
+            job = root / "env"
+            job.touch()
             result = subprocess.run([RETRY, *mode, *args], cwd=root,
                                     env=dict(os.environ, RETRY_DELAY_SECONDS="0",
-                                             RETRY_MAX_ATTEMPTS=attempts, FAILURES=str(failures)),
+                                             RETRY_MAX_ATTEMPTS=attempts, CLB_KOTLIN_MIRROR="1",
+                                             CLB_MAVEN_HANDOFF="job" if handoff else "", GITHUB_ENV=str(job)),
                                     text=True, capture_output=True, timeout=5)
-            return result.returncode, len(calls.read_text().splitlines())
+            return result.returncode, "".join(calls.read_text().splitlines()), job.read_text()
+
+    def run_fixture(self, diagnostic, args=INSTALL, attempts="3", failures=1, mode=("--maven-429",)):
+        status, modes, export = self.exercise([diagnostic] * failures, args, attempts, mode)
+        self.assertEqual(export, "")
+        return status, len(modes)
+
+    def test_handoff_only_after_success_and_two_matching_failures(self):
+        other = FAILURE.replace("org/jetbrains/kotlin/", "org/jetbrains/kotlinx/")
+        mixed = FAILURE.replace("> There are", "   > " + RATE_LIMIT.replace("2.2.20", "2.2.21") + "\n> There are")
+        for failures, expected in (
+            ([], "0"), ([FAILURE], "00"), ([FAILURE, FAILURE.replace("GET", "HEAD")], "001"),
+            ([other, FAILURE], "000"), ([FAILURE, other], "000"), ([mixed, FAILURE], "000"),
+            ([FAILURE, FAILURE.replace("/2.2.20/", "/2.2.21/")], "000"),
+            ([FAILURE, FAILURE.replace("/kotlin-stdlib/", "/nested/kotlin-stdlib/")], "000"),
+        ):
+            with self.subTest(failures=failures):
+                self.assertEqual(self.exercise(failures, HELP, handoff=True),
+                                 (0, expected, f"CLB_KOTLIN_MIRROR={expected[-1]}\n"))
+        self.assertEqual(self.exercise([FAILURE] * 2, HELP, "2", handoff=True), (39, "00", ""))
+        self.assertEqual(self.exercise([FAILURE] * 2, INSTALL), (0, "001", ""))
+        for invalid in (FAILURE.replace("429 from", "503 from"), "Connect timed out",
+                        "Dependency verification failed\n" + FAILURE,
+                        "> Task :buildSrc:compileKotlin UP-TO-DATE\n" + FAILURE):
+            self.assertEqual(self.exercise([FAILURE, invalid], HELP, handoff=True), (39, "00", ""))
+            self.assertEqual(self.exercise([FAILURE, FAILURE, invalid], HELP, handoff=True), (39, "001", ""))
+
+    def test_partial_cache_jar_download_requires_matching_coordinate_and_url(self):
+        # Gradle 9.2 uses a different diagnostic when only the JAR is missing.
+        jar = FAILURE.replace(
+            "resolve org.jetbrains.kotlin:kotlin-stdlib:2.2.20.",
+            "download kotlin-stdlib-2.2.20.jar (org.jetbrains.kotlin:kotlin-stdlib:2.2.20)",
+        ).replace("     Required by:\n         buildscript of project ':buildSrc'\n", "").replace(".pom", ".jar")
+        self.assertEqual(self.exercise([jar, jar], HELP, handoff=True), (0, "001", "CLB_KOTLIN_MIRROR=1\n"))
+        variant = jar.replace("kotlin-stdlib", "kotlin-gradle-plugin-api").replace(
+            "2.2.20.jar", "2.2.20-gradle813.jar")
+        self.assertEqual(self.exercise([variant, variant], HELP, handoff=True), (0, "001", "CLB_KOTLIN_MIRROR=1\n"))
+        for mismatch in (
+            variant.replace("gradle813", "other"),
+            variant.replace("gradle813", "gradle811", 1),
+            jar.replace("kotlin:kotlin-stdlib:", "kotlin:kotlin-other:"),
+            jar.replace("/kotlin-stdlib/", "/kotlin-other/"),
+            jar.replace("2.2.20)", "2.2.21)"),
+            jar.replace("org.jetbrains.kotlin:", "org.jetbrains.kotlinx:"),
+            jar.replace("429 from", "403 from"),
+            jar.replace(RATE_LIMIT.replace(".pom", ".jar"), "Dependency verification failed"),
+        ):
+            with self.subTest(mismatch=mismatch):
+                self.assertEqual(self.exercise([mismatch], HELP, handoff=True), (39, "0", ""))
+
+    def test_live_gradle_entry_points(self):
+        # Only the producer step may explicitly pass a fixed bit to the rest of its job.
+        producers = {"tests", "dependency-submission", "lint", "static-check"}
+        expected = producers | {"build-static", "dependency-drift", "sca", "security-scan"}
+        files = sorted((ROOT / ".github/workflows").glob("*.yml"))
+        loader = "puts JSON.generate(ARGV.map { |p| YAML.safe_load(File.read(p), aliases: true) })"
+        workflows = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", loader, *files], text=True))
+        seen = set()
+        for path, workflow in zip(files, workflows):
+            # Only the successful wrapper writes this value. An env override
+            # on a downstream step would silently undo the cache handoff.
+            self.assertNotIn("CLB_KOTLIN_MIRROR", workflow.get("env", {}), path.name)
+            self.assertNotIn("CLB_MAVEN_HANDOFF", workflow.get("env", {}), path.name)
+            for job_name, job in workflow["jobs"].items():
+                self.assertNotIn("CLB_KOTLIN_MIRROR", job.get("env", {}), job_name)
+                self.assertNotIn("CLB_MAVEN_HANDOFF", job.get("env", {}), job_name)
+                steps = job.get("steps", [])
+                for step in steps:
+                    self.assertNotIn("CLB_KOTLIN_MIRROR", step.get("env", {}), step.get("name"))
+                    command = step.get("run", "").replace("\\\n", " ").split()
+                    transfer = step.get("env", {}).get("CLB_MAVEN_HANDOFF")
+                    if command[:2] != ["./scripts/retry-command.sh", "--maven-429"]:
+                        self.assertIsNone(transfer)
+                        continue
+                    with self.subTest(workflow=path.stem, job=job_name):
+                        self.assertNotIn((path.stem, job_name), seen)
+                        seen.add((path.stem, job_name))
+                        active = path.stem in producers
+                        self.assertEqual(transfer, "job" if active else None)
+                        self.assertEqual(self.exercise([FAILURE, FAILURE], command[2:], handoff=active),
+                                         (0, "001", "CLB_KOTLIN_MIRROR=1\n" if active else ""))
+                        self.assertEqual(self.exercise(["> Task :compileKotlin\n" + FAILURE], command[2:]),
+                                         (39, "0", ""))
+        self.assertEqual({name for name, _ in seen}, expected)
+        self.assertEqual({job for name, job in seen if name == "tests"}, {"unit-tests", "integration-tests"})
 
     def test_retries_only_pre_task_central_rate_limits(self):
         self.assertEqual(self.run_fixture(FAILURE), (0, 2))
@@ -156,6 +301,7 @@ class GradleCacheTest(unittest.TestCase):
             FAILURE + "unrelated fatal error\n",
             FAILURE.replace("3 more failures with identical causes.", "mixed failures"),
             FAILURE.replace("repo.maven.apache.org/", "other.example/"),
+            FAILURE.replace("repo.maven.apache.org/", "maven-central.storage-download.googleapis.com/"),
             FAILURE.replace("429 from server", "403 from server"),
             FAILURE.replace("* Try:", "> Dependency verification failed for configuration 'classpath'.\n\n* Try:"),
             FAILURE.replace("* Try:", "> Could not resolve other:missing:1.\n\n* Try:"),
