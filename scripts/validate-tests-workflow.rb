@@ -100,7 +100,7 @@ module TestsWorkflow
     policy.validate_exact_value(pg.take(setup.length), setup, "#{PATH}: PostgreSQL setup")
     h2_env = {"CI" => "true", "TELEGRAM_BOT_TOKEN" => "111111:TEST_BOT_TOKEN",
               "NOTIFICATIONS_ENABLED" => "false", "FLYWAY_LOCATIONS" => "classpath:db/migration/h2"}
-    h2_run = "./gradlew build coverageGate :app-bot:checkLogsPolicy ktlintCheck detektGate " \
+    h2_run = "./gradlew build test --rerun coverageGate :app-bot:checkLogsPolicy ktlintCheck detektGate " \
              "dependencyGuard verifyResolvedProductionDependencyGraph -PktorEnforcedVersion=3.3.1 " \
              "--dependency-verification=strict --no-configuration-cache --console=plain --stacktrace"
     unit = jobs["unit-tests"].fetch("steps")

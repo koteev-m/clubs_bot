@@ -92,12 +92,16 @@ class LogsPolicyTest(unittest.TestCase):
                 changed = deepcopy(self.workflow)
                 changed['jobs'][name]['steps'][step_index][key] = value
                 mutations.append(changed)
-        for mutation in ('skip-tests', 'IT-inputs', 'no-setup-guard', 'no-H2-env'):
+        for mutation in ('skip-tests', 'cached-H2', 'IT-inputs', 'no-setup-guard', 'no-H2-env'):
             changed = deepcopy(self.workflow)
             job = changed['jobs']['unit-tests']
             if mutation == 'skip-tests':
                 job['steps'][-2]['run'] = job['steps'][-2]['run'].replace(
                     ':app-bot:checkLogsPolicy', ':app-bot:checkLogsPolicy -x test')
+            elif mutation == 'cached-H2':
+                step = job['steps'][-2]
+                self.assertIn('test --rerun ', step['run'])
+                step['run'] = step['run'].replace('test --rerun ', '')
             elif mutation == 'IT-inputs':
                 job['steps'][-2]['run'] += './gradlew test -PrunIT=true\n'
             elif mutation == 'no-setup-guard':
