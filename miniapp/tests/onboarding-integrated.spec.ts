@@ -51,25 +51,22 @@ async function selectSpace(
       ),
     { clientName, clubName },
   );
-  if (
-    clubName &&
-    (await page
-      .getByRole("heading", { name: clubName, exact: true })
-      .isVisible())
-  ) {
-    await page
-      .getByRole("button", {
-        name: "Организация и другие заведения",
-        exact: true,
-      })
-      .click();
+  if (clubName && (await page.getByRole("heading", { name: clubName, exact: true }).isVisible())) {
+    await openLeaderSettings(page);
+    await page.getByRole("button", { name: /^Заведения и заявки/ }).click();
   } else {
     const space = page.getByRole("button", { name: new RegExp(clientName) });
     if (await space.isVisible()) await space.click();
+    if (clubName) await openLeaderSettings(page);
   }
   await expect(
     page.getByRole("heading", { name: clientName, exact: true }),
   ).toBeVisible();
+}
+
+async function openLeaderSettings(page: Page) {
+  await page.getByRole("navigation", { name: "Кабинет руководителя" })
+    .getByRole("button", { name: "Настройки" }).click();
 }
 
 test("packaged JDBC journey accepts once, creates privately under limit, reopens and raises capacity", async ({
@@ -140,7 +137,8 @@ test("packaged JDBC journey accepts once, creates privately under limit, reopens
   await expect(owner.getByText("Владелец бизнеса", { exact: true })).toBeVisible();
   await recipient.evaluate(() => window.dispatchEvent(new Event("pageshow")));
 
-  await expect(recipient.getByText("Разрешено всего: 1")).toBeVisible();
+  await expect(recipient.getByText(/Создано заведений: 0 из 1/)).toBeVisible();
+  await expect(recipient.getByText("Можно добавить: 1")).toBeVisible();
   await recipient
     .getByRole("button", { name: "Создать заведение", exact: true })
     .click();
@@ -203,9 +201,8 @@ test("packaged JDBC journey accepts once, creates privately under limit, reopens
   await expect(
     recipient.getByText("Владелец бизнеса", { exact: true }),
   ).toBeVisible();
-  await recipient
-    .getByRole("button", { name: "Сохранённые настройки", exact: true })
-    .click();
+  await openLeaderSettings(recipient);
+  await recipient.getByRole("button", { name: /^Управление клубом/ }).click();
   await recipient.getByRole("button", { name: /^Профиль/ }).click();
   await expect(
     recipient.getByText("Synthetic Street 1, помещение 2", { exact: true }),
@@ -292,10 +289,17 @@ test("packaged JDBC journey accepts once, creates privately under limit, reopens
     ),
   ).toBe(false);
   await owner.getByRole("button", { name: "Люди и доступы" }).click();
-  owner.once("dialog", (dialog) => dialog.accept());
   await owner
     .getByRole("button", { name: "Отозвать доступ", exact: true })
     .click();
+  const revoke = owner.getByRole("dialog", { name: "Отозвать доступ?" });
+  await expect(revoke).toContainText("Synthetic Second Venue");
+  await revoke.getByRole("button", { name: "Отмена" }).click();
+  await expect(revoke).toHaveCount(0);
+  await owner
+    .getByRole("button", { name: "Отозвать доступ", exact: true })
+    .click();
+  await revoke.getByRole("button", { name: "Подтвердить отзыв доступа" }).click();
   await expect(
     owner.getByText("Доступ отозван", { exact: true }),
   ).toBeVisible();

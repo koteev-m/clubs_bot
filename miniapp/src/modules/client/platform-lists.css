@@ -1,0 +1,305 @@
+.platform-owner-frame:not([hidden]) {
+  height: min(
+    100dvh,
+    var(--tg-viewport-height, 100dvh),
+    var(--owner-frame-height, 100dvh)
+  );
+}
+.platform-owner-frame > .working-mode-switch {
+  position: static;
+  align-items: center;
+  background: var(--nc-bg);
+  padding-top: calc(
+    5px +
+      max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) +
+      var(--tg-content-safe-area-inset-top, 0px)
+  );
+  font-size: 15px;
+}
+.platform-owner-frame .working-mode-switch ~ .platform-owner .po-header,
+.platform-owner-frame .po-eyebrow {
+  display: none;
+}
+.platform-owner-frame .po-container {
+  padding-inline: max(12px, env(safe-area-inset-left, 0px))
+    max(12px, env(safe-area-inset-right, 0px));
+}
+.platform-owner-frame .po-main {
+  padding: 8px 2px 16px;
+  font-size: 0.9375rem;
+  line-height: 1.36;
+  overflow-wrap: anywhere;
+  scroll-padding-block: 6px;
+}
+.platform-owner-frame .po-page-title {
+  margin: 0 0 12px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.platform-owner-frame .po-page-title h1 {
+  max-width: 100%;
+  font-size: 1.37rem;
+  letter-spacing: -0.024em;
+  font-weight: 700;
+  margin: 0;
+}
+.platform-owner-frame .po-back {
+  float: left;
+  margin: 0 12px 8px 0;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  padding: 0;
+  justify-content: center;
+  font-size: 0;
+  gap: 0;
+  border: 1px solid var(--po-line);
+  background: var(--po-card);
+  border-radius: 50%;
+}
+.platform-owner-frame .po-back svg {
+  flex: none;
+}
+.platform-owner-frame .po-nav {
+  padding-top: 7px;
+}
+.platform-owner-frame .po-nav button {
+  min-height: 46px;
+  font-size: 0.79rem;
+  gap: 3px;
+}
+.platform-owner-frame .po-nav [aria-current] {
+  font-weight: 650;
+}
+.platform-owner-frame .po-stats {
+  margin-top: 0;
+  gap: 9px;
+}
+.platform-owner-frame .po-stats > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 13px;
+}
+.platform-owner-frame .po-stats dt {
+  max-width: none;
+  min-height: 0;
+  font-size: 0.86rem;
+}
+.platform-owner-frame .po-stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.67rem;
+  font-weight: 700;
+  color: var(--nc-text);
+}
+.po-archive-count,
+.po-result-count {
+  color: var(--po-muted);
+  font-size: 0.85rem;
+  margin: 10px 0;
+}
+.platform-owner-frame .po-main .ob-card {
+  padding: 13px;
+  margin: 10px 0;
+}
+.platform-owner-frame .po-main .ob-row small {
+  font-size: 0.875rem;
+  margin-top: 3px;
+}
+.platform-owner-frame .po-main .ob-section {
+  margin: 12px 0;
+}
+.platform-owner-frame .po-main :is(.ob-field, .ob-field > *) {
+  min-width: 0;
+  max-width: 100%;
+}
+.platform-owner-frame
+  .po-main
+  .ob-field
+  :is(input:not([type='checkbox']), textarea, select) {
+  font-size: 1rem;
+}
+.platform-owner-frame .po-main .po-client-nav .ob-button {
+  margin: 0;
+  padding: 8px 4px;
+  line-height: 1.25;
+}
+.platform-owner-frame .po-main .po-client-nav [aria-current] {
+  font-weight: 650;
+  background: var(--nc-tint);
+}
+.platform-owner-frame .po-directory > h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+.po-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 7px;
+  align-items: end;
+  margin-bottom: 9px;
+}
+.po-controls .ob-field {
+  margin: 0;
+  gap: 5px;
+}
+.po-controls .work-filter,
+.po-controls .ob-field select {
+  min-height: 46px;
+  font-size: 1rem;
+  width: 100%;
+  min-width: 0;
+  background: var(--po-card);
+  color: var(--nc-text);
+  border: 1px solid var(--ob-line);
+  padding: 8px;
+  border-radius: 10px;
+}
+.po-controls .work-filter:focus {
+  outline: 2px solid var(--po-accent);
+}
+.po-directory > p.po-muted {
+  font-size: 0.87rem;
+}
+.platform-owner-frame .po-main .po-result,
+.platform-owner-frame .po-main .po-club-line {
+  display: block;
+  padding: 11px 13px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.platform-owner-frame .po-main .po-result {
+  position: relative;
+  padding-right: 35px;
+}
+.po-result > svg {
+  position: absolute;
+  right: 11px;
+  top: calc(50% - 8px);
+  color: var(--po-accent);
+}
+.po-club-line h2,
+.platform-owner-frame .po-result strong {
+  font-size: 1rem;
+  font-weight: 660;
+}
+.platform-owner-frame .po-main .po-club-line {
+  padding-bottom: 3px;
+}
+.po-club-line .po-club-guest-status {
+  margin: 5px 0;
+}
+.po-club-line .po-club-guest-status [data-live='true'] {
+  color: var(--po-accent);
+}
+.po-club-line > p {
+  font-size: 0.89rem;
+  color: var(--po-muted);
+}
+.platform-owner-frame .po-club-line button {
+  display: flex;
+  min-height: 44px;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  border-top: 1px solid var(--po-line);
+  margin-top: 6px;
+  padding: 6px 0;
+  color: var(--po-accent);
+  font-weight: 600;
+}
+.po-club-line button svg {
+  flex: none;
+}
+.po-member:focus {
+  outline: 2px solid var(--po-accent);
+}
+.po-revoke {
+  display: grid;
+  gap: 13px;
+  font-size: 0.95rem;
+}
+.po-revoke-account {
+  grid-column: 1 / -1;
+  padding: 0 10px 5px 0;
+  max-height: 22dvh;
+  overflow-y: auto;
+}
+.po-revoke-account h3 {
+  font-size: 1.06rem;
+  line-height: 1.25;
+  font-weight: 700;
+}
+.po-revoke h4 {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.po-revoke .po-muted, .po-revoke-account .po-muted {
+  margin: 4px 0;
+  font-size: 0.89rem;
+}
+.po-revoke li {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--po-line);
+}
+.po-revoke-warning, .po-changed {
+  padding: 10px 12px;
+  border: 1px solid var(--nc-danger-line);
+  border-radius: var(--nc-control-radius);
+}
+.po-changed {
+  margin-bottom: 14px;
+  font-weight: 650;
+  color: var(--nc-danger);
+}
+.po-revoke-warning {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: auto minmax(0, 1fr);
+  color: var(--nc-danger);
+}
+.po-revoke-warning p {
+  grid-column: 1 / -1;
+  color: var(--nc-text);
+}
+.po-revoke > p:last-child {
+  padding-top: 10px;
+  border-top: 1px solid var(--po-line);
+}
+@media (max-width: 375px) {
+  .po-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .po-controls .ob-field {
+    grid-template-columns: minmax(84px, 37%) minmax(0, 1fr);
+    align-items: center;
+  }
+  .platform-owner-frame .po-main .po-client-nav .ob-button {
+    font-size: 0.875rem;
+  }
+}
+.platform-owner-frame .po-main .ob-field select {
+  appearance: none;
+  min-height: 46px;
+  padding: 9px 28px 9px 10px;
+  text-overflow: ellipsis;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--po-accent) 50%),
+    linear-gradient(135deg, var(--po-accent) 50%, transparent 50%);
+  background-size: 6px 6px;
+  background-position:
+    calc(100% - 16px) center,
+    calc(100% - 10px) center;
+  background-repeat: no-repeat;
+}
+.po-directory .po-controls .ob-field input {
+  background: var(--po-card);
+  padding-inline: 10px;
+}

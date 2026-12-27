@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { matchesWorkSearch, WorkSearch } from './WorkPage';
 import { type Desk, type Team, type Run, type Report, selectedIds } from './promo';
 
 const labels: Record<string, string> = {
-  BOOKED: 'Создано',
+  BOOKED: 'Забронировано',
   CONFIRMED: 'Подтверждено',
   CANCELLED: 'Отменено',
   SEATED: 'С посадкой',
@@ -27,7 +28,7 @@ export function Totals({ value }: { value?: Report }) {
       </div>
       {value.bookings && (
         <small>
-          Брони ·{' '}
+          Брони по текущему статусу ·{' '}
           {Object.entries(value.bookings)
             .map(([k, v]) => (labels[k] ?? k) + ' ' + v)
             .join(' · ') || 'пока нет'}
@@ -38,16 +39,33 @@ export function Totals({ value }: { value?: Report }) {
 }
 
 export function Occupancy({ team }: { team: Team }) {
-  if (!team.quota) return null;
+  if (!team.quota || !(Number(team.quota) > 0)) return null;
   return (
     <div className="pc-space">
       <span>
         Занято {team.used} из {team.quota}
       </span>
-      <strong>Осталось {Number(team.quota) - team.used}</strong>
-      <progress value={team.used} max={Number(team.quota)} />
+      <strong>Осталось {Math.max(0, Number(team.quota) - team.used)}</strong>
+      <progress aria-label="Общая квота команды" value={team.used} max={Number(team.quota)} />
     </div>
   );
+}
+
+export function MemberOverview({ data }: { data: Desk }) {
+  const teams=data.teams.filter(t=>t.member);
+  if (!teams.length || !data.focus) return null;
+  return <section className="pc-card pc-memberships">
+    <h2>Мои команды</h2>
+    <small>Квота общая для команды. Право брони выдаётся отдельно.</small>
+    {teams.map(t=><div key={t.id} className="pc-membership">
+      <div><b>{t.name}</b><small>{t.lead?'Руководитель':'Участник'}</small></div>
+      <div>
+        <b>{!t.enabled || !t.open ? 'Запись закрыта' : t.quota ?
+          'Осталось ' + Math.max(0,Number(t.quota) - t.used) + ' из ' + t.quota : 'Нет данных о квоте'}</b>
+        {t.mine && <small>Приходы от меня · {t.mine.arrivals}</small>}
+      </div>
+    </div>)}
+  </section>;
 }
 
 export function Teams({ data, run }: { data: Desk; run: Run }) {
@@ -94,7 +112,8 @@ export function Teams({ data, run }: { data: Desk; run: Run }) {
         </p>
         <p>
           Приход учитывается по отметке входа. Бронь с посадкой считается одной бронью, независимо от числа
-          гостей.
+          гостей. Вклад участников и общая ссылка уже входят в результаты команды.
+          Первое подтверждение аккаунта определяет авторство на эту ночь.
         </p>
       </details>
     </>
@@ -104,6 +123,7 @@ export function Teams({ data, run }: { data: Desk; run: Run }) {
 function TeamCard({ team, data, run }: { team: Team; data: Desk; run: Run }) {
   const [recipient, setRecipient] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
+  const [query, setQuery] = useState('');
   const [grant, setGrant] = useState(true);
   const base = { team: team.id, revision: data.revision };
   const leader = team.people?.find((p) => p.lead && !p.ended);
@@ -130,8 +150,14 @@ function TeamCard({ team, data, run }: { team: Team; data: Desk; run: Run }) {
     <section className="pc-card">
       <h2>{team.name}</h2>
       {leader && <p>Руководитель · {leader.name}</p>}
-      <Occupancy team={team} />
-      <Totals value={team.report ?? team.mine} />
+      {team.member && <small>{team.lead ? 'Вы руководитель' : 'Вы участник'} · квота общая</small>}
+      {data.focus && <Occupancy team={team} />}
+      {team.report && <><h3>Вся команда</h3><Totals value={team.report} /></>}
+      {team.mine && <div className="pc-my-part">
+        <h3>Мой вклад</h3>
+        <Totals value={team.mine} />
+        <small>По моим записям в этой команде, без общей ссылки.</small>
+      </div>}
       {team.common && (
         <details>
           <summary>Общая ссылка</summary>
@@ -206,7 +232,9 @@ function TeamCard({ team, data, run }: { team: Team; data: Desk; run: Run }) {
       {team.lead && (
         <details>
           <summary>Участники и результаты</summary>
-          {team.people?.map((p) => (
+          {!!team.people?.length && <WorkSearch label="Найти участника" query={query} setQuery={setQuery} />}
+          {query && !team.people?.some(p=>matchesWorkSearch(query,p.name)) && <p>Совпадений нет.</p>}
+          {team.people?.filter(p=>matchesWorkSearch(query,p.name)).map((p) => (
             <div key={p.id} className="pc-line">
               <strong>
                 {p.name}
@@ -216,7 +244,7 @@ function TeamCard({ team, data, run }: { team: Team; data: Desk; run: Run }) {
               {!p.lead && !p.ended && (
                 <button
                   onClick={() => {
-                    if (window.confirm('Прекратить участие? Принятые приглашения сохранятся.'))
+                    if (window.confirm('Прекратить участие «' + p.name + '» в команде «' + team.name + '»? Принятые приглашения сохранятся.'))
                       run({ action: 'remove', team: team.id, member: p.id });
                   }}
                 >

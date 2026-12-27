@@ -1,5 +1,7 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { ClipboardList } from 'lucide-react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { matchesWorkSearch, WorkSearch } from './WorkPage';
+import { authorityLost } from './onboarding.api';
+import { ArrowLeft, ClipboardList } from 'lucide-react';
 import { CommandState, RemoteState, Shell } from './OnboardingShared';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { StaffTaskPhoto, TaskPhotoPicker, useStaffTaskPhotos } from './StaffTaskPhotos';
@@ -12,7 +14,7 @@ type Task = {
   overdue: boolean; returned: boolean;
 };
 type Recipient = { id: string; role: string; name: string };
-type List = { timezone: string; mine: Task[]; issued: Task[]; recipients: Recipient[] };
+export type TaskListData = { timezone: string; mine: Task[]; issued: Task[]; recipients: Recipient[] };
 type TaskEvent = {version: string; kind: string; at: string; actorName?: string; note?: string; photos: string[]};
 type Detail = {
   task: Task; description: string; timezone: string; isAssignee: boolean; isAuthor: boolean;
@@ -60,7 +62,11 @@ function wallClockDate(value: string, zone: string): string {
   return new Date(matches[0]).toISOString();
 }
 
-export default function StaffTasks({ credential, club, name, leave, reportDirty, reportPending, initialTask }: {
+export default function StaffTasks({ credential, club, name, leave, reportDirty, reportPending, initialTask, initialView, recipientId, employeeName, checkingEmployee }: {
+  employeeName?: string;
+  checkingEmployee?: boolean;
+  recipientId?: string;
+  initialView?: 'mine' | 'issued' | 'review' | 'create';
   initialTask?: string;
   credential: string; club: string; name: string; leave: () => void;
   reportDirty: (dirty: boolean) => void; reportPending: (pending: boolean) => void;
@@ -68,18 +74,44 @@ export default function StaffTasks({ credential, club, name, leave, reportDirty,
   const root = staffTasksPath(club);
   const [selected, setSelected] = useState<string | undefined>(initialTask);
   const [parents, setParents] = useState<string[]>([]);
-  const [compose, setCompose] = useState(false);
+  const [compose, setCompose] = useState(initialView === 'create');
   const [returning, setReturning] = useState(false);
   const [note, setNote] = useState('');
   const [formDirty, setFormDirty] = useState(false);
-  const [tab, setTab] = useState<'mine' | 'issued'>('mine');
-  const list = useRemote<List>(credential, root);
+  const [tab, setTab] = useState<'mine' | 'issued' | 'review'>(initialView === 'review' ? 'review' : initialView && initialView !== 'mine' ? 'issued' : 'mine');
+  const [lookup,setLookup]=useState({mine:'',issued:'',review:''});
+  const surface=useRef<HTMLDivElement>(null);
+  const inboxTop=useRef<number>();
+  const list = useRemote<TaskListData>(credential, root, undefined, {
+    retainOnForeground: true,
+    retainOnFailure: true,
+  });
   const path = selected ? root + '/' + selected : undefined;
-  const detail = useRemote<Detail>(credential, path ?? null);
+  const detail = useRemote<Detail>(credential, path ?? null, undefined, {retainOnForeground:true});
   const view = detail.data;
   const task = view?.task;
   const draft = useStaffTaskPhotos(credential, path, task?.version);
-  const command = useCommand<{id: string; version: string}>(credential, { preserveUnknownOnRetryFailure: true });
+  const fromEmployee = Boolean(recipientId && !selected);
+  const available = (selected ? view?.recipients : list.data?.recipients) ?? [];
+  const recipients = fromEmployee ? available.filter(r => r.id === recipientId) : available;
+  const checking = fromEmployee && (checkingEmployee || list.stale || list.revalidating);
+  const [destination, setDestination] = useState<string>();
+  const chosen = destination ?? (fromEmployee && recipients.length === 1 ? recipients[0].role : '');
+  const canAddress = (role: string) => recipients.some(r => r.id === recipientId && r.role === role);
+  const removed = Boolean(destination && !canAddress(destination));
+  const command = useCommand<{id: string; version: string}>(credential, {
+    preserveUnknownOnRetryFailure: true,
+    canSend: body => !fromEmployee || (!checking && 'assignee' in body && body.assignee === recipientId &&
+      'role' in body && typeof body.role === 'string' && canAddress(body.role)),
+    onError: error => { if (fromEmployee && authorityLost(error)) list.revalidate(); },
+  });
+  useEffect(() => {
+    // Keep the original addressee while the same command can still be retried.
+    if (!fromEmployee || !list.data || checking || command.blocked) return;
+    if (destination === undefined || removed) {
+      setDestination(destination === undefined ? chosen : '');
+    }
+  }, [fromEmployee, list.data, checking, destination, chosen, removed, command.blocked]);
   const dirty = formDirty || !!note.trim() || draft.items.length > 0 || draft.waiting > 0;
   const busy = command.blocked || draft.busy;
   useEffect(() => {
@@ -105,8 +137,10 @@ export default function StaffTasks({ credential, club, name, leave, reportDirty,
       return;
     }
     if (dirty && !window.confirm('Уйти без сохранения изменений?')) return;
+    if (recipientId && ((!selected && compose) || (selected && !parents.length && !compose && !returning))) { leave();return; }
     if (compose || returning) { clearEditor(); return; }
     clearEditor();
+    if(initialView==='review'&&selected===initialTask&&!parents.length){leave();return;}
     if (selected) {
       setSelected(parents.at(-1));
       setParents(previous => previous.slice(0, -1));
@@ -115,6 +149,7 @@ export default function StaffTasks({ credential, club, name, leave, reportDirty,
   function openTask(id: string, from?: string) {
     if (busy || (dirty && !window.confirm('Уйти без сохранения изменений?'))) return;
     clearEditor();
+    if (!selected) inboxTop.current=surface.current?.closest('main')?.scrollTop;
     if (from) setParents(previous => [...previous, from]);
     setSelected(id);
   }
@@ -140,15 +175,52 @@ export default function StaffTasks({ credential, club, name, leave, reportDirty,
     }
   }
   const timezone = view?.timezone ?? list.data?.timezone;
-  const recipients = (selected ? view?.recipients : list.data?.recipients) ?? [];
+  const review = list.data?.issued?.filter(item => item.status === 'REVIEW') ?? [];
+  const hasInbox=Boolean(list.data);
+  const tasks = tab==='review'?review:list.data?.[tab]??[];
+  const query=lookup[tab];
+  const visible=tasks.filter(t=>matchesWorkSearch(query,t.title,t.author,t.assignee,titles[t.status]));
+  useEffect(()=>{
+    const frame=requestAnimationFrame(()=>{
+      const main=surface.current?.closest('main');
+      if (!main || (!selected && !compose && !hasInbox)) return;
+      main.scrollTop = selected || compose ? 0 : (inboxTop.current ?? 0);
+      if (!selected && !compose) inboxTop.current = undefined;
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[selected,compose,tab,hasInbox]);
   const pending = list.data?.mine?.filter(item => item.status === 'PENDING').length ?? 0;
   return <Shell title={compose ? (selected ? 'Делегировать поручение' : 'Новое поручение') : 'Поручения'}
     subtitle={name} back={back} backDisabled={command.saving || draft.busy} compact>
-    <div className="task-workspace">
+    <div className={recipientId?'task-workspace':'task-workspace work-page task-hub'} ref={surface}>
+      {!recipientId && <header className="work-heading">
+        <button type="button" aria-label="Назад" disabled={command.saving || draft.busy} onClick={back}><ArrowLeft size={20} /></button>
+        <div><span>{name}</span><h1>{compose ? (selected?'Делегировать поручение':'Новое поручение')
+          : selected?'Поручение':'Поручения'}</h1></div>
+      </header>}
+      {recipientId && <header className="task-person">
+        <button type="button" className="po-back" onClick={back} disabled={command.saving || draft.busy}>
+          <ArrowLeft size={18} />{parents.length || (selected && (compose || returning)) ? 'Назад' : 'К сотруднику'}
+        </button>
+        <h2>{compose ? (selected ? 'Делегировать поручение' : 'Новое поручение') : 'Поручение'}</h2>
+        <p>{employeeName} · {name}</p>
+        {fromEmployee && recipients.length > 1 && <small>Доступны · {recipients.map(r => roles[r.role] ?? r.role).join(', ')}</small>}
+      </header>}
       {!selected && <RemoteState {...list} />}
       {!!selected && <RemoteState {...detail} />}
-      {compose && timezone && <TaskComposer recipients={recipients} timezone={timezone} disabled={busy}
-        dirty={setFormDirty} save={saveTask} />}
+      {compose && timezone && !recipients.length && (
+        <p role="status">Нет доступных назначений для этого поручения.</p>
+      )}
+      {compose && timezone && (recipients.length > 0 || formDirty || (fromEmployee && busy)) && (
+        <TaskComposer
+          recipients={recipients}
+          timezone={timezone}
+          disabled={busy || !recipients.length || Boolean(checking || (selected ? detail.stale : list.stale))}
+          target={fromEmployee ? { role: canAddress(chosen) ? chosen : '', select: setDestination } : undefined}
+          dirty={setFormDirty}
+          save={saveTask}
+        />
+      )}
       {!selected && !compose && list.data && <>
         <nav className="task-buttons" aria-label="Списки поручений">
           <button type="button" className="ob-button" aria-pressed={tab === 'mine'} onClick={() => setTab('mine')}>Мои поручения
@@ -156,7 +228,12 @@ export default function StaffTasks({ credential, club, name, leave, reportDirty,
           <button type="button" className="ob-button" aria-pressed={tab === 'issued'} onClick={() => setTab('issued')}>Поставленные поручения</button>
         </nav>
         {recipients.length > 0 && <button type="button" className="ob-button" onClick={() => setCompose(true)}>Поставить поручение</button>}
-        <TaskList rows={list.data[tab]} timezone={list.data.timezone} open={openTask} />
+        {initialView && (review.length > 0 || tab === 'review') && <button type="button" className="ob-button"
+          aria-pressed={tab === 'review'} onClick={() => setTab('review')}>На проверке · {review.length}</button>}
+        {(tasks.length>5 || query) && <WorkSearch label="Поиск поручений" placeholder="Задача или сотрудник" query={query}
+          setQuery={value=>setLookup(prev=>({...prev,[tab]:value}))}/>}
+        {query && !visible.length ? <p>По запросу нет поручений.</p> :
+          <TaskList rows={visible} timezone={list.data.timezone} open={openTask} />}
       </>}
       {!compose && task && view && path && <>
         <section className="ob-card task-card">
@@ -219,7 +296,19 @@ export default function StaffTasks({ credential, club, name, leave, reportDirty,
           </ol>
         </section>}
       </>}
-      <CommandState command={command} refresh={() => { detail.refresh(); list.refresh(); }} />
+      {fromEmployee && command.unknown && (checking || !canAddress(chosen)) ? (
+        <div className="po-notice" role="alert">
+          <p>Результат операции пока неизвестен. Повтор возможен после проверки назначения.</p>
+          <button type="button" className="ob-button" disabled={list.revalidating} onClick={list.revalidate}>
+            Проверить состояние
+          </button>
+        </div>
+      ) : (
+        <CommandState command={command} refresh={fromEmployee ? list.revalidate : () => {
+          detail.refresh();
+          list.refresh();
+        }} />
+      )}
     </div>
   </Shell>;
 }
@@ -241,7 +330,8 @@ function TaskList({ rows, timezone, open }: { rows: Task[]; timezone: string; op
   </ul> : <p>Поручений пока нет.</p>;
 }
 
-function TaskComposer({ recipients, timezone, disabled, dirty, save }: {
+function TaskComposer({ recipients, timezone, disabled, dirty, save, target }: {
+  target?: { role: string; select: (role: string) => void };
   recipients: Recipient[]; timezone: string; disabled: boolean; dirty: (value: boolean) => void; save: (data: object) => void;
 }) {
   const [error, setError] = useState('');
@@ -252,6 +342,7 @@ function TaskComposer({ recipients, timezone, disabled, dirty, save }: {
     const description = String(data.get('description')).trim();
     const [assignee, role] = String(data.get('recipient')).split(':');
     const due = String(data.get('due'));
+    if (disabled || !recipients.some(r=>r.id===assignee && r.role===role)) {setError('Выберите доступное назначение.');return;}
     if (!title || !description || !assignee || !role) { setError('Заполните название, описание и исполнителя.'); return; }
     try {
       setError('');
@@ -262,16 +353,20 @@ function TaskComposer({ recipients, timezone, disabled, dirty, save }: {
     <fieldset disabled={disabled}>
       <label>Название <input name="title" required maxLength={120} /></label>
       <label>Ожидаемый результат <textarea name="description" required maxLength={2000} /></label>
-      <label>Исполнитель <select name="recipient" required defaultValue="">
-        <option value="" disabled>Выберите сотрудника</option>
+      <label>{target ? 'Назначение сотрудника' : 'Исполнитель'} <select name="recipient" required
+        {...(target ? {
+          value: target.role ? recipients[0].id + ':' + target.role : '',
+          onChange: (event: React.ChangeEvent<HTMLSelectElement>) => target.select(event.target.value.split(':')[1]),
+        } : { defaultValue: '' })}>
+        <option value="" disabled>{target?'Выберите назначение':'Выберите сотрудника'}</option>
         {recipients.map(person => <option key={person.id + ':' + person.role} value={person.id + ':' + person.role}>
-          {person.name} · {roles[person.role] ?? person.role}
+          {!target && person.name + ' · '}{roles[person.role] ?? person.role}
         </option>)}
       </select></label>
       <label>Срок <small>необязательно · {timezone}</small>
         <input type="datetime-local" name="due" min="2000-01-01T00:00" max="2199-12-31T23:59" /></label>
       {error && <p role="alert">{error}</p>}
-      <button className="ob-button">Поставить поручение</button>
+      <button className="ob-button" disabled={Boolean(target && !target.role)}>Поставить поручение</button>
     </fieldset>
   </form>;
 }

@@ -136,7 +136,10 @@ internal class DirectClubOperations(
             if (guestProgram.isNotEmpty()) put("guestProgramPermissions", strings(guestProgram.sorted()))
             role?.let { put("businessRole", it) }
             val assignedRoles = session.managerRoleCodes(clientId, clubId)
-            if ("PROMOTER" in assignedRoles) put("promoterAssigned", true)
+            if ("PROMOTER" in assignedRoles) {
+                put("promoterAssigned", true)
+                put("selfPromoterId", checkNotNull(session.userId).toString())
+            }
             if (assignedRoles.isNotEmpty() && session.promoAvailable(clientId, clubId)) put("promoDesk", true)
             session.putManagerProfile(this, clientId, clubId)
             put(

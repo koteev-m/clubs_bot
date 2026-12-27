@@ -1,6 +1,7 @@
+import { matchesWorkSearch, WorkPage, WorkSearch } from './WorkPage';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Images, Trash2 } from 'lucide-react';
-import { CommandState, Field, RemoteState, Shell, useUnsavedChanges } from './OnboardingShared';
+import { CommandState, Field, RemoteState, useUnsavedChanges } from './OnboardingShared';
 import { authorityLost, errorMessage, onboardingRequest, OnboardingError } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { useClubRequestScope } from './clubRequestScope';
@@ -77,6 +78,7 @@ export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId:
   const { credential, back, reportPending, canPrepare = true } = props;
   const root = '/api/client/clubs/' + clubId + '/photo-reports';
   const [selected, select] = useState<string>();
+  const [query, search] = useState('');
   const [initial, setInitial] = useState<Snapshot>();
   const list = useRemote<Collection>(credential, selected ? null : root, undefined, {
     retainOnForeground: true,
@@ -92,10 +94,12 @@ export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId:
   }, [create.blocked, reportPending, selected]);
   if (selected) return <AlbumEditor key={selected} {...props} initial={initial} reportId={selected} path={root + '/' + selected}
     back={() => { select(undefined); setInitial(undefined); list.refresh(); }} />;
-  return <Shell title="Фотоотчёты" back={back} backDisabled={create.blocked}>
+  const albums = list.data?.items.filter(item =>
+    matchesWorkSearch(query, item.title || 'Без названия', item.eventDate, photoReportDate(item.eventDate)));
+  return <WorkPage title="Фотоотчёты" back={back} backDisabled={create.blocked}>
     <section className="po-card ob-card cse-section">
       <h2>Альбомы клуба</h2>
-      <p>Фотоотчёт показывает снимки прошедшей вечеринки. Его дата не меняет расписание клуба.</p>
+      <p className="po-muted">Для гостей открыты только опубликованные альбомы. Дата вечеринки не меняет расписание.</p>
       <RemoteState {...list} />
       {list.data && <>
         <QuotaText quota={list.data.quota} />
@@ -107,16 +111,19 @@ export default function ClubPhotoReports({ clubId, ...props }: Hooks & { clubId:
             select(album.report.id);
           })}><Images aria-hidden="true" /> Создать фотоотчёт</button>}
         {list.data.quota.albumCount >= list.data.quota.albumLimit && <p role="status">Достигнут лимит альбомов клуба.</p>}
-        {list.data.items.map((report) => <button type="button" className="gc-row" key={report.id} disabled={create.blocked}
+        {(query || list.data.items.length > 4) && <WorkSearch label="Название или дата вечеринки" query={query} setQuery={search} />}
+        {albums?.length === 0 && <p>{query ? 'Альбомы не найдены.' : 'Пока нет альбомов.'}</p>}
+        {albums?.map((report) => <button type="button" className="gc-row cse-album"  key={report.id} disabled={create.blocked}
           onClick={() => { if (reportIdPattern.test(report.id)) select(report.id); }}>
           <strong>{report.title || 'Без названия'}</strong>
-          <span>{photoReportDate(report.eventDate)} · {report.published ? 'Опубликован' : 'Черновик'}</span>
+          <span>{photoReportDate(report.eventDate)} · {report.photoCount} фото</span>
+          <span data-live={report.published}>{report.published ? 'Опубликован' : 'Черновик'}</span>
         </button>)}
       </>}
       {Boolean(create.error) && !create.unknown && <p role="alert">{photoError(create.error)}</p>}
       {create.blocked && <CommandState command={create} />}
     </section>
-  </Shell>;
+  </WorkPage>;
 }
 
 function AlbumEditor({ path, credential, back, reportDirty, reportPending, initial, reportId, canPrepare = true, canPublish = true }: Hooks & {
@@ -173,6 +180,7 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
     const ticket = scope?.capture(credential, url);
     const current = () => !controller.signal.aborted && (!scope || scope.current(ticket));
     const untrack = scope?.track(ticket, () => controller.abort());
+    confirm(undefined);
     setUploading(true);
     setNotice(items.length > available ? `Будут загружены первые ${available} фото. Остальные превышают лимит альбома.` : '');
     setBatch((previous) => previous.filter((item) => !items.some(({ id }) => id === item.id)));
@@ -223,7 +231,10 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
     }
   }
 
-  const change = (update: (draft: Draft) => Draft) => setDraft((previous) => previous && update(previous));
+  const change = (update: (draft: Draft) => Draft) => {
+    confirm(undefined);
+    setDraft((previous) => previous && update(previous));
+  };
   function move(index: number, offset: number) {
     change((previous) => {
       const photos = [...previous.photos];
@@ -237,22 +248,25 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
       return { ...previous, photos, cover: previous.cover === id ? photos[0] ?? null : previous.cover };
     });
   }
-  return <Shell title="Фотоотчёт" back={() => { if (!blocked && leave()) back(); }} backDisabled={blocked}>
+  return <WorkPage title="Фотоотчёт" back={() => { if (confirmation) confirm(undefined); else if (!blocked && leave()) back(); }} backDisabled={blocked}>
     <div className="cse-editor">
       <RemoteState {...remote} />
       {denied && !remote.error && <p className="po-notice" role="alert">{photoError(mutations.error)}</p>}
       {state && draft && !denied && <section className="po-card ob-card cse-section">
         <div className="cse-section-head">
-          <h2>Альбом</h2>
+          <h2>Альбом · версия {state.version}</h2>
           <span className="cm-status">{state.report.published
             ? state.hasUnpublishedEdits ? 'Сохранены неопубликованные изменения' : 'Опубликован'
             : 'Черновик'}</span>
         </div>
         <QuotaText quota={state.quota} />
-        <p className="po-muted">Дата вечеринки хранится отдельно от загрузки фотографий.</p>
+        <p className="po-muted">{state.report.published
+          ? state.hasUnpublishedEdits || dirty ? 'Гостям доступна предыдущая публикация.' : 'Сохранённый альбом опубликован.'
+          : 'Черновик доступен только сотрудникам с правом работы с альбомом.'}</p>
         {dirty && <p className="po-muted">Есть несохранённые изменения.</p>}
         {stale && <button type="button" className="ob-button" disabled={blocked} onClick={() => {
           if (!leave()) return;
+          confirm(undefined);
           setState(undefined);
           setDraft(undefined);
           mutations.reset();
@@ -310,8 +324,9 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
             {state.report.published ? 'Снять с публикации' : 'Удалить альбом'}
           </button>}
         </div>
-        {confirmation && (confirmation === 'delete' ? canPrepare : canPublish) && <section aria-label="Подтверждение операции">
+        {!stale && confirmation && (confirmation === 'delete' ? canPrepare : canPublish) && <section aria-label="Подтверждение операции">
           <h3>{confirmation === 'publish' ? 'Подтвердить публикацию' : confirmation === 'hide' ? 'Снять альбом с публикации?' : 'Удалить неопубликованный альбом?'}</h3>
+          <p>{draft.title || 'Без названия'} · {photoReportDate(draft.eventDate)} · версия {state.version}</p>
           <div className="cse-actions">
             <button type="button" className="po-primary" disabled={blocked || stale || dirty} onClick={() => {
               if (confirmation === 'delete') mutations.run(path + '/delete', { version: state.version }, receive);
@@ -322,5 +337,5 @@ function AlbumEditor({ path, credential, back, reportDirty, reportPending, initi
         </section>}
       </section>}
     </div>
-  </Shell>;
+  </WorkPage>;
 }

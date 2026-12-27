@@ -355,3 +355,58 @@
   background: var(--po-accent);
   border-radius: 12px;
 }
+
+.promo-home .employee-identity{padding:10px 2px 12px;border:0}
+.promo-home .employee-identity h1{font-size:1.55rem}
+.promo-home .employee-identity p{margin-top:4px;font-size:.86rem}
+.promo-home .pc.pc-night{padding:13px;gap:6px}
+.promo-home .pc.pc-night h2{font-size:1.22rem}
+.promo-home nav h2{margin:16px 3px 9px}
+.promo-home .employee-card{min-height:94px;gap:8px;padding:12px}
+.pc-personal-deadline{display:grid;gap:2px;font-size:.875rem;line-height:1.4;color:var(--po-muted);font-variant-numeric:tabular-nums;margin-bottom:5px}
+.pc-personal-deadline b{font-weight:610;color:var(--ob-text)}
+.pc-personal-deadline summary{color:var(--po-accent);font-weight:600;cursor:pointer;min-height:44px;padding-block:11px}
+.pc-personal-deadline p{white-space:pre-line}
+@media(max-width:335px){.promo-home .employee-card{min-height:60px;padding-right:40px}}
+
+.pc-frame .pc-night { gap:6px; padding:13px; margin:0; border-radius:16px; }
+.pc-frame .pc-night h2 { font-size:1.13rem; }
+.pc-frame .pc-card { gap:10px; padding:13px; border-radius:16px; }
+.pc-memberships h2, .pc-frame h3 { font-size:1.03rem; line-height:1.28; }
+.pc-membership { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:10px; border-top:1px solid var(--pc-edge); padding-top:10px; font-size:.94rem; }
+.pc-membership>div+div { text-align:right; font-variant-numeric:tabular-nums; }
+.pc-my-part { background:var(--ob-soft); padding:12px; border-radius:12px; display:grid; gap:6px; }
+.pc-frame .pc-counts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; font-variant-numeric:tabular-nums; }
+.pc .pc-counts small { font-size:.82rem; }
+.pc .pc-counts strong { font-size:1.2rem; }
+.pc-frame .pc-choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.pc-frame .pc-choices>button { flex-direction:column; align-items:flex-start; gap:7px; text-align:left; min-height:60px; font-size:.92rem; padding:10px; line-height:1.25; }
+.pc-frame .pc-choices>button:last-child:nth-child(odd) { grid-column:1/-1; align-items:center; flex-direction:row; }
+.pc .pc-notice { padding:9px 11px; background:var(--ob-soft); border-radius:10px; }
+.pc-frame .pc-card summary, .pc.pc-night .pc-select, .pc .pc-check { min-height:44px; display:flex; align-items:center; gap:7px; }
+.pc-frame .pc-card summary { display:list-item; padding:11px 0; }
+@media(max-width:380px){
+ .pc-frame .pc-counts, .pc-frame .pc-my-part .pc-counts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .pc-frame .pc-choices>button { font-size:.89rem; padding:9px; }
+}
+
+.pc-frame .pc-night:has(.pc-select) { grid-template-columns:minmax(0,1fr) auto;align-items:center; }
+.pc-frame .pc-night .pc-select { grid-column:2;grid-row:1 / 3;font-size:.875rem;min-height:44px; }
+.pc-frame .pc-night .pc-time { flex-wrap:wrap;gap:4px;line-height:1.3;font-size:.87rem; }
+.pc-frame .pc-night>.pc-time svg { display:none; }
+.pc-frame .pc-membership small { font-size:.85rem; }
+.pc-frame .pc-notice small { margin-top:4px; }
+
+@media (max-width: 359px) {
+  .pc.pc-frame:has(.pc-memberships) {
+    gap: 8px;
+    padding-top: 8px;
+  }
+  .pc-frame fieldset:has(.pc-memberships) { gap: 8px; }
+  .pc-frame .pc-memberships, .pc-frame .pc-choices, .pc-frame .pc-night {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .pc-frame .pc-membership { padding-top: 6px; gap: 6px; }
+  .pc-frame .pc-choices > button { padding: 8px; gap: 5px; }
+}

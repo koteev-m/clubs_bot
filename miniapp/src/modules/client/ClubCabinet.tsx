@@ -1,3 +1,5 @@
+import {useCalendarPreview} from './useCalendarPreview';
+import LeaderDesk,{type LeaderMemory,type OrgRoute,type TaskView,type ManagerPanel} from './LeaderDesk';
 import { PromoPanel, PromoTeaser, ScheduleLine } from './PromoPanel';
 import { type Desk, promoPath } from './promo';
 import { Network, Store, Megaphone } from 'lucide-react';
@@ -8,7 +10,6 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { useRemote } from './onboarding.hooks';
 import { authorityLost, endWorkingSession, OnboardingError, pauseWorkingActivity } from './onboarding.api';
 import { businessRoleNames, ClubProfile } from './onboarding.types';
-import { CalendarView, validCalendarView } from './calendar';
 import type { ClientLayout } from './layout.api';
 import { PreparationView } from './preparation.types';
 import ClubPreparation from './ClubPreparation';
@@ -22,7 +23,7 @@ import ClubSetup from './ClubSetup';
 import ManagedBotEntry from '../managed-bot/ManagedBotEntry';
 import { decodeConnection, decodePilot, pilotPath } from '../managed-bot/managedBotPilot.api';
 import BusinessOverview from './BusinessOverview';
-import FinanceShiftWorkspace from './FinanceShiftWorkspace';
+import FinanceShiftWorkspace, { type FinanceMemory } from './FinanceShiftWorkspace';
 import { RemoteState, Shell } from './OnboardingShared';
 import {
   ClubRequestScopeProvider,
@@ -73,6 +74,10 @@ type Props = {
   leaveClub?: () => void;
   openClub?: (id: string) => void;
   editNetwork?: (id: string) => void;
+  leaderBack?:()=>void;
+  leaderMemory?:LeaderMemory;
+  openOrg?:(route:OrgRoute,id:string)=>void;
+  managers?:(panel:ManagerPanel)=>void;
   workspaceMemory?: Map<string, WorkspaceLocation>;
   open: (section: Section) => void;
   reportDirty: (value: boolean) => void;
@@ -90,28 +95,7 @@ function NextNight({
   showCurrent: boolean;
 }) {
   const [, setClockTick] = useState(0);
-  const remote = useRemote<CalendarView>(
-    credential,
-    '/api/client/clubs/' + profile.id + '/calendar',
-    undefined,
-    {
-      onSuccess: (view) => {
-        if (
-          !validCalendarView(view, profile.id) ||
-          view.timezone !== profile.timezone ||
-          !Array.isArray(view.nights) ||
-          !Array.isArray(view.invalidDates) ||
-          view.nights.some(
-            (night) =>
-              !/^\d{4}-\d{2}-\d{2}$/.test(night.businessDate) ||
-              !Number.isFinite(Date.parse(night.opensAt)) ||
-              !Number.isFinite(Date.parse(night.closesAt)),
-          )
-        )
-          throw new OnboardingError(404, 'not_found');
-      },
-    },
-  );
+  const remote = useCalendarPreview(credential,profile);
   const now = Date.now();
   const next = remote.data?.nights
     .filter((night) => Date.parse(night.closesAt) > now)
@@ -397,7 +381,7 @@ function Cabinet({
   back,
   leaveClub,
   openClub,
-  editNetwork,
+  editNetwork, leaderBack, leaderMemory, openOrg, managers,
   workspaceMemory,
   open,
   reportDirty,
@@ -436,11 +420,16 @@ function Cabinet({
   const [fromLink, setFromLink] = useState(Boolean(initialTable || initialBooking));
   const [employeePage, setEmployeePage] = useState<EmployeePage | undefined>(() =>
     initialBooking || initialTable ? { kind: 'desk', tab: initialBooking ? 'bookings' : 'tables' } : undefined);
+  const [reviewTask,setReviewTask]=useState<string>();
+  const [taskView,setTaskView]=useState<TaskView>();
+  const [workMode,setWorkMode]=useState(false);
   const [staffTasksOpen, setStaffTasksOpen] = useState(Boolean(initialTask));
   const [promoterOpen, setPromoterOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [entranceOpen, setEntranceOpen] = useState(false);
   const [guestProgramOpen, setGuestProgramOpen] = useState(false);
+  const financeMemory = useRef<FinanceMemory>();
+  const financeBack = useRef<() => boolean>();
   const [financeShiftOpen, setFinanceShiftOpen] = useState(false);
   const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [photoReportsOpen, setPhotoReportsOpen] = useState(false);
@@ -589,10 +578,11 @@ function Cabinet({
   const promoSectionLost = (promoPage === 'guest-lists' && !ownLists) ||
     (promoPage === 'invitations' && !personalInvite);
   const promoSync = useRemote<Desk>(credential, profile?.promoDesk && (staffHome || mode === "overview" || mode === "choice") && !promoPage ? promoPath(id) : null);
-  const promoBack = useRef(0);
+  const employeePosition = useRef<{club:string;top:number}>();
+  const [accessChanged, setAccessChanged]=useState(false);
   const openPromo = (night?: string) => {
     if (!canLeave()) return;
-    promoBack.current = window.scrollY;
+    setAccessChanged(false);
     setPromoNight(night);
     setPromoPage('home');
   };
@@ -601,7 +591,23 @@ function Cabinet({
     releases: canManageReleases, playlists: canManagePlaylists, news: canSendNews,
     channels: channelAccess, bot: canOpenBot, guestLink,
   }) : [];
-  const page = availablePage(groups, employeePage);
+  // The automatic entry is a starting point, never a redirect on Back.
+  const [sectionsRequested, showSections] = useState(false);
+  const direct = !sectionsRequested && !employeePage && staffHome && mode !== 'management' &&
+    mode !== 'settings' && floorManager && !profile?.promoterAssigned && !managesFinanceShift;
+  const handlesTables = permits('seat') || permits('release');
+  const handlesBookings = permits('booking.write');
+  const directFinance = !sectionsRequested && !employeePage && staffHome && mode !== 'management' &&
+    mode !== 'settings' && managesFinanceShift && !profile?.promoterAssigned && !profile?.promoDesk &&
+    groups.every(group => group.cards.every(({ destination }) => destination.kind === 'local' &&
+      ['shift', 'tasks', 'notices'].includes(destination.action)));
+  // A refreshed profile can add another section. Keep an already opened form
+  // mounted until the employee leaves it or actually loses access.
+  useLayoutEffect(() => { if (directFinance) setFinanceShiftOpen(true); }, [directFinance]);
+  const directDesk = direct && !entranceEntry && permits('read') && Boolean(handlesTables) !== Boolean(handlesBookings);
+  const directEntrance = direct && entranceEntry && !handlesTables && !handlesBookings;
+  const page = availablePage(groups, employeePage ?? (directDesk ?
+    {kind:'desk', tab:handlesTables ? 'tables':'bookings'} : undefined));
   useLayoutEffect(() => {
     if (profile && !profile.promoDesk) {
       setPromoPage(undefined);
@@ -610,6 +616,9 @@ function Cabinet({
       setPromoPage('home');
     }
     if (profile && employeePage && !page) {
+      showSections(true);
+      setAccessChanged(true);
+      employeePosition.current=undefined;
       setEmployeePage(undefined);
       setFromLink(false);
     }
@@ -619,6 +628,7 @@ function Cabinet({
       (leaveClub ?? back)();
       return;
     }
+    showSections(true);
     setEmployeePage(undefined);
     revalidateProfile();
   };
@@ -630,17 +640,30 @@ function Cabinet({
   };
   // A later grant must never reopen a previous editor or its draft.
   useLayoutEffect(() => {
-    if (!profile || !staffHome) return;
-    if (!canConfigureNotices) setNoticeSettingsOpen(false);
+    if (!profile) return;
     if (typeof profile.staffTaskPendingCount !== 'number') setStaffTasksOpen(false);
+    if (!canConfigureNotices) setNoticeSettingsOpen(false);
+    if (!staffHome) return;
+    const lostSection=(staffTasksOpen && typeof profile.staffTaskPendingCount!=='number') ||
+      (noticeSettingsOpen && !canConfigureNotices) || (supportOpen && !profile.canViewSupport) ||
+      (entranceOpen && !entranceEntry) || (financeShiftOpen && !managesFinanceShift) ||
+      (photoReportsOpen && !photoReportsAccess) || (newsOpen && !canSendNews) ||
+      (channelOpen && !channels.loading && !channels.data?.allowed) ||
+      (promoPage && !profile.promoDesk);
+    if(lostSection){
+      showSections(true);
+      setAccessChanged(true);
+      employeePosition.current=undefined;
+    }
     if (!profile.canViewSupport) setSupportOpen(false);
     if (!entranceEntry) setEntranceOpen(false);
-    if (!managesFinanceShift) setFinanceShiftOpen(false);
+    if (!managesFinanceShift) { setFinanceShiftOpen(false); financeMemory.current = undefined; }
     if (!photoReportsAccess) setPhotoReportsOpen(false);
     if (!canSendNews) setNewsOpen(false);
     if (!channels.loading && !channels.data?.allowed) setChannelOpen(false);
   }, [profile, staffHome, canConfigureNotices, entranceEntry, managesFinanceShift, photoReportsAccess, canSendNews,
-    channels.loading, channels.data?.allowed]);
+    channels.loading, channels.data?.allowed,staffTasksOpen,noticeSettingsOpen,supportOpen,entranceOpen,
+    financeShiftOpen,photoReportsOpen,newsOpen,channelOpen,promoPage]);
   if (profile && noticeSettingsOpen && canConfigureNotices) {
     return <Shell title="Рабочие уведомления" subtitle={profile.name} backDisabled={pending}
       back={() => { if (canLeave()) setNoticeSettingsOpen(false); }}>
@@ -669,8 +692,8 @@ function Cabinet({
       back={() => { setChannelOpen(false); channels.refresh(); }} reportPending={trackPending} />;
   }
   if (profile && typeof profile.staffTaskPendingCount === 'number' && staffTasksOpen) {
-    return <StaffTasks initialTask={initialTask} key={id + ':' + credential} credential={credential} club={id} name={profile.name}
-      leave={initialTask ? () => back() : () => { setStaffTasksOpen(false); revalidateProfile(); }} reportPending={trackPending} reportDirty={trackDirty} />;
+    return <StaffTasks initialView={taskView} initialTask={initialTask??reviewTask} key={id + ':' + credential} credential={credential} club={id} name={profile.name}
+      leave={initialTask ? () => back() : () => { setStaffTasksOpen(false); setReviewTask(undefined);setTaskView(undefined); revalidateProfile(); }} reportPending={trackPending} reportDirty={trackDirty} />;
   }
   if (profile?.canViewSupport && supportOpen && staffHome) {
     return <section lang="ru" className="night-desk">
@@ -678,18 +701,18 @@ function Cabinet({
     </section>;
   }
   if (profile?.promoDesk && promoPage) {
-    if (promoPage !== 'home' && !promoSectionLost) return <PromoterCabinet key={promoPage} initialSection={promoPage}
+    if (promoPage !== 'home' && !promoSectionLost) return <PromoterCabinet key={promoPage} initialSection={promoPage} initialNight={promoNight}
       credential={credential} profile={profile} leave={()=>setPromoPage('home')} reportPending={trackPending} reportDirty={trackDirty} />;
     return <PromoPanel key={id} club={id} credential={credential} night={promoNight} remember={setPromoNight}
       ownLists={ownLists ? ()=>setPromoPage('guest-lists') : undefined}
       personalInvite={personalInvite ? ()=>setPromoPage('invitations') : undefined}
-      back={()=>{ setPromoPage(undefined); revalidateProfile(); requestAnimationFrame(()=>window.scrollTo(0,promoBack.current)); }} />;
+      back={()=>{ setPromoPage(undefined); revalidateProfile(); }} />;
   }
-  if (profile && entranceEntry && (entranceOpen ||
+  if (profile && entranceEntry && (entranceOpen || directEntrance ||
       (!staffHome && limitedStaff && businessRole === 'ENTRANCE_MANAGER' && !promoterOpen && !financeShiftOpen))) {
     return <EntranceCabinet key={id} credential={credential} profile={profile}
-      leave={entranceOpen ? () => setEntranceOpen(false) : leaveClub ?? back}
-      backLabel={entranceOpen ? 'Назад к клубу' : 'Другие кабинеты'}
+      leave={directEntrance ? closePage : entranceOpen ? () => {setEntranceOpen(false); revalidateProfile()} : leaveClub ?? back}
+      backLabel={directEntrance || entranceOpen ? 'Назад к клубу' : 'Другие кабинеты'}
       reportPending={trackPending}
       otherWorkspaces={!staffHome && <>
         {taskEntry}{noticeEntry}
@@ -706,21 +729,24 @@ function Cabinet({
       reportPending={trackPending} reportDirty={trackDirty} />;
   }
   if (profile && (staffHome || mode === 'overview' || mode === 'choice') && managesFinanceShift &&
-      (financeShiftOpen || (!staffHome && ((limitedStaff && businessRole === 'FINANCE_MANAGER') || (!floorManager && !permits('read')))))) {
+      (financeShiftOpen || directFinance || (!staffHome && ((limitedStaff && businessRole === 'FINANCE_MANAGER') || (!floorManager && !permits('read')))))) {
     const leaveFinanceShift = () => {
-      if (!canLeave()) return;
-      if (financeShiftOpen) setFinanceShiftOpen(false);
+      if (financeBack.current?.() || !canLeave()) return;
+      if (directFinance) { setFinanceShiftOpen(false); closePage(); }
+      else if (financeShiftOpen) { setFinanceShiftOpen(false); showSections(true); revalidateProfile(); }
       else (leaveClub ?? back)();
     };
-    const backLabel = financeShiftOpen ? 'Назад к клубу' : 'Другие кабинеты';
+    const backLabel = financeShiftOpen || directFinance ? 'Назад к клубу' : 'Другие кабинеты';
     return <Shell compact title="Финансовая смена" backDisabled={pending}
       back={leaveFinanceShift} backLabel={backLabel}>
-      {!staffHome && <>{taskEntry}{noticeEntry}
+      <RemoteState {...remote} />
+      <FinanceShiftWorkspace key={id} credential={credential} clubId={id} clubName={profile.name}
+        profileUnverified={remote.loading || remote.stale || remote.revalidating || Boolean(remote.error)}
+        remember={financeMemory} reportBack={financeBack} links={!staffHome && <>{taskEntry}{noticeEntry}
       {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
       {entranceEntry && !entranceOpen &&
         <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}</>}
-      <FinanceShiftWorkspace key={id} credential={credential} clubId={id} clubName={profile.name}
-        canClose={!profile.managerProfile || profile.permissions.includes('client.club.finance.shift.close')}
+        canClose={(!profile.managerProfile && businessRole === 'FINANCE_MANAGER') || profile.permissions.includes('client.club.finance.shift.close')}
         back={leaveFinanceShift} backLabel={backLabel} backDisabled={pending}
         reportDirty={trackDirty} reportPending={trackPending} />
     </Shell>;
@@ -765,22 +791,50 @@ function Cabinet({
     };
     return <Shell compact minimal title={profile.name} back={leaveHome} backDisabled={pending}>
       <RemoteState {...remote} />
-      <EmployeeWorkspace profile={profile} groups={groups}
+      <EmployeeWorkspace profile={profile} groups={groups} position={employeePosition} accessChanged={accessChanged}
         feature={profile.promoDesk && (promoSync.data?.focus && !promoSync.error ?
-          <PromoTeaser data={promoSync.data} id={promoNight} select={setPromoNight} enter={openPromo} /> :
+          <PromoTeaser compact={profile.businessRole !== 'PROMOTER'} data={promoSync.data} id={promoNight} select={setPromoNight} enter={openPromo} /> :
           <button className="ob-button" disabled={promoSync.loading} onClick={()=>openPromo()}>Приглашения и списки</button>)} back={leaveHome} logout={logout}
         disabled={pending || remote.loading || remote.stale || Boolean(remote.error)}
         open={destination => {
           if (!canLeave()) return;
+          showSections(true);
+          setAccessChanged(false);
           if (destination.kind === 'route') open(destination.route);
           else if (destination.kind === 'local') local[destination.action]();
           else setEmployeePage(destination);
         }} />
     </Shell>;
   }
+  const leader = profile && (businessOwner || businessRole === 'NETWORK_MANAGER') &&
+    profile.permissions.includes('client.club.reports.read') && (mode==='overview'||mode==='choice');
+  if (leader && !workMode && !initialBooking && !initialTable) {
+    return <LeaderDesk credential={credential} profile={profile} memory={leaderMemory}
+      back={leaderBack??leaveHome} home={leaveHome} openClub={openClub} openOrg={openOrg} exit={logout}
+      settings={()=>safeOpen('settings')} ready={()=>safeOpen('readiness')}
+      edit={businessOwner && profile.availableActions?.some(action=>['update_text','update'].includes(action))?callbacks.openProfile:undefined}
+      calendar={callbacks.openCalendar}
+      rename={businessOwner&&editNetwork?()=>editNetwork(profile.clientId):undefined}
+      bot={canOpenBot?openBot:undefined} notices={canConfigureNotices?openNoticeSettings:undefined}
+      access={businessOwner?()=>safeOpen('financial-report-access'):undefined}
+      corrections={businessOwner?()=>safeOpen('closed-correction-access'):undefined}
+      managers={profile.permissions.includes('client.staff.assign.club_manager')?managers??callbacks.openManagers:undefined}
+      team={permits('team.manage')?callbacks.openTeam:undefined}
+      tasks={typeof profile.staffTaskPendingCount==='number'?(view,task)=>{setReviewTask(task);setTaskView(view);setStaffTasksOpen(true)}:undefined}
+      more={[
+       ...(permits('read')?[{label:'Рабочая ночь',run:()=>setWorkMode(true)}]:[]),
+       ...(promoterEntry?[{label:'Кабинет промоутера',run:openPromoter}]:[]),
+       ...(entranceEntry?[{label:'Кабинет входа',run:openEntrance}]:[]),
+       ...(managesFinanceShift?[{label:'Финансовая смена',run:openFinanceShift}]:[]),
+       ...(channels.data?.allowed?[{label:'Публикации в каналах',run:openChannels}]:[]),
+       ...(hasGuestProgram?[{label:'Гостевая программа',run:()=>setGuestProgramOpen(true)}]:[]),
+       ...(profile.promoDesk?[{label:'Гостевые списки и команды',run:()=>openPromo()}]:[]),
+      ]}/>;
+  }
   if (profile && (staffHome || mode === 'overview' || mode === 'choice') && permits('read')) {
     const switchable = clubManager && profile.guestPublished === true;
     const menu = staffHome ? [] : [
+      ...(workMode?[{label:'Кабинет руководителя',run:()=>{if(canLeave())setWorkMode(false)}}]:[]),
       ...(profile.promoDesk && !promoSync.data?.focus ? [{label:'Гостевые списки и команды',run:()=>openPromo()}] : []),
       ...(channels.data?.allowed ? [{ label: 'Публикации в каналах', run: openChannels }] : []),
       ...(canConfigureNotices ? [{ label: 'Рабочие уведомления', run: openNoticeSettings }] : []),
@@ -795,11 +849,11 @@ function Cabinet({
     ];
     return (
       <Shell compact title={profile.name} backDisabled={pending} back={() => {
-        if (!deskBack.current?.() && canLeave()) { if (staffHome) closePage(); else (leaveClub ?? back)(); }
+        if (!deskBack.current?.() && canLeave()) { if (staffHome) closePage(); else if(workMode)setWorkMode(false); else (leaveClub ?? back)(); }
       }}>
         <RemoteState {...remote} />
-        {!staffHome && !switchable && taskEntry}
-        {!staffHome && promoSync.data?.focus && !promoSync.error &&
+        {!staffHome && !clubManager && taskEntry}
+        {!staffHome && !clubManager && promoSync.data?.focus && !promoSync.error &&
           <ScheduleLine night={promoSync.data.focus} open={()=>openPromo(promoSync.data?.focus?.id)} />}
         <ClubNightDesk credential={credential} profile={profile} reportDirty={trackDirty}
           entryTab={page?.kind === 'desk' ? page.tab : undefined}
@@ -817,6 +871,11 @@ function Cabinet({
             disabled: sessionEpoch === undefined || remote.stale || remote.loading || Boolean(remote.error) || pending,
             open: () => { if (canLeave()) setAsGuest(true); },
           } : undefined}
+          managerShortcuts={clubManager ? {
+            lists: profile.promoDesk ? openPromo : undefined,
+            tasks: taskEntry ? () => { if(canLeave()) setStaffTasksOpen(true); } : undefined,
+            due: profile.staffTaskPendingCount,
+          } : undefined}
           menu={menu} workspaceMemory={workspaceMemory}
           financialReport={permits('financial_reports.read')
             ? <BusinessOverview credential={credential} profile={profile} financialOnly /> : undefined} />
@@ -829,13 +888,22 @@ function Cabinet({
     return <Shell title={profile?.name ?? 'Кабинет клуба'} minimal={Boolean(profile)} compact
       back={() => { if (mode === 'table-conditions' && tableBack.current) tableBack.current(); else close(); }} backDisabled={pending}>
       {!backgroundRefresh && <RemoteState {...remote} />}
-      {mode === 'management' && <>{taskEntry}{channelEntry}</>}
+      {mode === 'management' && !clubManager && <>{taskEntry}{channelEntry}</>}
       {profile && (mode === 'table-conditions'
         ? profile.permissions.includes('client.club.layout.write')
           ? <TableDepositSettings credential={credential} club={id} clubName={profile.name} browse back={close}
               reportPending={trackPending} reportBack={trackTableBack} />
           : <button type="button" className="ob-button" onClick={close}>Условия столов недоступны · Назад</button>
-        : <ClubManagement profile={profile} open={safeOpen} back={close} busy={pending}
+        : <ClubManagement workspace={workspaceMemory?.get(id)}
+            selectTab={tab => {
+              const saved = workspaceMemory?.get(id);
+              if (saved) workspaceMemory?.set(id, {...saved,tab,tableId:undefined,bookingId:undefined});
+              close();
+            }}
+            tasks={taskEntry ? () => { if (canLeave()) setStaffTasksOpen(true); } : undefined}
+            channels={channels.data?.allowed ? openChannels : undefined}
+            promo={profile.promoDesk ? () => openPromo(workspaceMemory?.get(id)?.actualNight) : undefined}
+            profile={profile} open={safeOpen} back={close} busy={pending}
             managedBot={canOpenBot ? openBot : undefined}
             showcase={canEditBrand || canEditPosters ? () => { if (canLeave()) setShowcaseOpen(true); } : undefined}
             photoReports={photoReportsAccess ? () => { if (canLeave()) setPhotoReportsOpen(true); } : undefined}

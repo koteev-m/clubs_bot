@@ -1,6 +1,7 @@
+import { WorkPage } from './WorkPage';
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Eye } from 'lucide-react';
-import { CommandState, Field, Shell, useTelegramClosingConfirmation, useUnsavedChanges } from './OnboardingShared';
+import { CommandState, Field, useTelegramClosingConfirmation, useUnsavedChanges } from './OnboardingShared';
 import { authorityLost, errorMessage, OnboardingError } from './onboarding.api';
 import { PromoPanel, ScheduleLine } from './PromoPanel';
 import { type Desk, promoPath } from './promo';
@@ -37,10 +38,10 @@ export default function ClubShowcaseEditor(props: Props) {
 function ShowcaseWorkspace(props: Props) {
   const [picked, setPicked] = useState<{ id: string; date: string }>();
   const nightId = props.initialNightId ?? (props.canEditNights ? picked?.id : undefined);
-  if (props.postersOnly && !nightId) return <Shell title="Афиши вечеринок" back={props.back}>
+  if (props.postersOnly && !nightId) return <WorkPage title="Афиши вечеринок" back={props.back}>
     <ShowcaseNightPicker clubId={props.clubId} credential={props.credential} disabled={false} expandedInitially
       choose={(id, date) => setPicked({ id, date })} />
-  </Shell>;
+  </WorkPage>;
   return <Editor key={nightId ?? 'club'} {...props} nightId={nightId} businessDate={props.initialNightDate ?? picked?.date}
     back={picked?.id === nightId && picked ? () => setPicked(undefined) : props.back}
     openNight={!nightId && props.canEditNights ? (id, date) => setPicked({ id, date }) : undefined} />;
@@ -68,7 +69,9 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   const policy = useRemote<Desk>(credential, nightId && !lists ? promoPath(clubId)+'?night='+nightId : null);
   const [editor, setEditor] = useState<EditorState>();
   const [uploaded, setUploaded] = useState<Record<string, ShowcaseAsset>>({});
-  const [confirming, setConfirming] = useState(false);
+  const [publishVersion, setPublishVersion] = useState<string>();
+  const confirming = Boolean(publishVersion && publishVersion === editor?.current.version &&
+    publishVersion !== editor?.current.publishedVersion);
   const [preview, setPreview] = useState(false);
   const [example, showExample] = useState(false);
   const [notice, setNotice] = useState('');
@@ -140,13 +143,15 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   const error = remote.error ?? (denied ? command.error : undefined);
   const backToPrevious = () => {
     if (blocked) return;
-    if (confirming) setConfirming(false);
+    if (preview) setPreview(false);
+    else if (example) showExample(false);
+    else if (confirming) setPublishVersion(undefined);
     else if (leave()) back();
   };
 
   function update(change: (draft: ShowcaseDraft) => ShowcaseDraft) {
     setNotice('');
-    setConfirming(false);
+    setPublishVersion(undefined);
     setEditor((state) => state && ({ ...state, draft: change(state.draft) }));
   }
 
@@ -171,8 +176,9 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
   }
 
   function publish() {
-    if (!editor || commandDisabled || stale || locallyDirty || !confirming || !uploadReady()) return;
-    setConfirming(false);
+    if (!editor || commandDisabled || stale || locallyDirty || !confirming ||
+        editor.base.version !== publishVersion || !uploadReady()) return;
+    setPublishVersion(undefined);
     setNotice('');
     pendingDraft.current = undefined;
     command.run(path + '/publish', { expectedVersion: editor.base.version }, (response) => {
@@ -246,13 +252,13 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
     if (!editor || (locallyDirty && !window.confirm('Открыть актуальный черновик и отказаться от несохранённых правок?'))) return;
     receive(editor.current, true);
     setUploaded({});
-    setConfirming(false);
+    setPublishVersion(undefined);
     setNotice('');
     command.reset();
   }
 
   if (lists && nightId) return <PromoPanel club={clubId} credential={credential} night={nightId} initial="date" back={()=>setLists(false)}/>;
-  return <Shell title={title} subtitle={editor?.current.club.name} back={backToPrevious} backDisabled={blocked}>
+  return <WorkPage title={title} subtitle={editor?.current.club.name} back={backToPrevious} backDisabled={blocked}>
     <div className="cse-editor" ref={editorSurface}>
       {!blocked && policy.data?.edit && policy.data.focus && <ScheduleLine night={policy.data.focus} open={()=>setLists(true)}/>}
       {remote.loading && <p role="status" aria-busy="true">Загружаем черновик…</p>}
@@ -283,17 +289,25 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
         });
         return <>
           <section className="po-card ob-card cse-section" aria-label="Черновик">
-            <div className="cse-section-head">
-              <h2>Черновик</h2>
-              <span className="cm-status">{current.version === current.publishedVersion ? 'Опубликован' :
-                current.publishedVersion === null && current.version === '1' ? 'Не опубликован' :
-                  'Сохранены неопубликованные изменения'}</span>
+            <div className="cse-version">
+              <div className="cse-section-head">
+                <h2>Черновик · версия {editor.base.version}</h2>
+                {current.night && <span>{showcaseNightInterval(current.night)}</span>}
+              </div>
+              <p>{current.publishedVersion == null ? 'Пока не опубликовано' :
+                'Для гостей опубликована версия ' + current.publishedVersion}</p>
+              {locallyDirty ? <strong>Есть несохранённые изменения.</strong>
+                : current.version !== current.publishedVersion && current.version !== '1' &&
+                  <strong>Сохранены неопубликованные изменения</strong>}
             </div>
-            {locallyDirty && <p className="po-muted">Есть несохранённые изменения.</p>}
-            {current.night && <p className="po-muted">{showcaseNightInterval(current.night)}</p>}
-            <p className="po-muted">JPEG, PNG или статический WebP. Один файл до 32 МиБ и 32 Мп. Перед загрузкой автоматически уменьшим до 1,75 МиБ и 16 Мп, если нужно.</p>
-            {!night && <button type="button" className="ob-button cse-example-trigger"
-              onClick={() => showExample(true)}>Посмотреть пример</button>}
+            <div className="cse-guide">
+              <details>
+                <summary>JPEG, PNG или статический WebP · до 32 МиБ и 32 Мп</summary>
+                <p className="po-muted">Ограничение на один файл. Перед загрузкой автоматически уменьшим до 1,75 МиБ и 16 Мп, если нужно.</p>
+              </details>
+              {!night && <button type="button" className="ob-button cse-example-trigger"
+                onClick={() => showExample(true)}>Посмотреть пример</button>}
+            </div>
             {stale && <div className="po-notice" role="alert">
               <p>Черновик изменён в другом сеансе.</p>
               <button className="ob-button" type="button" disabled={disabled} onClick={resetToCurrent}>Открыть актуальную версию</button>
@@ -356,7 +370,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
                 </section>
               </>}
             </fieldset>
-            <div className="cse-actions">
+            <div className="cse-actions cse-draft-tools">
               <button type="button" className="ob-button" onClick={() => setPreview(true)} disabled={disabled}>
                 <Eye aria-hidden="true" size={17} /> Предпросмотр
               </button>
@@ -370,16 +384,18 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
           <section className="po-card ob-card cse-section" aria-label="Публикация">
             {confirming ? <>
               <h2 ref={confirmationHeading} tabIndex={-1}>Подтвердить публикацию</h2>
+              <strong>{current.night ? draft.title || current.night.title : current.club.name} · версия {publishVersion}</strong>
               <p>{night ? 'Сохранённые материалы будут показаны гостям, которым доступна эта ночь.' :
                 'Гости увидят сохранённые материалы, когда им будет доступна витрина клуба.'}</p>
               <div className="cse-actions">
                 <button type="button" className="po-primary" disabled={commandDisabled || stale || locallyDirty} onClick={publish}>Подтвердить</button>
-                <button type="button" className="ob-button" onClick={() => setConfirming(false)}>Отмена</button>
+                <button type="button" className="ob-button" onClick={() => setPublishVersion(undefined)}>Отмена</button>
               </div>
             </> : <>
               <h2>Публикация</h2>
+              {publishVersion && <p role="status">Версия изменилась. Проверьте черновик перед публикацией.</p>}
               {locallyDirty && <p className="po-muted">Сохраните черновик, чтобы опубликовать изменения.</p>}
-              <button type="button" className="po-primary" onClick={() => setConfirming(true)}
+              <button type="button" className="po-primary" onClick={() => setPublishVersion(current.version)}
                 disabled={commandDisabled || stale || locallyDirty || current.publishedVersion === current.version}>Опубликовать</button>
             </>}
           </section>
@@ -399,7 +415,7 @@ function Editor({ credential, clubId, nightId, businessDate, back, openNight, re
         }}>{uploads.blocked ? 'К состоянию загрузки' : 'К состоянию операции'}</button>
       </div>}
     </div>
-  </Shell>;
+  </WorkPage>;
 }
 
 function ShowcaseNightPicker({ credential, clubId, choose, disabled, expandedInitially = false }: {

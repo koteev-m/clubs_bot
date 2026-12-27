@@ -731,3 +731,130 @@ test('Main Mini App transport failure stays actionable without guest redirect', 
   ).toBeVisible();
   expect(paths.every((path) => path === '/api/platform/access')).toBe(true);
 });
+
+test('platform rechecks ownership, clubs and grants before revoking a single account', async ({ page }) => {
+  const org = '/api/platform/onboarding/clients/20';
+  const target = {
+    userId: '42', telegramUserId: '998102', displayName: 'Сергей Ветров', active: true,
+    version: '3', businessOwner: false, businessClubIds: [] as string[],
+    permissions: ['client.application.manage'], restorablePermissions: ['client.application.manage'],
+    clubGrants: [{ clubId: '12', clubName: 'Полюс', permission: 'client.club.read', active: false }],
+  };
+  const detail = {
+    id: '20', name: 'Полярный курс', active: true, archived: false,
+    clubs: [{ id: '12', name: 'Полюс' }, { id: '16', name: 'Радиоволна' }],
+    members: [target], invitations: [],
+  };
+  let writes = 0;
+  let denyRead = false;
+  let beforeRead: (() => Promise<void>) | undefined;
+  let conflictRefreshes = 0;
+  await page.route('**/api/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === '/api/platform/access') return route.fulfill({ json: { platformOwner: true } });
+    if (path === org) {
+      await beforeRead?.();
+      if (writes === 1) conflictRefreshes++;
+      if (denyRead) return route.fulfill({ status: 403, json: { code: 'forbidden' } });
+      return route.fulfill({ json: detail });
+    }
+    if (path === org + '/members/42/revoke') {
+      writes++;
+      expect(req.method()).toBe('POST');
+      expect(req.postDataJSON()).toEqual({ userId: '42', expectedVersion: '4', expectedBusinessOwner: writes === 1 });
+      if (writes === 1) {
+        target.businessOwner = false;
+        return route.fulfill({ status: 409, json: { code: 'version_conflict' } });
+      }
+      target.active = false;
+      target.version = '5';
+      target.businessOwner = false;
+      return route.abort();
+    }
+    return route.fulfill({ status: 404, json: { code: 'not_found' } });
+  });
+  await page.goto('/app?mode=platform-owner&screen=client&resource=20&section=people' + ordinaryHash);
+  const open = page.getByRole('button', { name: 'Отозвать доступ', exact: true });
+  const dialog = page.getByRole('dialog');
+  const confirm = dialog.getByRole('button', { name: 'Подтвердить отзыв доступа' });
+  const refresh = dialog.getByRole('button', { name: 'Обновить карточку' });
+  await open.click();
+  await expect(dialog).toContainText('Сергей Ветров');
+  await expect(dialog).toContainText('не указаны клубы и должность');
+  await expect(dialog).toContainText('Самостоятельные назначения других сотрудников сохранятся');
+  await expect(dialog).not.toContainText('без активного владельца');
+  await expect(dialog).not.toContainText('Полюс');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  await open.click();
+  await expect(confirm).toBeEnabled();
+  target.businessOwner = true;
+  target.businessClubIds = ['12', '16'];
+  await confirm.click();
+  await expect(dialog).toContainText('Сведения изменились');
+  await expect(dialog).toContainText('без активного владельца бизнеса');
+  await expect(confirm).toHaveCount(0);
+  expect(writes).toBe(0);
+  await refresh.click();
+
+  for (const change of [
+    () => { detail.clubs[1].name = 'Новое название клуба'; },
+    () => { target.version = '4'; },
+    () => target.businessClubIds.pop(),
+    () => { target.clubGrants[0].active = true; },
+    () => { target.permissions = []; },
+  ]) {
+    await open.click();
+    await expect(confirm).toBeEnabled();
+    change();
+    await confirm.click();
+    await expect(dialog).toContainText('Сведения изменились');
+    await expect(confirm).toHaveCount(0);
+    await refresh.click();
+    expect(writes).toBe(0);
+  }
+
+  // Back while checking the account must cancel the read as well as the dialog.
+  await open.click();
+  await expect(confirm).toBeEnabled();
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  beforeRead = () => waiting;
+  await confirm.click();
+  await expect(dialog.getByRole('status')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Отмена' }).click();
+  beforeRead = undefined;
+  release();
+  await expect(dialog).toHaveCount(0);
+
+  await open.click();
+  await expect(dialog).toContainText('чтение клуба');
+  expect(writes).toBe(0);
+  await confirm.evaluate(button => { button.click(); button.click(); });
+  await expect(dialog).toContainText('Запись уже изменена');
+  await expect(dialog).toHaveAccessibleName('Отзыв не выполнен');
+  await expect(confirm).toHaveCount(0);
+  expect(writes).toBe(1);
+  await expect.poll(() => conflictRefreshes).toBe(1);
+  await dialog.getByRole('button', { name: 'К карточке' }).click();
+  await open.click();
+  await expect(dialog).not.toContainText('без активного владельца');
+  await expect(confirm).toBeEnabled();
+  denyRead = true;
+  await confirm.click();
+  await expect(dialog).toContainText('Доступ утрачен');
+  await expect(dialog).not.toContainText(target.displayName);
+  await expect(confirm).toHaveCount(0);
+  expect(writes).toBe(1);
+  denyRead = false;
+  await refresh.click();
+
+  await open.click();
+  await confirm.click();
+  await expect(dialog).toContainText('Ответ не получен');
+  await dialog.getByRole('button', { name: 'Проверить состояние' }).click();
+  await expect(page.getByText('Доступ отозван', { exact: true })).toBeVisible();
+  expect(writes).toBe(2);
+});

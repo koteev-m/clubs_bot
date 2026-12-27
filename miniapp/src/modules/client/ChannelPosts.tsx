@@ -1,7 +1,8 @@
+import { WorkPage } from './WorkPage';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, ChevronRight, Clock3, Megaphone, Plus, Send, Users } from 'lucide-react';
 import { useTelegram } from '../../app/providers/TelegramProvider';
-import { CommandState, RemoteState, Shell } from './OnboardingShared';
+import { CommandState, RemoteState, } from './OnboardingShared';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { OnboardingError } from './onboarding.api';
 import './ChannelPosts.css';
@@ -135,7 +136,7 @@ export function ChannelPosts({ club, name, credential, back, reportPending }: {
   }
   const connecting = page === 'connect' || (page === 'list' && selection);
   const unavailable = data && !channel && page !== 'list' && page !== 'connect';
-  return <Shell title="Публикации в каналах" subtitle={name} back={exit} backDisabled={pending}>
+  return <WorkPage title="Публикации в каналах" subtitle={name} back={exit} backDisabled={pending}>
     <div ref={surface} className="cp-flow">
       <RemoteState {...remote} />
       {unavailable && <section className="po-card ob-card">
@@ -272,5 +273,5 @@ export function ChannelPosts({ club, name, credential, back, reportPending }: {
               <button className="ob-button" onClick={list}>Обновить список</button></div>
             : <CommandState command={{ ...command, success: false }} refresh={list} />}
     </div>
-  </Shell>;
+  </WorkPage>;
 }

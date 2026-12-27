@@ -1,3 +1,4 @@
+import { wheelTests, reachByWheel } from './workspace-scroll';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { join } from 'node:path';
 import { contrast, telegramTheme } from './telegram-theme';
@@ -548,7 +549,7 @@ for (const scheme of ['light', 'dark'] as const) {
       );
       await page.goto(entry);
       await expect(
-        page.getByRole('button', { name: 'Отправить показатели' }),
+        page.getByRole('button', { name: 'Отправить новый отчёт' }),
       ).toBeEnabled();
       await telegramTheme(page, scheme);
       await expect(
@@ -556,7 +557,7 @@ for (const scheme of ['light', 'dark'] as const) {
           .getByLabel('Поступления по столам', { exact: true })
           .filter({ has: page.locator('input') }),
       ).toHaveCount(0);
-      await page.getByRole('button', { name: 'Отправить показатели' }).click();
+      await page.getByRole('button', { name: 'Отправить новый отчёт' }).click();
       await expect(
         page.getByRole('status').filter({ hasText: 'Показатели отправлены' }),
       ).toBeVisible();
@@ -632,6 +633,17 @@ for (const canWrite of [true, false]) {
               },
             });
           }
+          if (canWrite && path.endsWith('/operations')) {
+            return route.fulfill({
+              json: {
+                clubId: club, clientId: '21', actorId: '17',
+                permissions: ['client.club.operations.read', 'client.club.finance.read', 'client.club.finance.write'],
+                blocked: 'no_current_night', night: null, halls: [], bookings: [],
+                recentNights: [], upcomingNights: [],
+                categories: { version: '1', primary: { id: '1', name: 'Бар' }, extras: [] },
+              },
+            });
+          }
           if (path.endsWith('/finance/template')) {
             if (route.request().method() === 'POST') {
               expect(canWrite).toBe(true);
@@ -680,6 +692,7 @@ for (const canWrite of [true, false]) {
       );
       if (canWrite) {
         await page.getByRole('button', { name: 'Управление клубом' }).click();
+        await page.getByText('Настройки заведения', {exact:true}).click();
         await page
           .getByRole('button', { name: /Финансовые настройки/ })
           .click();
@@ -719,6 +732,271 @@ for (const canWrite of [true, false]) {
         await expect(classify).toHaveCount(0);
         await expect(page.getByText(/Доступно только чтение/)).toBeVisible();
       }
+    },
+  );
+}
+
+wheelTests(() => {
+  test('reaches reconciliation and confirmation with the viewport reduced', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 480 });
+    await mockCabinet(page, () => draft(), () => Promise.reject(new Error('unexpected mutation')));
+    await page.goto(entry);
+    const review = page.getByRole('button', { name: 'Перейти к закрытию' });
+    await expect(review).toBeEnabled();
+    await expect(review).toBeInViewport({ ratio: 1 });
+    await reachByWheel(page.getByText('Денежные операции столов'));
+    await expect(review).toBeInViewport({ ratio: 1 });
+    await review.click({ trial: true });
+    await review.click();
+    await expect(page.getByRole('button', { name: 'Подтвердить закрытие' })).toBeDisabled();
+    await expect(page.getByRole('checkbox', { name: articleAttestation })).not.toBeChecked();
+  });
+});
+
+test('one financial direction opens directly, additions retain the draft and revocation hides it', async ({ page }) => {
+  const shift = draft();
+  let rights = [permission];
+  await mockCabinet(page, () => shift, () => Promise.reject(new Error('unexpected write')));
+  await page.route('**/api/client/clubs/42/profile', route => route.fulfill({
+    json: {
+      id: club, clientId: '21', name: 'Клуб МИКС', clientName:'Ночная серия',
+      timezone: 'Europe/Moscow', businessRole: 'FLOOR_MANAGER', managerProfile:true, version:'1',
+      permissions:['client.club.read',...rights], availableActions:[],
+    }
+  }));
+  await page.goto(entry);
+  const field = page.getByLabel('Женщины');
+  await expect(field).toHaveValue('118');
+  const close = page.getByRole('button',{name:'Перейти к закрытию'});
+  await expect(close).toHaveCount(0);
+  await field.fill('133');
+  const refresh = async () => {
+    const profile = page.waitForResponse(response => response.url().endsWith('/clubs/42/profile'));
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('client-session-resumed'));
+    });
+    await profile;
+  };
+  rights.push('client.club.operations.read', 'client.club.finance.shift.close');
+  await refresh();
+  await expect(close).toBeDisabled();
+  await expect(field).toHaveValue('133');
+  rights = ['client.club.operations.read'];
+  await refresh();
+  await expect(page.locator('.finance-shift')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/Брони клуба/})).toBeVisible();
+  rights.push(permission);
+  await refresh();
+  await page.getByRole('button',{name:/Финансовая смена/}).click();
+  await expect(field).toHaveValue('118');
+  await expect(close).toHaveCount(0);
+});
+
+test('missing field filter keeps a multi-digit edit, and formatting never appends to a selected amount', async ({page}) => {
+  const shift=draft();
+  await mockCabinet(page,()=>shift,()=>Promise.reject(new Error('unexpected write')));
+  await page.goto(entry);
+  const money=page.locator('.fin-group input').first();
+  await money.fill('7500');
+  await money.blur();
+  await expect(money).toHaveValue('7500');
+  await money.fill('');
+  await page.getByRole('button',{name:/Проверьте поля/}).click();
+  await money.focus();
+  await page.keyboard.type('1205,25');
+  await expect(money).toHaveValue('1205,25');
+  await expect(page.getByRole('button',{name:'Сохранить отчёт'})).toBeEnabled();
+  await page.getByRole('button',{name:'Скрыть'}).click();
+  await expect(money).toHaveValue('1205,25');
+});
+
+test('a transient access or night list failure blocks new writes while retaining the draft and uncertain submission', async ({ page }) => {
+  const original = draft();
+  const shift = {
+    ...original, reportingModel: 'AUTOMATIC', closeProblems: [],
+    manualRevenueMinor: '6350000', revenueMinor: '7550000',
+    articles: [original.articles[0]], interimReports: [],
+  };
+  const requests: { key: string; body: string | null }[] = [];
+  await mockCabinet(page, () => shift, async (route) => {
+    const req = route.request();
+    requests.push({ key: req.headers()['idempotency-key'], body: req.postData() });
+    if (requests.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ json: { submission: { id: '100', nightId } } });
+  });
+  let fault = '';
+  await page.route(/\/api\/client\/clubs\/42\/(profile|finance\/shifts)$/, route =>
+    fault && route.request().method() === 'GET' && route.request().url().endsWith(fault)
+      ? route.fulfill({ status: 503, json: { code: 'temporarily_unavailable' } })
+      : route.fallback(),
+  );
+  const refresh = () => page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('client-session-resumed'));
+  });
+  const send = page.getByRole('button', { name: 'Отправить показатели' });
+  const retry = page.getByRole('button', { name: 'Уточнить результат' });
+  const reload = page.getByRole('button', { name: 'Повторить загрузку' });
+  const women = page.getByLabel('Женщины');
+  await page.goto(entry);
+  await women.fill('132');
+  for (const resource of ['profile', 'finance/shifts']) {
+    fault = resource;
+    await refresh();
+    await expect(reload).toBeVisible();
+    await expect(send).toBeDisabled();
+    await expect(women).toHaveValue('132');
+    fault = '';
+    await reload.click();
+    await expect(send).toBeEnabled();
+    await expect(women).toHaveValue('132');
+  }
+  await send.click();
+  await expect(retry).toBeEnabled();
+  await expect(page.locator('.fin-total')).not.toContainText('Не отправлено');
+  await expect(page.locator('.fin-total')).toContainText('Нет ответа');
+  const textRows = await retry.evaluate((button) => {
+    const range = document.createRange();
+    range.selectNodeContents(button);
+    return range.getClientRects().length;
+  });
+  expect(textRows).toBe(1);
+  fault = 'finance/shifts';
+  await refresh();
+  await expect(reload).toBeVisible();
+  await expect(retry).toBeDisabled();
+  await expect(send).toBeDisabled();
+  expect(requests).toHaveLength(1);
+  fault = '';
+  await reload.click();
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(send).toBeEnabled();
+  expect(requests).toHaveLength(2);
+  expect(requests[0].key).toBeTruthy();
+  expect(requests[1]).toEqual(requests[0]);
+});
+
+for (const outcome of ['CLOSED', 'DRAFT'] as const) {
+  test(
+    'a close with a lost response becomes read-only when only closing is revoked · ' +
+      outcome,
+    async ({ page }) => {
+      let canClose = true;
+      const original = draft();
+      const automatic = {
+        ...original,
+        reportingModel: 'AUTOMATIC',
+        closeProblems: [],
+        manualRevenueMinor: '6350000',
+        revenueMinor: '7550000',
+        articles: [original.articles[0]],
+        interimReports: [],
+      };
+      let shift: FixtureShift = outcome === 'CLOSED' ? original : automatic;
+      const actions: string[] = [];
+      const requests: { key: string; body: string | null }[] = [];
+      let reads = 0;
+      await mockCabinet(
+        page,
+        () => shift,
+        async (route) => {
+          const req = route.request();
+          actions.push(req.postDataJSON().action);
+          requests.push({
+            key: req.headers()['idempotency-key'],
+            body: req.postData(),
+          });
+          if (actions.length <= 2) return route.abort('connectionreset');
+          return route.fulfill({
+            json: { submission: { id: '101', nightId } },
+          });
+        },
+      );
+      await page.route('**/api/client/clubs/42/profile', (route) =>
+        route.fulfill({
+          json: {
+            id: club,
+            clientId: '21',
+            name: 'Клуб МИКС',
+            clientName: 'Ночная серия',
+            timezone: 'Europe/Moscow',
+            businessRole: 'FLOOR_MANAGER',
+            managerProfile: true,
+            version: '1',
+            permissions: [
+              'client.club.read',
+              permission,
+              ...(canClose ? ['client.club.finance.shift.close'] : []),
+            ],
+            availableActions: [],
+          },
+        }),
+      );
+      await page.route(
+        '**/api/client/clubs/42/finance/shifts/' + nightId,
+        (route) => {
+          reads++;
+          return route.fulfill({ json: shift });
+        },
+      );
+      await page.goto(entry);
+      await page.getByRole('button', { name: 'Перейти к закрытию' }).click();
+      const confirm = page.getByRole('checkbox', {
+        name:
+          outcome === 'CLOSED'
+            ? articleAttestation
+            : /Подтверждаю окончательные суммы/,
+      });
+      await confirm.check();
+      await page.getByRole('button', { name: 'Подтвердить закрытие' }).click();
+      const retry = page.getByRole('button', { name: 'Уточнить результат' });
+      await expect(retry).toBeEnabled();
+      canClose = false;
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('blur'));
+        window.dispatchEvent(new Event('client-session-resumed'));
+      });
+      await expect(confirm).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+      const check = page.getByRole('button', {
+        name: 'Проверить состояние смены',
+      });
+      await expect(check).toBeEnabled();
+      await expect(check).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.fin-badge')).toHaveText('Нет ответа');
+      const previous = reads;
+      if (outcome === 'CLOSED')
+        shift = { ...draft('v2'), status: 'CLOSED', editable: false };
+      await check.click();
+      await expect(check).toHaveCount(0);
+      await expect(page.getByLabel('Операционная ночь')).toBeEnabled();
+      expect(reads).toBeGreaterThan(previous);
+      expect(actions).toEqual(['close']);
+      if (outcome === 'CLOSED') {
+        await expect(
+          page.getByText('Смена закрыта. Исходные данные закрытия сохранены.'),
+        ).toBeVisible();
+        return;
+      }
+      await expect(page.locator('.fin-badge')).toHaveText('Открыта');
+      await expect(
+        page.getByRole('button', { name: 'Перейти к закрытию' }),
+      ).toHaveCount(0);
+      await page.getByLabel('Женщины').fill('122');
+      await page.getByRole('button', { name: 'Отправить показатели' }).click();
+      await expect(retry).toBeEnabled();
+      await expect(check).toHaveCount(0);
+      await retry.click();
+      await expect(
+        page.getByRole('status').filter({ hasText: 'Показатели отправлены' }),
+      ).toBeVisible();
+      expect(actions).toEqual(['close', 'submit', 'submit']);
+      expect(requests[1].key).toBeTruthy();
+      expect(requests[0].key).not.toEqual(requests[1].key);
+      expect(requests[1]).toEqual(requests[2]);
     },
   );
 }

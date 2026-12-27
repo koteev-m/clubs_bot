@@ -169,7 +169,11 @@ function MusicWorkspaceView({ clubId, credential, openNews, reportPending, repor
         <MusicDraftForm clubId={clubId} credential={credential} workspace={workspace} busy={blocked}
           change={change} reportDirty={reportDirty} close={close} refreshed={setWorkspace} /> :
         <>
-          <h2>Медиатека</h2>
+          <div className="gc-library-label">
+            <h2>Медиатека</h2>
+            <span>{workspace.upload && workspace.publish ? 'Подготовка и публикация'
+              : workspace.upload ? 'Только подготовка' : workspace.publish ? 'Только публикация' : 'Просмотр'}</span>
+          </div>
           {workspace.upload && <button type="button" className="gc-primary gc-music-add" disabled={blocked}
             onClick={() => { setError(''); setNotice(''); select(''); showForm(true); }}>
             <Plus size={18} aria-hidden />Добавить трек или DJ-сет
@@ -226,11 +230,11 @@ function MusicReleaseEditor({ item, workspace, busy, upload, publish, refresh }:
   const [failure, setFailure] = useState<{ message: string; retry?: () => void; conflict?: boolean }>();
   const [pending, setPending] = useState('');
   async function replace(kind: MediaKind, file: File, retrying = false) {
+    setConfirmed(false);
     const problem = mediaProblem(kind, file);
     if (problem) { setFailure({ message: problem }); return; }
     setFailure(undefined);
     setPending(file.name);
-    setConfirmed(false);
     await upload(kind, file, reason => {
       const status = errorStatus(reason);
       if (status === 409) setFailure({ message: 'Версия изменилась. Сверьте файлы в медиатеке.', retry: refresh, conflict: true });
@@ -239,7 +243,14 @@ function MusicReleaseEditor({ item, workspace, busy, upload, publish, refresh }:
     setPending('');
   }
   return <div className="gc-music-actions">
-    <strong>{item.published ? 'Опубликовано' : 'Черновик'}</strong>
+    <div className="gc-release-state" data-live={item.published}>
+      <strong>{item.published ? 'Опубликовано' : 'Черновик'}</strong>
+      <span>Версия {item.revision}</span>
+      <small>{item.published ? 'На витрине клуба' : [
+        item.hasAudio ? 'Аудио сохранено' : 'Нет аудио',
+        item.hasCover ? 'Обложка сохранена' : 'Нет обложки',
+      ].join(' · ')}</small>
+    </div>
     {workspace.upload && !item.published && <>
       {(!item.hasAudio || !item.hasCover) && <small className="gc-muted">Выберите недостающие файлы заново на устройстве.</small>}
       <MusicPicker kind="audio" label={item.hasAudio ? 'Заменить аудио' : 'Добавить аудио'} disabled={busy || inspecting}
@@ -253,14 +264,16 @@ function MusicReleaseEditor({ item, workspace, busy, upload, publish, refresh }:
       {failure && <div role="alert" className="gc-media-alert">{failure.message}
         {failure.retry && <button type="button" className="gc-link" disabled={busy} onClick={failure.retry}>
           {failure.conflict ? 'Обновить' : 'Повторить'}
-        </button>}</div>}
+        </button>}
+        {!failure.retry && <button type="button" className="gc-link" disabled={busy} onClick={() => setFailure(undefined)}>Оставить сохранённые файлы</button>}
+      </div>}
     </>}
     {workspace.publish && (item.published ?
       <button className="gc-secondary" disabled={busy} onClick={() => void publish(false)}>Снять с публикации</button> :
       item.hasAudio && item.hasCover ? <>
-        <label className="gc-music-rights"><input type="checkbox" disabled={busy} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+        <label className="gc-music-rights"><input type="checkbox" disabled={busy || inspecting || Boolean(failure)} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
           Подтверждаю права клуба на публикацию аудио и обложки.</label>
-        <button disabled={busy || inspecting || !!failure?.retry || !confirmed} className="gc-primary" onClick={() => void publish(confirmed)}>Опубликовать</button>
+        <button disabled={busy || inspecting || !!failure || !confirmed} className="gc-primary" onClick={() => void publish(confirmed)}>Опубликовать</button>
       </> : !workspace.upload && <p>Для публикации нужны аудио и обложка.</p>)}
   </div>;
 }

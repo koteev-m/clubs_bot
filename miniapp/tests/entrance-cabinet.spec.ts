@@ -182,7 +182,11 @@ test('staff pick a specific invitation when guests have the same name', async ({
     await mkdir(evidence, { recursive: true });
     await page.screenshot({ path: join(evidence, 'entrance-namesakes-dark-320.png'), fullPage: true });
   }
-  await selected.getByRole('button', { name: 'Гость пришёл' }).click();
+  const mark=page.getByRole('button',{name:/Гость пришёл · Приглашение №/});
+  await expect(mark).toBeDisabled();
+  await selected.getByRole('checkbox').check();
+  await expect(mark).toBeEnabled();
+  await mark.click();
   await expect(page.getByRole('status').filter({ hasText: 'Приход отмечен' })).toContainText('Илья Зорин');
   expect(counters.inviteCommands()).toBe(1);
 });
@@ -211,7 +215,10 @@ test('manual list matches remain distinct and report the selected arrival', asyn
   await page.getByRole('button', { name: 'Найти', exact: true }).click();
   const chosen = page.getByRole('article').filter({ hasText: 'Главный зал' });
   await chosen.getByRole('button', { name: /^Выбрать / }).click();
-  await chosen.getByRole('button', { name: 'Гость пришёл' }).click();
+  const mark=page.getByRole('button',{name:'Гость пришёл · Список №18'});
+  await expect(mark).toBeDisabled();
+  await chosen.getByRole('checkbox').check();
+  await mark.click();
   await expect(chosen).toContainText('Уже пришёл · 23:00');
   await expect(page.getByRole('article').filter({ hasText: 'Набережная' })).toContainText('Приход не отмечен');
 });
@@ -253,4 +260,126 @@ test('a late QR receipt cannot repopulate names after search access is lost', as
   release();
   await expect(page.getByRole('button', { name: 'Другие кабинеты' })).toBeEnabled();
   await expect(page.getByText('Алексей Волков', { exact: true })).toHaveCount(0);
+});
+
+test('queue filters keep verification across categories and use club expiry instead of issue time', async ({ page }) => {
+  await launch(page, false);
+  const guest = { name: 'Алексей Волков', updatedAt, arrived: false, canAdmit: true, attendanceVersion: null };
+  const invitation = {
+    ...guest, night, status: 'ACCEPTED', issuer: 'Лев Петров', issuedAt: updatedAt,
+    expiresAt: '2026-12-07T23:00:00Z', conditions: 'Главный вход',
+  };
+  const full = '77e494ed-8759-4215-a151-9264c5d4ff10';
+  let writes = 0;
+  await page.route('**/entrance/*/*/arrive', async (route) => { writes++; await route.abort(); });
+  await page.route('**/entrance/search', (route) => route.fulfill({ json: {
+    guests: ['Алексей Волков', 'Антон Волков', 'Елена Волкова', 'Александр Волков'].map((person, i) => ({
+      ...guest, id: String(15 + i), name: person, list: 'Друзья клуба', until: i ? null : night.endsAt,
+    })),
+    invitations: [{ ...invitation, id: full }, { ...invitation, issuer: 'Инна Тихая', id: namesakeId }],
+    bookings: [{ ...guest, id, name: 'Яна Волкова', hall: 'Лаунж', table: '4' }],
+  } }));
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+  await page.getByRole('textbox', { name: 'Найти гостя' }).fill('Волков');
+  await button('Найти').click();
+  const queue = page.locator('.entrance-result');
+  await expect(queue).toHaveCount(7);
+  await expect(queue.nth(5)).toBeInViewport({ ratio: 1 });
+  const dock = await page.locator('.entrance-dock').boundingBox();
+  const sixth = await queue.nth(5).boundingBox();
+  expect(sixth!.y + sixth!.height).toBeLessThanOrEqual(dock!.y + 0.5);
+  await page.addStyleTag({ content: `:root {
+    --tg-safe-area-inset-top: 22px !important;
+    --tg-content-safe-area-inset-top: 32px !important;
+    --tg-safe-area-inset-bottom: 18px !important;
+    --tg-content-safe-area-inset-bottom: 6px !important;
+  }` });
+  expect((await page.locator('.entrance-heading button').boundingBox())!.y).toBeGreaterThanOrEqual(54);
+  const safeDock = await page.locator('.entrance-dock').boundingBox();
+  expect(safeDock!.y + safeDock!.height).toBeLessThanOrEqual(page.viewportSize()!.height - 24);
+  await button('Приглашения').click();
+  await expect(queue).toHaveCount(2);
+  await expect(queue.first()).toContainText(/до 8 дек.*02:00/);
+  await expect(queue.first()).not.toContainText('23:00');
+  await button('Брони').click();
+  await expect(queue).toHaveCount(1);
+  await button(/Выбрать Яна/).click();
+  await expect(button(/Гость пришёл/)).toBeDisabled();
+  await page.getByRole('checkbox').check();
+  await button(/Другие · 6/).click();
+  await button(/Выбрать .*C5D4FF10$/).click();
+  await expect(page.locator('.staff-basis')).toContainText(/Выдано .*23:00/);
+  await expect(page.getByRole('checkbox')).not.toBeChecked();
+  await expect(button(/Гость пришёл.*C5D4FF10/)).toBeDisabled();
+  await button('К поиску без отметки').click();
+  await expect(button('Брони')).toHaveAttribute('aria-pressed', 'true');
+  await expect(queue).toHaveCount(1);
+  await button('Списки').click();
+  await expect(queue).toHaveCount(4);
+  await button(/Все · 7/).click();
+  await expect(queue).toHaveCount(7);
+  expect(writes).toBe(0);
+});
+
+test('manual basis switches by full ID and expires on a conflicting readmission', async ({ page }) => {
+  await launch(page, false);
+  const fullId = '77e494ed-8759-4215-a151-9264c5d4ff10';
+  const person = {
+    name: 'Алексей Волков', arrived: false, updatedAt, canAdmit: true, attendanceVersion: null,
+  };
+  let writes = 0;
+  const invitation = () => ({
+    ...person, id: fullId, club: clubs[0].name, night, status: 'CORRECTED', issuedAt: updatedAt,
+    expiresAt: night.endsAt, issuer: 'Лев Петров', conditions: 'Главный вход', canAdmit: false,
+    readmitVersion: writes ? '9' : '8',
+  });
+  await page.route('**/entrance/search', (route) => route.fulfill({ json: {
+    guests: [{ ...person, id: '15', list: 'Друзья', conditions: 'Сбор у сцены', until: night.endsAt,
+      invitationUpdatedAt: null }],
+    invitations: [invitation(), { ...invitation(), id: namesakeId, issuer: 'Другой сотрудник' }],
+    bookings: [],
+  } }));
+  await page.route('**/entrance/*/*/arrive', (route) => {
+    expect(new URL(route.request().url()).pathname).toBe(root + '/invitations/' + fullId + '/arrive');
+    expect(route.request().postDataJSON()).toEqual({
+      nightId: night.id, expectedVersion: writes ? '9' : '8', expectedUpdatedAt: updatedAt,
+      expectedAttendanceVersion: null,
+    });
+    writes++;
+    return writes === 1
+      ? route.fulfill({ status: 409, json: { code: 'version_conflict' } })
+      : route.fulfill({ json: { ...invitation(), status: 'USED', arrived: true, arrivedAt: updatedAt } });
+  });
+  await page.getByRole('textbox', { name: 'Найти гостя' }).fill('Волков');
+  await page.getByRole('button', { name: 'Найти', exact: true }).click();
+  await page.getByRole('button', { name: /Выбрать Алексей Волков, № 15$/ }).click();
+  const basis = page.locator('.staff-basis');
+  await expect(basis).toContainText('Сбор у сцены');
+  await expect(basis).toContainText('Вход по списку до');
+  await basis.getByRole('checkbox').check();
+  for (let i = 0; i < 2; ++i) {
+    await page.getByRole('button', { name: /Выбрать .*C5D4FF10$/ }).click();
+    await expect(basis).toContainText('Главный вход');
+    const confirm = page.getByRole('button', { name: 'Гость пришёл · Приглашение №C5D4FF10' });
+    await expect(confirm).toBeDisabled();
+    await expect(basis.getByRole('checkbox')).not.toBeChecked();
+    await basis.getByRole('checkbox').check();
+    await confirm.click();
+    if (!i) {
+      await expect(page.getByText(/Сверьте основание заново/)).toBeVisible();
+      await expect(confirm).toHaveCount(0);
+    }
+  }
+  await expect(page.getByRole('status').filter({ hasText: 'Приход отмечен' })).toContainText('C5D4FF10');
+  expect(writes).toBe(2);
+});
+
+test('unavailable QR offers manual lookup without treating it as an entrance denial', async ({ page }) => {
+  await launch(page, false);
+  await page.route('**/entrance/scan', (route) =>
+    route.fulfill({ status: 409, json: { code: 'entrance_qr_unavailable' } }));
+  await scan(page);
+  await expect(page.getByText(/QR недействителен для этой ночи/)).toBeVisible();
+  await expect(page.getByText(/Вход запрещён|Приход отмечен/)).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Найти гостя' })).toBeEditable();
 });

@@ -22,7 +22,9 @@ export function ClubPlaylists({ credential, clubId, select, canPrepare }: {
     {!!list.data && !list.data.items.length && <p>У клуба пока нет подборок.</p>}
     {list.data?.items.map(item => <div className="gc-playlist-row" key={item.id}>
       <button type="button" className="ob-button" onClick={() => select(item.id)}>{item.title}</button>
-      <span>{item.publishedRevision ? 'Опубликована' : 'Черновик'}</span>
+      <span>{item.publishedRevision
+        ? item.publishedRevision === item.revision ? 'Опубликована' : 'Опубликована предыдущая версия'
+        : 'Черновик'}</span>
     </div>)}
     <div className="ob-actions">
       {before && <button type="button" className="ob-button" onClick={() => setBefore(undefined)}>К новым подборкам</button>}
@@ -102,6 +104,7 @@ export function ClubPlaylistEditor({ credential, clubId, id, opened, reportDirty
   return <section className="po-card ob-card gc-playlist-editor">
     {!fresh && <RemoteState {...remote} />}
     {(fresh || saved) && !denied && <>
+      {dirty && <p className="po-muted">Изменения ещё не сохранены. Они не видны гостям.</p>}
       {saved && <p role="status">{saved.publishedRevision
         ? saved.publishedRevision === saved.revision ? 'Опубликована' : 'Опубликована предыдущая версия'
         : 'Черновик'}</p>}

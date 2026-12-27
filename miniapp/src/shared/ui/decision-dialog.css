@@ -1,0 +1,57 @@
+dialog.nc-decision {
+  --decision-top: calc(12px + max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) +
+    var(--tg-content-safe-area-inset-top, 0px));
+  --decision-bottom: calc(12px + max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) +
+    var(--tg-content-safe-area-inset-bottom, 0px));
+  position: fixed;
+  inset: var(--decision-top) 0 var(--decision-bottom);
+  margin: auto;
+  width: min(28rem, 100% - 24px);
+  max-width: none;
+  max-height: calc(min(100dvh, var(--tg-viewport-height, 100dvh)) - var(--decision-top) - var(--decision-bottom));
+  overflow: hidden;
+  padding: 0;
+  background: var(--nc-card);
+  color: var(--nc-text);
+  border: 1px solid var(--nc-line);
+  border-radius: var(--nc-card-radius);
+  box-shadow: 0 12px 44px #0003;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  font-size: 1rem;
+}
+.nc-decision[open] { display: flex; flex-direction: column; }
+.nc-decision::backdrop { background: rgb(5 13 14 / 58%); }
+.nc-decision > header {
+  display: grid;
+  flex: none;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  border-bottom: 1px solid var(--nc-line);
+  padding: 5px 6px 5px 16px;
+}
+dialog.nc-decision > header h2 { font-size: 1.12rem; font-weight: 700; line-height: 1.25; margin: 0; outline: none; }
+.nc-decision > header button {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px;
+  border-radius: 50%; color: var(--nc-muted);
+}
+.nc-decision > header svg { width: 21px; height: 21px; }
+.nc-decision-content {
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+.nc-decision-actions { display: grid; gap: 8px; margin-top: 16px; }
+.nc-decision-actions button {
+  min-height: 46px;
+  padding: 9px 12px;
+  border-radius: var(--nc-control-radius);
+  font-weight: 650;
+  font-size: 1rem;
+}
+.nc-decision-actions .nc-keep { color: var(--nc-on-accent); background: var(--nc-accent); }
+.nc-decision-actions .nc-remove { color: var(--nc-danger); border: 1px solid var(--nc-danger-line); }
+.nc-decision button:disabled { opacity: .6; cursor: default; }
+body:has(.nc-decision[open]) { overflow: hidden; }

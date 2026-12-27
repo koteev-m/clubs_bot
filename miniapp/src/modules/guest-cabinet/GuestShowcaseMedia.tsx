@@ -267,14 +267,15 @@ export function ShowcaseNightCard({ night, title, weekday, picture, wide, summar
   </section>;
 }
 
-export function ShowcaseNightDetails({ night, title, summary, poster, secondary, reserve, label, showTableAction = true }: {
-  night: NightTiming; title: string; summary?: string; poster?: ReactNode;
+export function ShowcaseNightDetails({ night, title, summary, poster, checkout, secondary, reserve, label, showTableAction = true }: {
+  night: NightTiming; title: string; summary?: string; poster?: ReactNode; checkout?: ReactNode;
   secondary?: boolean; reserve?: () => void; label?: string; showTableAction?: boolean;
 }) {
   return <section className="gc-card gs-detail">
     <h1>{title || nightHours(night)}</h1>
     <ShowcaseNightTime night={night} />
     {summary && <p className="gs-night-summary">{summary}</p>}
+    {checkout}
     {showTableAction && <ShowcaseTableAction action={reserve} secondary={secondary} label={label} />}
     {poster}
   </section>;

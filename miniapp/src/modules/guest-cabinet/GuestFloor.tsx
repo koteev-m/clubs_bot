@@ -4,21 +4,34 @@ import { ChevronRight, LayoutGrid, List } from 'lucide-react';
 import { businessDate, minimum, nightHours } from './guest-format';
 import { loadPlan, type Floor, type Hall, type Table } from './guest-api';
 
+export interface GuestFloorView {
+  nightId: string;
+  hallId: string;
+  map: boolean;
+  availableOnly: boolean;
+}
+
 export function GuestFloor({
-  floor, root, credential, busy, onSelect, showNightHeading = true,
+  floor, root, credential, busy, onSelect, view, setView, showNightHeading = true,
 }: {
   floor: Floor;
+  view?: GuestFloorView;
+  setView: (view: GuestFloorView) => void;
   root: string;
   credential: string;
   busy: boolean;
   showNightHeading?: boolean;
   onSelect: (table: Table) => void;
 }) {
-  const [selectedHall, selectHall] = useState('');
-  const [useMap, setMap] = useState(false);
-  const hall = floor.halls.find((item) => item.id === selectedHall) ?? floor.halls[0];
+  const nightId = floor.night.id;
+  const saved = view?.nightId === nightId && floor.halls.some(item => item.id === view.hallId) ? view : undefined;
+  const hall = floor.halls.find(item => item.id === saved?.hallId) ?? floor.halls[0];
+  const available = hall?.tables.filter(table => table.available) ?? [];
+  const availableOnly = Boolean(saved?.availableOnly);
+  const selectHall = (hallId: string) => setView({ nightId, hallId, map: false, availableOnly: false });
+  const setMap = (map: boolean) => setView({ nightId, hallId: hall.id, map, availableOnly });
   const canShowMap = Boolean(hall?.plan && hall.tables.some(hasCoordinates));
-  const showMap = canShowMap && useMap;
+  const showMap = canShowMap && saved?.map;
   return <section className="gc-card gc-floor">
     {showNightHeading ? <header className="gc-floor-heading">
       <h2>{floor.night.title || businessDate(floor.night.businessDate)}</h2>
@@ -28,7 +41,7 @@ export function GuestFloor({
       <legend>Выберите зал</legend>
       <div>
         {floor.halls.map((item) => <button key={item.id} type="button" aria-pressed={item.id === hall.id}
-          onClick={() => { selectHall(item.id); setMap(false); }}>{item.name}</button>)}
+          onClick={() => selectHall(item.id)}>{item.name}</button>)}
       </div>
     </fieldset>}
     {hall && <>
@@ -37,18 +50,27 @@ export function GuestFloor({
         <button aria-pressed={!showMap} onClick={() => setMap(false)}><List aria-hidden="true" />Список</button>
         <button aria-pressed={showMap} onClick={() => setMap(true)}><LayoutGrid aria-hidden="true" />Схема</button>
       </div>}
+      {!showMap && (hall.tables.length > 5 || availableOnly) && <div className="gc-filter-tables">
+        <span>Доступно {available.length} из {hall.tables.length}</span>
+        <button type="button" aria-pressed={availableOnly}
+          onClick={() => setView({ nightId, hallId: hall.id, map: false, availableOnly: !availableOnly })}>
+          Только свободные
+        </button>
+      </div>}
       {showMap ? <HallPlan
         key={`${hall.id}/${hall.layoutRevision}/${hall.plan?.sha256}`}
         hall={hall} root={root} credential={credential} busy={busy} onSelect={onSelect} showList={() => setMap(false)}
       /> : <ul className="gc-table-list" aria-label={`Столы · ${hall.name}`}>
-        {hall.tables.map((table) => <li key={table.id}>
+        {(availableOnly ? available : hall.tables).map((table) => <li key={table.id}>
           <button className="gc-row" disabled={!table.available || busy} onClick={() => onSelect({ ...table, hallName: hall.name })}>
             <strong>№ {table.tableNumber} · {table.label}</strong>
-            <span>{table.recommendedCapacity && table.recommendedCapacity < table.capacity && 'Рекомендуем ' + table.recommendedCapacity + ' · '}До {table.capacity} гостей · {table.depositRule ? <DepositCondition rule={table.depositRule} /> : minimum(table.minDeposit)}</span>
+            <span>{table.recommendedCapacity && table.recommendedCapacity < table.capacity && 'Рекомендуем ' + table.recommendedCapacity + ' · '}До {table.capacity} гостей</span>
+            <span>{table.depositRule ? <DepositCondition rule={table.depositRule} /> : minimum(table.minDeposit)}</span>
             {table.available ? <ChevronRight aria-hidden="true" /> : <small>Сейчас недоступен</small>}
           </button>
         </li>)}
       </ul>}
+      {!showMap && availableOnly && !available.length && hall.tables.length > 0 && <p role="status">В этом зале нет свободных столов для онлайн-брони.</p>}
       {hall.tables.length === 0 && <p>В этом зале пока нет столов для онлайн-брони.</p>}
     </>}
     {!hall && <p>На эту ночь столы пока недоступны.</p>}

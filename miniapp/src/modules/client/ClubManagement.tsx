@@ -2,6 +2,8 @@ import { Bot, Bell, Send, AlignLeft, ArrowLeft, Armchair, CalendarDays, BarChart
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { businessRoleNames, type ClubProfile } from './onboarding.types';
+import { WorkspaceNavigation, type WorkspaceLocation, type WorkspaceTab } from './ClubNightWorkspaceViews';
+import { dateFormat } from './clubNightDesk.types';
 import type { Section } from './ClubCabinet';
 
 type Row = { section: Section; title: string; hint?: string; icon: ReactNode };
@@ -37,7 +39,8 @@ export function GuestLink({ link, busy }: { link: string; busy: boolean }) {
   </section>;
 }
 
-export default function ClubManagement({ profile, open, back, busy, guestProgram, showcase, photoReports, news, notices, music, managedBot }: {
+export default function ClubManagement({ profile, open, back, busy, guestProgram, showcase, photoReports, news, notices, music, managedBot, tasks, channels, promo, workspace, selectTab }: {
+  tasks?:()=>void; channels?:()=>void; promo?:()=>void; workspace?:WorkspaceLocation; selectTab?:(tab:WorkspaceTab)=>void;
   profile: ClubProfile; open: (section: Section) => void; back: () => void;
   busy: boolean; guestProgram?: () => void; showcase?: () => void; photoReports?: () => void; news?: () => void; notices?: () => void; music?: () => void; managedBot?: () => void;
 }) {
@@ -79,9 +82,113 @@ export default function ClubManagement({ profile, open, back, busy, guestProgram
       <ChevronRight className="club-ux-chevron" aria-hidden="true" />
     </button>;
   }
+  if (role === 'CLUB_MANAGER') {
+    const link = (title: string, icon: ReactNode, run?: () => void, hint?: string) =>
+      run && (
+        <button type="button" disabled={busy} className="club-ux-row" onClick={run}>
+          <span className="club-ux-icon" aria-hidden="true">
+            {icon}
+          </span>
+          <span>
+            <strong>{title}</strong>
+            {hint && <small>{hint}</small>}
+          </span>
+          <ChevronRight className="club-ux-chevron" aria-hidden="true" />
+        </button>
+      );
+    const rows = (...codes: Section[]) => main.filter((r) => codes.includes(r.section)).map(row);
+    const finance =
+      workspace?.finance !== false &&
+      (can('operations.table_money.read') || can('operations.financial_reports.read'));
+    return (
+      <section className="night-workspace mn-desk mn-club">
+        <header className="night-work-header">
+          <div className="mn-line">
+            <button type="button" disabled={busy} onClick={back}>
+              <ArrowLeft size={17} />К работе
+              {workspace?.businessDate ? ' · ' + dateFormat(workspace.businessDate) : ''}
+            </button>
+            <span>{profile.name}</span>
+          </div>
+          <h2>Управление клубом</h2>
+          <small className="mn-role">{businessRoleNames[role]}</small>
+        </header>
+        <div className="night-work-content">
+          <nav aria-label="Управление клубом">
+            <div className="mn-pair">
+              {rows('team', 'managers')}
+              {link(
+                'Поручения',
+                <ClipboardList />,
+                tasks,
+                profile.staffTaskPendingCount
+                  ? 'К принятию · ' + profile.staffTaskPendingCount
+                  : 'Назначить и проверить',
+              )}
+            </div>
+            <h3>Подготовка</h3>
+            <div className="mn-links">
+              {rows('calendar', 'table-conditions')}
+              {link('Гостевые списки и промо-команды', <Users />, promo)}
+              {rows('readiness')}
+            </div>
+            <h3>Заведение</h3>
+            <div className="mn-links">
+              {rows('management-reports')}
+              {(showcase || photoReports || music || news || channels) && (
+                <details>
+                  <summary className="club-ux-row">
+                    <span className="club-ux-icon">
+                      <Image />
+                    </span>
+                    <strong>Оформление и контент</strong>
+                    <ChevronRight className="club-ux-chevron" />
+                  </summary>
+                  {link('Оформление клуба', <Image />, showcase)}
+                  {link('Фотоотчёты', <Images />, photoReports)}
+                  {link('Музыка', <Music />, music)}
+                  {link('Новости клуба', <Send />, news)}
+                  {link('Публикации в каналах', <Send />, channels)}
+                </details>
+              )}
+              {link('Отдельный бот клуба', <Bot />, managedBot)}
+              {link('Рабочие уведомления', <Bell />, notices)}
+              {link('Гостевая программа', <Users />, guestProgram)}
+            </div>
+          </nav>
+          <details className="mn-links">
+            <summary className="club-ux-row">
+              <span className="club-ux-icon">
+                <Settings />
+              </span>
+              <strong>Настройки заведения</strong>
+              <ChevronRight className="club-ux-chevron" />
+            </summary>
+            {rows('profile')}
+            {settings.map(row)}
+            {financeSettings &&
+              depositSettings &&
+              link('Распределение депозита', <Wallet />, () => open('deposit-configuration'))}
+          </details>
+          {guestLink && <GuestLink key={guestLink} link={guestLink} busy={busy} />}
+        </div>
+        {selectTab && workspace && (
+          <footer className="night-work-footer">
+            <WorkspaceNavigation
+              tab="club"
+              select={selectTab}
+              finance={finance}
+              manage={() => document.querySelector('.mn-club .night-work-content')?.scrollTo({ top: 0 })}
+            />
+          </footer>
+        )}
+      </section>
+    );
+  }
+
   return <section className="club-ux-management">
     <header className="club-ux-header">
-      <div><p>NC · NIGHT CONCIERGE</p><h1>{profile.name}</h1><p className="ma-position">{floor && profile.positionTitle ? 'Менеджер · ' + profile.positionTitle : role === 'CLUB_MANAGER' ? 'Управляющий клубом' : role ? businessRoleNames[role] : 'Кабинет клуба'}</p></div>
+      <div><p>NC · NIGHT CONCIERGE</p><h1>{profile.name}</h1><p className="ma-position">{floor && profile.positionTitle ? 'Менеджер · ' + profile.positionTitle : role ? businessRoleNames[role] : 'Кабинет клуба'}</p></div>
       <details className="club-ux-menu">
         <summary aria-label="Меню управления"><AlignLeft aria-hidden="true" /></summary>
         <div>

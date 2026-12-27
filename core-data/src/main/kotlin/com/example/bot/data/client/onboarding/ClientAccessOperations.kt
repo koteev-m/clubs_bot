@@ -165,14 +165,16 @@ internal class ClientAccessOperations(
         body: JsonObject,
     ): MutationResult {
         session.owner()
-        body.only(listOf("userId", "expectedVersion", "permissions", "clubGrants"))
+        val restore = operation == OnboardingMutation.MEMBER_RESTORE
+        val fields = listOf("userId", "expectedVersion", "permissions", "clubGrants")
+        body.only(if (restore) fields else fields + "expectedBusinessOwner")
         session.client(clientId, lock = true)
         val userId = body.id("userId")
         val member =
             sql.row("SELECT * FROM client_memberships WHERE client_id=? AND user_id=?", clientId, userId)
                 ?: fail("not_found")
         session.version(member, body)
-        val restore = operation == OnboardingMutation.MEMBER_RESTORE
+        verifyExpectedOwner(clientId, userId, body)
         if (restore == member.active()) fail("invalid_transition")
         val revocation =
             PlatformMembershipSourceRevocation.prepare(
@@ -205,6 +207,23 @@ internal class ClientAccessOperations(
             member.long("version") + 1,
         )
         return MutationResult("member", userId, clientId, memberView(clientId, userId))
+    }
+
+    // BusinessOwnership.confirm locks this same client before changing ownership, which
+    // does not increment membership.version. Check under that lock before fencing any grant.
+    private fun verifyExpectedOwner(
+        clientId: Long,
+        userId: Long,
+        body: JsonObject,
+    ) {
+        val expected =
+            when (body["expectedBusinessOwner"]) {
+                null -> return // Legacy revoke or a restore.
+                JsonPrimitive(true) -> true
+                JsonPrimitive(false) -> false
+                else -> fail("validation_error")
+            }
+        if (session.isBusinessOwner(clientId, userId) != expected) fail("version_conflict")
     }
 
     fun memberView(

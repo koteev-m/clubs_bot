@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import {
   Armchair, ArrowLeft, ArrowUpRight, BadgeCheck, BarChart3, Bell, Bot, CalendarDays, CalendarRange,
   ClipboardList, Clock, DoorOpen, Image, Images, ListChecks, ListMusic, LogOut, Map, Megaphone,
@@ -124,7 +125,16 @@ export function availablePage(groups: Group[], page?: EmployeePage) {
   return allowed ? page : undefined;
 }
 
-export function EmployeeWorkspace({ feature, profile, groups, disabled, open, back, logout }: {
+function quickOrder({destination}: Card) {
+  if(destination.kind==='desk')return {shift:0,bookings:2,tables:4,finance:-1}[destination.tab];
+  if(destination.kind==='local' && destination.action==='tasks')return 1;
+  if(destination.kind==='promoter' && destination.section==='bookings')return 3;
+  return -1;
+}
+
+export function EmployeeWorkspace({ feature, profile, groups, disabled, open, back, logout, position, accessChanged }: {
+  position?: {current?: {club:string;top:number}};
+  accessChanged?: boolean;
   feature?: React.ReactNode;
   profile: ClubProfile;
   groups: Group[];
@@ -134,28 +144,53 @@ export function EmployeeWorkspace({ feature, profile, groups, disabled, open, ba
   logout: () => void;
 }) {
   const manager = profile.businessRole !== 'PROMOTER';
-  return <section className="employee-home" aria-label="Рабочий кабинет">
+  const root = useRef<HTMLElement>(null);
+  const cards = groups.flatMap(group=>group.cards);
+  const joint = manager && cards.some(item=>quickOrder(item)===0);
+  const top = joint ? cards.filter(c=>quickOrder(c)>=0).sort((a,b)=>quickOrder(a)-quickOrder(b)) : [];
+  const others = groups.map(({label,cards})=>({label,cards:cards.filter(c=>!top.includes(c))})).filter(g=>g.cards.length);
+  useEffect(()=>{
+    if(disabled || !position?.current || position.current.club!==profile.id)return;
+    const id=requestAnimationFrame(()=>{
+      const main = root.current?.closest('main');
+      if (main) main.scrollTop = position.current?.top ?? 0;
+      position.current = undefined;
+    });
+    return ()=>cancelAnimationFrame(id);
+  },[disabled,position,profile.id]);
+  function card({ name, icon: Icon, destination, subtitle, count }:Card){
+    return <button className="employee-card" type="button" key={name} onClick={() => open(destination)} disabled={disabled}
+      aria-label={count ? name + ' · Ожидают принятия: ' + count : name}>
+      <span className="employee-icon"><Icon aria-hidden /></span>
+      {count ? <strong className="employee-count">{count}</strong> : <ArrowUpRight className="employee-arrow" aria-hidden />}
+      <span className="employee-caption">{name}{subtitle && <small>{subtitle}</small>}</span>
+    </button>;
+  }
+  return <section ref={root} className={manager ? 'employee-home employee-index' : 'employee-home promo-home'} aria-label="Рабочий кабинет"
+    onClickCapture={event=>{
+      if(position && event.target instanceof Element && event.target.closest('nav button,.pc-night button')){
+        position.current={club:profile.id,top:root.current?.closest('main')?.scrollTop ?? 0};
+      }
+    }}>
     <header>
       <button type="button" aria-label="Другие кабинеты" onClick={back}><ArrowLeft /></button>
-      <span>Рабочий кабинет</span>
+      <span>{manager ? 'Рабочий кабинет' : 'Промоутер'}</span>
       <button type="button" aria-label="Завершить рабочую сессию" onClick={logout}><LogOut /></button>
     </header>
     <div className="employee-identity">
       <h1>{profile.name}</h1>
-      <p>{manager ? profile.positionTitle || 'Менеджер' : 'Промоутер'}
-        {manager && profile.promoterAssigned && <span>Промоутер</span>}</p>
+      {manager && <p>{profile.positionTitle || 'Менеджер'}{profile.promoterAssigned && <span>Промоутер</span>}</p>}
+      {profile.promoterAssigned && profile.selfPromoterId && <p>Мой номер в Night Concierge · {profile.selfPromoterId}</p>}
     </div>
+    {accessChanged && <p className="po-notice" role="status">Состав доступных разделов изменился. Выберите, где продолжить.</p>}
+    {joint && <nav className="employee-quick" aria-label="Работа на смене">
+      <div className="employee-grid">{top.map(card)}</div>
+    </nav>}
     {feature}
-    {groups.map(({ label, cards }) => <nav key={label} aria-label={label}>
-      <h2>{label}</h2>
-      <div className="employee-grid">{cards.map(({ name, icon: Icon, destination, subtitle, count }) =>
-        <button className="employee-card" type="button" key={name} onClick={() => open(destination)} disabled={disabled}
-          aria-label={count ? name + ' · Ожидают принятия: ' + count : name}>
-          <span className="employee-icon"><Icon aria-hidden /></span>
-          {count ? <strong className="employee-count">{count}</strong> : <ArrowUpRight className="employee-arrow" aria-hidden />}
-          <span className="employee-caption">{name}{subtitle && <small>{subtitle}</small>}</span>
-        </button>)}</div>
+    {others.map(({ label, cards }) => <nav key={label} aria-label={label} className={manager?'employee-tools':undefined}>
+      {(others.length > 1 || joint || feature || label !== 'Контент и реклама') && <h2>{label}</h2>}
+      <div className="employee-grid">{cards.map(card)}</div>
     </nav>)}
-    {!groups.length && <p className="po-muted">В этом клубе пока нет доступных разделов.</p>}
+    {!groups.length && !feature && <p className="po-muted">В этом клубе пока нет доступных разделов.</p>}
   </section>;
 }

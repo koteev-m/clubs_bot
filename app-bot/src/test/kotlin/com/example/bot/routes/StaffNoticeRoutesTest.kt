@@ -405,6 +405,7 @@ open class StaffNoticeRoutesTest : GuestCabinetRoutesFixture() {
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "122"))
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "123"))
             assertEquals(1, migrateBookingRulesFixture(source, vendor, "124"))
+            assertEquals(1, migrateBookingRulesFixture(source, vendor, "125"))
             assertEquals(0, migrateBookingRulesFixture(source, vendor))
             assertEquals("0", source.scalar("SELECT COUNT(*) FROM club_notification_rollout"))
             assertEquals(saved, source.queueSnapshot())

@@ -1,3 +1,5 @@
+import { clubLocalTime } from '../../shared/booking-time';
+import { entryStatuses } from './ClubNightDeskBookings';
 import MoneyInput from '../../shared/MoneyInput';
 import type { ClientAuthorityFailure } from './onboarding.api';
 import SupportShell from '../support/pages/SupportShell';
@@ -63,8 +65,15 @@ import type { GuestMode, WorkspaceLocation, WorkspaceTab } from './ClubNightWork
 import ClubNightTableGrid, { tableStatus } from './ClubNightTableGrid';
 import ClubSeatingCard from './ClubSeatingCard';
 import './clubNightDesk.css';
+import { SeatingOrigin, sourceValid } from './SeatingOrigin';
+import type { SourceChoice } from './clubNightDesk.types';
+import SeatingHistory from './SeatingHistory';
+import './staffNight.css';
+import { entryDenied, waitingExpired, needsAttention, ManagerHeader, ManagerShift, ShiftLinks, ReservedPicker, reservedBookings, paymentNotice, seatCandidate, type ManagerShortcuts } from './ManagerNight';
 
 type Draft = {
+  origin?: SourceChoice;
+  observedBooking?:string;
   action: SessionAction;
   night: Night;
   hall: Pick<Hall, 'id' | 'name'>;
@@ -95,6 +104,7 @@ type Props = {
   openLayout?: () => void;
   openCalendar?: () => void;
   openManagement?: () => void;
+  managerShortcuts?: ManagerShortcuts;
   guestMode?: GuestMode;
   menu?: { label: string; run: () => void }[];
   financialReport?: React.ReactNode;
@@ -103,7 +113,7 @@ type Props = {
 const modeLabels: Record<Mode, string> = {
   DEPOSIT: 'Депозит',
   BILL: 'По счёту',
-  CLUB: 'От клуба',
+  CLUB: 'За счёт клуба',
 };
 const methodLabels: Record<Method, string> = {
   CASH: 'Наличные',
@@ -151,7 +161,9 @@ function commandPermission(action: Action) {
   if (action === 'correct_seating') return permissions.seat;
   return action === 'top_up' || action === 'correct_payment' ? permissions.topUp : permissions[action];
 }
-function permitsCommand(view: Desk, action: Action): boolean {
+function permitsCommand(view: Desk, action: Action, retry = false): boolean {
+  // Historical views mask live seating. Only replay the unchanged, already submitted command.
+  if (retry && action === 'seat' && view.canEditSeatings) return true;
   if (action === 'correct_seating') return view.canEditSeatings === true;
   if (action === 'correct_payment') return view.canCorrectPayments === true;
   return permits(view, commandPermission(action));
@@ -253,6 +265,9 @@ function recorded(receipt: Receipt, body: Command) {
     receipt?.action === body.action &&
     receipt.nightId === body.nightId &&
     receipt.tableId === body.tableId &&
+    (!body.seatingSource || (receipt.initialSource?.kind===body.seatingSource.kind &&
+      (body.seatingSource.kind!=='PROMOTER' || body.seatingSource.promoterId===receipt.initialSource.promoterId) &&
+      (body.seatingSource.kind!=='CLUB' || receipt.initialSource.promoterId===null))) &&
     (isBookingAction(body.action)
       ? receipt.sessionId === null &&
         (body.action === 'stop_sales' ||
@@ -290,6 +305,8 @@ function readIntent(key: string): Intent | undefined {
     // The active request remains recoverable in memory if browser storage is unavailable.
   }
 }
+// Keep only a verification flag if the WebView refuses browser storage.
+const unverifiedSeats = new Set<string>();
 function saveStored<T>(key: string, data?: T) {
   try {
     if (data) sessionStorage.setItem(key, JSON.stringify(data));
@@ -353,13 +370,26 @@ export default function ClubNightDesk(props: Props) {
 
 function NightDesk({
   credential, profile, reportDirty, reportPending, reportBack, openClub, openLayout, openCalendar, openManagement, guestMode,
-  menu = [], financialReport, workspaceMemory, initialTable, initialBooking, entryTab,
+  managerShortcuts, menu = [], financialReport, workspaceMemory, initialTable, initialBooking, entryTab,
 }: Props) {
   const path = '/api/client/clubs/' + profile.id + '/operations';
   const scope = useClubRequestScope();
   const location = workspaceMemory?.get(profile.id);
-  const savedLocation = entryTab ? undefined : location;
+  const supervisor = profile.businessRole === 'CLUB_MANAGER';
+  const staff = !supervisor && (profile.businessRole === 'FLOOR_MANAGER' || !!entryTab);
+  const manager = supervisor || staff;
+  const savedLocation = (entryTab && entryTab!==location?.tab) || initialTable || initialBooking ? undefined : location;
+  const [history, showHistory] = useState(false);
+  const [attentionOrigin, setAttentionOrigin] = useState<{tab:WorkspaceTab;search:string;filter:string}>();
+  const [menuOpen,setMenuOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [summaryHallId, setSummaryHallId] = useState(savedLocation?.summaryHallId);
+  const [reserved,setReserved] = useState(true);
+  const scrolls = useRef(savedLocation?.scrolls ?? {});
+  const lastNight = useRef(savedLocation?.actualNight);
+  const lastActor = useRef(savedLocation?.actorId);
   const [selectedNight, setSelectedNight] = useState(() => {
+    if (manager && savedLocation?.historical && savedLocation.tab!=='finance') return '';
     if (initialTable) return initialTable.nightId;
     if (initialBooking) return initialBooking.nightId;
     if (entryTab && location) return location.nights[entryTab] ?? '';
@@ -371,6 +401,7 @@ function NightDesk({
   const readPath = selectedNight ? path + '/nights/' + selectedNight : path;
   const [intent, setIntent] = useState<Intent>();
   const [busy, setBusy] = useState(false);
+  const [reconcile, setReconcile] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [historySeatingId, setHistorySeatingId] = useState('');
   const [editingSeating, setEditingSeating] = useState(false);
@@ -382,6 +413,7 @@ function NightDesk({
   const [draft, setDraft] = useState<Draft>();
   const [bookingDraft, setBookingDraft] = useState<BookingDraft>();
   const [findingTable, setFindingTable] = useState<'seat' | 'booking'>();
+  const [pickerHall,setPickerHall]=useState('');
   const pickerOrigin = useRef<WorkspaceTab>('shift');
   const [tab, setTab] = useState<WorkspaceTab>(initialBooking ? 'bookings' : initialTable ? 'tables' : entryTab ?? savedLocation?.tab ?? 'shift');
   const [statusFilter, setStatusFilter] = useState<TableStatus | undefined>(savedLocation?.status);
@@ -400,6 +432,17 @@ function NightDesk({
   const storageKey = useRef<string>();
   const actor = useRef<string>();
   const running = useRef<AbortController>();
+  const recovering = useRef<Receipt>();
+  const awaitingSeat = useRef<string>();
+  const requireVerification = useCallback((required: boolean) => {
+    const key = storageKey.current;
+    if (key) {
+      if (required) unverifiedSeats.add(key);
+      else unverifiedSeats.delete(key);
+      saveStored(key + ':verify', required || undefined);
+    }
+    setReconcile(required);
+  }, []);
   const anchor = useRef<HTMLElement>(null);
   const formAnchor = useRef<HTMLHeadingElement>(null);
   const clearDraft = useCallback(() => {
@@ -408,9 +451,23 @@ function NightDesk({
   }, []);
   const clearPrivateState = useCallback((preservePending = false) => {
     workspaceMemory?.delete(profile.id);
+    setActionsOpen(false);
+    setSummaryHallId(undefined);
+    setAttentionOrigin(undefined);
+    setBookingSearch("");
+    setHistorySeatingId("");
+    showHistory(false);
     running.current?.abort();
     running.current = undefined;
-    if (storageKey.current && !preservePending) saveStored(storageKey.current);
+    recovering.current = undefined;
+    if (storageKey.current) {
+      const saved = readIntent(storageKey.current);
+      const canRecover = preservePending && saved?.body.action === 'seat' &&
+        (!awaitingSeat.current || saved.key === awaitingSeat.current);
+      if (!canRecover && (awaitingSeat.current || saved?.body.action === 'seat')) requireVerification(true);
+      if (!preservePending || (awaitingSeat.current && !canRecover)) saveStored(storageKey.current);
+    }
+    awaitingSeat.current = undefined;
     setIntent(undefined);
     setOutcome(undefined);
     clearDraft();
@@ -420,7 +477,7 @@ function NightDesk({
     setProblem('');
     setFindingTable(undefined);
     setBusy(false);
-  }, [clearDraft, profile.id, workspaceMemory]);
+  }, [clearDraft, profile.id, workspaceMemory, requireVerification]);
   const remote = useRemote<Desk>(credential, readPath, undefined, {
     retainOnForeground: true,
     onSuccess(view) {
@@ -429,6 +486,38 @@ function NightDesk({
         (actor.current && actor.current !== view.actorId)
       )
         throw new OnboardingError(503, 'invalid_response');
+      const replay = recovering.current;
+      const recovered = replay && replay.nightId === view.night?.id;
+      if (manager && (lastNight.current !== view.night?.id || lastActor.current !== view.actorId)) {
+        if (lastActor.current) {
+          setTableId(undefined);
+          setBookingId(undefined);
+          setBookingFilter('');
+          setBookingSearch('');
+          setHallId('');
+          setSummaryHallId(undefined);
+          setActionsOpen(false);
+          setStatusFilter(undefined);
+          setTableMap(false);
+          setHistorySeatingId('');
+          if (view.night?.id!==selectedNight || lastActor.current!==view.actorId) setFindingTable(undefined);
+          setPickerHall('');
+          if (!recovered) setOutcome(undefined);
+          scrolls.current = {};
+        }
+        lastNight.current = view.night?.id;
+        lastActor.current = view.actorId;
+      }
+      if (manager) setHallId(id=>view.halls.some(h=>h.id===id)?id:'');
+      if (recovered) {
+        setTab('tables');
+        setHistorySeatingId(replay.sessionId ?? '');
+        showHistory(true);
+        recovering.current = undefined;
+      } else if (manager && view.historical && !history) {
+        if (!permits(view, permissions.payments) && view.canEditSeatings) {setTab('tables');showHistory(true)}
+        else setTab('finance');
+      }
       actor.current = view.actorId;
       setBookingId((previous) =>
         previous && view.bookings.some(({ id }) => id === previous) ? previous : undefined,
@@ -439,6 +528,11 @@ function NightDesk({
     },
     onError(error) {
       if (selectedNight && error instanceof OnboardingError && error.status === 404) {
+        if (recovering.current) {
+          recovering.current = undefined;
+          setOutcome(undefined);
+          setHistorySeatingId('');
+        }
         delete nightChoices.current[tab];
         setSelectedNight('');
         setTableId(undefined);
@@ -454,17 +548,18 @@ function NightDesk({
   const canNavigate = Boolean(view && !remote.loading && !remote.error);
   const fresh = canNavigate && !remote.revalidating;
   const dirty = Boolean(draft || bookingDraft || blocking || editingSeating);
-  const tableMoney = view ? permits(view, permissions.payments) : profile.permissions.includes(permissions.payments);
-  const canSeeReports = Boolean(financialReport && (view ? permits(view, 'client.club.operations.financial_reports.read') : true));
+  const accessLost=authorityLost(remote.error);
+  const tableMoney = !accessLost && (view ? permits(view, permissions.payments) : profile.permissions.includes(permissions.payments));
+  const canSeeReports = Boolean(!accessLost && financialReport && (view ? permits(view, 'client.club.operations.financial_reports.read') : true));
   useEffect(() => {
-    if (!view || view.night || dirty || selectedNight) return;
+    if (manager || !view || view.night || dirty || selectedNight) return;
     const next = tab === 'bookings' ? view.upcomingNights?.[0]?.id
       : tab === 'finance' ? view.recentNights?.[0]?.id : undefined;
     if (next) {
       nightChoices.current[tab] = next;
       setSelectedNight(next);
     }
-  }, [tab, view, dirty, selectedNight]);
+  }, [tab, view, dirty, selectedNight, manager]);
   useLayoutEffect(() => {
     if (!view || remote.error) return;
     const url = new URL(window.location.href);
@@ -474,11 +569,13 @@ function NightDesk({
       if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
     }
     workspaceMemory?.set(profile.id, {
+      actorId: view.actorId, actualNight:view.night?.id, businessDate:view.night?.businessDate,
+      scrolls:scrolls.current,finance:tableMoney||canSeeReports,historical:view.historical,
       tab, night: selectedNight, nights: { ...nightChoices.current },
-      search: bookingSearch, filter: bookingFilter, tableId, bookingId, status: statusFilter, tableMap, hallId,
+      search: bookingSearch, filter: bookingFilter, tableId, bookingId, status: statusFilter, tableMap, hallId, summaryHallId,
     });
   }, [view, remote.error, workspaceMemory, profile.id, tab, selectedNight, bookingSearch, bookingFilter,
-    tableId, bookingId, statusFilter, tableMap, hallId]);
+    tableId, bookingId, statusFilter, tableMap, hallId,summaryHallId,tableMoney,canSeeReports]);
   useEffect(() => {
     if (view && tab === 'finance' && !tableMoney && !canSeeReports) {
       setTab('shift');
@@ -501,12 +598,19 @@ function NightDesk({
       view.clubId,
     ].join(':');
     const stored = readIntent(storageKey.current);
-    if (stored && permitsCommand(view, stored.body.action))
+    let verify = unverifiedSeats.has(storageKey.current);
+    try { verify ||= Boolean(sessionStorage.getItem(storageKey.current + ':verify')); } catch { /* memory only */ }
+    setReconcile(verify);
+    if (stored && permitsCommand(view, stored.body.action, true)) {
+      awaitingSeat.current = stored.body.action === 'seat' ? stored.key : undefined;
       setIntent(stored);
-    else if (stored) saveStored(storageKey.current);
+    } else if (stored) {
+      if (stored.body.action === 'seat') requireVerification(true);
+      saveStored(storageKey.current);
+    }
     const restored = readDraft(storageKey.current + ':draft', view);
     if (restored) setDraft(restored);
-  }, [view]);
+  }, [view, requireVerification]);
   useLayoutEffect(() => {
     if (!storageKey.current || !draft) return;
     // Only the actor's input and its original context are retained across a WebView reload.
@@ -541,7 +645,7 @@ function NightDesk({
       tables.flatMap(({ holdExpiresAt }) => holdExpiresAt ? [holdExpiresAt] : []),
     );
     const deadlines = [view.night.closesAt, ...holdDeadlines, ...view.bookings
-      .filter((booking) => booking.status === 'BOOKED' && !booking.entryStatus && booking.waitUntil)
+      .filter((booking) => ['BOOKED','CONFIRMED'].includes(booking.status) && !booking.entryStatus && booking.waitUntil)
       .map((booking) => booking.waitUntil!)];
     const now = Date.now();
     const remaining = deadlines.map(Date.parse).filter(Number.isFinite);
@@ -566,7 +670,7 @@ function NightDesk({
     if (
       !fresh ||
       !view ||
-      !permitsCommand(view, next.body.action) ||
+      !permitsCommand(view, next.body.action, next === intent) ||
       running.current
     )
       return;
@@ -585,6 +689,7 @@ function NightDesk({
     }
     setBusy(true);
     setProblem('');
+    awaitingSeat.current = next.body.action === 'seat' ? next.key : undefined;
     setIntent(next);
     if (storageKey.current) saveStored(storageKey.current, next);
     try {
@@ -598,19 +703,27 @@ function NightDesk({
       if (!recorded(receipt, next.body))
         throw new OnboardingError(0, 'invalid_receipt');
       if (storageKey.current) saveStored(storageKey.current);
+      awaitingSeat.current = undefined;
       setIntent(undefined);
       clearDraft();
       setBookingDraft(undefined);
       setOutcome({ receipt, intent: next });
       setFindingTable(undefined);
       if (receipt.action === 'seat' || receipt.action === 'top_up') {
+        if (receipt.action === 'seat') requireVerification(false);
         setTab('tables');
         setBookingId(undefined);
-        setTableId(receipt.tableId);
+        if (next === intent && receipt.action === 'seat') {
+          recovering.current = receipt;
+          setTableId(undefined);
+          setHistorySeatingId(receipt.sessionId ?? '');
+          showHistory(true);
+        } else setTableId(receipt.tableId);
         if (view.night?.id !== receipt.nightId) setSelectedNight(receipt.nightId);
         content.current?.scrollTo?.(0, 0);
       } else if (!isCorrectionAction(next.body.action)) {
         setTableId(undefined);
+        if(receipt.action==='move_booking')content.current?.scrollTo?.(0,0);
       }
       remote.refresh();
     } catch (error) {
@@ -629,6 +742,7 @@ function NightDesk({
         setProblem('Сервер пока не подтвердил результат исходной записи.');
       } else {
         if (storageKey.current) saveStored(storageKey.current);
+        awaitingSeat.current = undefined;
         setIntent(undefined);
         setProblem(commandProblem(error));
         if (error.status === 409) remote.refresh();
@@ -648,6 +762,8 @@ function NightDesk({
       !canNavigate ||
       view.blocked ||
       blocking ||
+      (action==='seat' && reconcile) ||
+      (action==='seat' && manager && !seatCandidate(view,table)) ||
       !permits(view, commandPermission(action))
     )
       return;
@@ -660,6 +776,8 @@ function NightDesk({
     setFormVisible(true);
     setDraft({
       action,
+      ...(action==='seat' && view.seatingSourceSupported ? {origin:{kind:'AUTO' as const},
+        observedBooking:view.bookings.find(b=>b.id===table.bookingId)?.updatedAt}:{}),
       night: view.night,
       hall: { id: hall.id, name: hall.name },
       table,
@@ -701,18 +819,23 @@ function NightDesk({
   const reviewedBooking = view?.bookings.find((booking) => booking.id === draft?.table.bookingId);
   const currentBookingDeposit = fresh && sameNight && sameTable && reviewedBooking
     ? reviewedBooking.bookingDepositMinor
-    : draft?.bookingDepositMinor;
-  const bookingDepositChanged = (draft?.bookingDepositMinor ?? null) !== (currentBookingDeposit ?? null);
+    : undefined;
+  const bookingDepositChanged = fresh && sameTable && sameNight && (draft?.bookingDepositMinor ?? null) !== (currentBookingDeposit ?? null);
   const categoryChanged = Boolean(
     draft &&
       view &&
       needsMoney(draft) &&
       draft.categories.version !== view.categories.version,
   );
+  const sourceChanged = draft?.action==='seat' && !!view &&
+    (Boolean(draft.origin)!==Boolean(view.seatingSourceSupported) ||
+      !!draft.origin && (draft.observedBooking!==reviewedBooking?.updatedAt || (!!draft.table.bookingId && !reviewedBooking)));
+  const sourceMissing = draft?.action==='seat' && !!view && !sourceValid(view,draft.origin,reviewedBooking);
   const draftAllowed = Boolean(
     draft &&
       view &&
       permits(view, commandPermission(draft.action)) &&
+      (draft.action !== 'seat' || !manager || (latestTable && seatCandidate(view,latestTable))) &&
       (!needsMoney(draft) ||
         draft.action !== 'seat' ||
         permits(view, permissions.deposit)) &&
@@ -729,7 +852,7 @@ function NightDesk({
     Boolean(view?.blocked);
 
   function submit() {
-    if (!draft || !view || frozen) return;
+    if (!draft || !view || frozen || sourceChanged || sourceMissing || (reconcile && draft.action==='seat')) return;
     const { action, night, table, mode } = draft;
     const body: Command = {
       action,
@@ -740,6 +863,10 @@ function NightDesk({
     if (table.sessionId) body.sessionId = table.sessionId;
     if (action === 'seat') {
       body.mode = mode;
+      if(draft.origin){
+        body.seatingSource=draft.origin;
+        if (draft.observedBooking) body.expectedBookingUpdatedAt=draft.observedBooking;
+      }
       if (table.bookingId) body.bookingId = table.bookingId;
       if (draft.guests) {
         if (
@@ -814,23 +941,74 @@ function NightDesk({
     setProblem('');
   }
   const chooseTab = useCallback((next: WorkspaceTab) => {
+    if (editingSeating || blocking) return;
+    recovering.current = undefined;
     setTab(next);
+    setAttentionOrigin(undefined);
+    showHistory(false);
+    setHistorySeatingId('');
     setOutcome(undefined);
     setBookingId(undefined);
     setTableId(undefined);
     setFindingTable(undefined);
     setFormVisible(false);
-    if (!dirty) setSelectedNight(nightChoices.current[next] ?? '');
-    content.current?.scrollTo?.(0, 0);
-  }, [dirty]);
+    setMenuOpen(false);
+    setActionsOpen(false);
+    if (!dirty && !manager) setSelectedNight(nightChoices.current[next] ?? '');
+    if (!dirty && manager && view?.historical && next!=='finance') setSelectedNight('');
+    if (!manager) content.current?.scrollTo?.(0, 0);
+  }, [dirty, manager, view?.historical, editingSeating, blocking]);
+
+  const backHistory = useCallback(()=>{
+    if (editingSeating || blocking) return;
+    if(historySeatingId) {setHistorySeatingId('');setOutcome(undefined)}
+    else chooseTab('tables');
+  },[editingSeating,blocking,historySeatingId,chooseTab]);
+  function openAttention(){
+    chooseTab('bookings');
+    setAttentionOrigin({tab,search:bookingSearch,filter:bookingFilter});
+    setBookingFilter('attention');
+    setBookingSearch('');
+  }
+  const closeAttention=useCallback(()=>{
+    chooseTab(attentionOrigin?.tab??'bookings');
+    setBookingFilter(attentionOrigin?.filter??'');
+    setBookingSearch(attentionOrigin?.search??'');
+  },[attentionOrigin,chooseTab]);
+  function selectNight(id:string, historical:boolean) {
+    if(dirty) return;
+    if (history && (historical || !id)) {
+      setSelectedNight(id);setHistorySeatingId('');setOutcome(undefined);return;
+    }
+    chooseTab(historical?'finance':view?.historical||tab==='finance'?'shift':tab);
+    setSelectedNight(id);
+    setProblem('');
+  }
+
+  const closeTable = useCallback(() => {
+    setOutcome(undefined);
+    setTableId(undefined);
+    if (!manager) window.requestAnimationFrame(() => content.current?.scrollTo?.(0, tableScroll.current));
+  }, [manager]);
 
   useLayoutEffect(() => {
     reportBack?.(() => {
+      const dialog=document.querySelector<HTMLDialogElement>('.staff-source-dialog[open]');
+      if(dialog){dialog.close();return true;}
+      if (supportOpen) {setSupportOpen(false);return true;}
+      if (actionsOpen) { setActionsOpen(false); return true; }
+      if (menuOpen) { setMenuOpen(false); return true; }
       if (blocking) return true;
       if (formVisible && (draft || bookingDraft)) {
         setFormVisible(false);
         return true;
       }
+      if(editingSeating) {
+        const cancel=content.current?.querySelector<HTMLButtonElement>('.night-seating-submit button[type=button]');
+        if(cancel && window.confirm('Закрыть правку без сохранения?')) cancel.click();
+        return true;
+      }
+      if (history) {backHistory();return true;}
       if (bookingId || tableId) {
         if (bookingId) setBookingId(undefined);
         else closeTable();
@@ -840,41 +1018,40 @@ function NightDesk({
         chooseTab(pickerOrigin.current);
         return true;
       }
+      if (tab==='bookings' && bookingFilter==='attention') {closeAttention();return true;}
       if (!entryTab && tab !== 'shift') {
-        setTab('shift');
-        if (!dirty) setSelectedNight('');
+        chooseTab('shift');
         return true;
       }
       return false;
     });
     return () => reportBack?.();
-  }, [reportBack, entryTab, blocking, formVisible, draft, bookingDraft, bookingId, tableId, tab, dirty, findingTable, chooseTab]);
+  }, [reportBack, history, backHistory, editingSeating, bookingFilter, closeAttention, actionsOpen, menuOpen, supportOpen, closeTable, entryTab, blocking, formVisible, draft, bookingDraft, bookingId, tableId, tab, dirty, findingTable, chooseTab]);
+
+  const readyBookings = manager && view && (findingTable === 'seat' || tab === 'shift' || tab === 'tables') ? reservedBookings(view) : [];
 
   function returnToTables(kind: 'seat' | 'booking' = 'seat') {
     if (dirty) return;
     const bookingNight = view?.night && !view.blocked && !view.historical
       ? selectedNight
       : view?.upcomingNights?.[0]?.id ?? '';
-    const night = kind === 'seat' ? '' : bookingNight;
+    const night = kind === 'seat' ? (manager ? selectedNight : '') : bookingNight;
+    setReserved(readyBookings.length > 0);
     pickerOrigin.current = tab;
     chooseTab('tables');
     setSelectedNight(night);
-    setStatusFilter(undefined);
-    setHallId('');
+    if (!manager) {setStatusFilter(undefined);setHallId('');}
+    setPickerHall('');
     setFindingTable(kind);
-    window.requestAnimationFrame(() =>
+    if(!manager) window.requestAnimationFrame(() =>
       anchor.current?.scrollIntoView?.({ block: 'start' }),
     );
   }
-  function closeTable() {
-    setOutcome(undefined);
-    setTableId(undefined);
-    window.requestAnimationFrame(() => content.current?.scrollTo?.(0, tableScroll.current));
-  }
+
 
   function pickable(table: Table) {
     if (!findingTable) return true;
-    return findingTable === 'booking' ? table.status === 'free' && !table.salesStopped : seatingAvailable(table);
+    return findingTable === 'booking' ? table.status === 'free' && !table.salesStopped : manager ? table.status==='free' && !!view && seatCandidate(view,table) : seatingAvailable(table);
   }
 
   function chooseTable(hall: Hall, table: Table) {
@@ -914,10 +1091,12 @@ function NightDesk({
     content.current?.scrollTo?.(0, 0);
   }
   function runBooking(body: Command, table: Table, night: Night) {
+    const destination = body.action==='move_booking' && body.destinationTableId
+      ? view?.halls.flatMap(h=>h.tables).find(t=>t.id===body.destinationTableId) : undefined;
     void send({
       key: crypto.randomUUID(),
       body,
-      label: tableName(table),
+      label: destination ? 'Стол №'+table.number+' → №'+destination.number : tableName(table),
       businessDate: night.businessDate,
     });
   }
@@ -930,10 +1109,10 @@ function NightDesk({
       .find(({ table }) => table.id === outcome.receipt.tableId && table.status === 'free' && !table.salesStopped)
     : undefined;
   const showingForm = formVisible && Boolean(draft || bookingDraft);
-  const compactBooking = formVisible && (bookingDraft?.action === 'create_booking' || bookingDraft?.action === 'update_booking');
+  const compactBooking = formVisible && ((draft?.action==='seat' && Boolean(draft.origin)) || bookingDraft?.action==='move_booking' || bookingDraft?.action === 'create_booking' || bookingDraft?.action === 'update_booking');
   useEffect(() => {
     const scroll = content.current;
-    if (!compactBooking || !scroll) return;
+    if ((!compactBooking && !manager) || !scroll) return;
     let frame = 0;
     const revealField = () => {
       cancelAnimationFrame(frame);
@@ -944,7 +1123,10 @@ function NightDesk({
         const bounds = field.getBoundingClientRect();
         const offsetTop = window.visualViewport?.offsetTop ?? 0;
         const top = Math.max(viewport.top, offsetTop);
-        const bottom = Math.min(viewport.bottom, offsetTop + (window.visualViewport?.height ?? window.innerHeight));
+        if (field.closest('dialog[open]')) return;
+        const submit = field.closest('form')?.querySelector('.night-work-form-submit, .staff-edit-actions');
+        const bottom = Math.min(viewport.bottom, submit?.getBoundingClientRect().top ?? Infinity,
+          offsetTop + (window.visualViewport?.height ?? window.innerHeight));
         if (bounds.bottom > bottom - 12) scroll.scrollTop += bounds.bottom - bottom + 12;
         else if (bounds.top < top + 12) scroll.scrollTop -= top + 12 - bounds.top;
       });
@@ -960,13 +1142,34 @@ function NightDesk({
       window.visualViewport?.removeEventListener('resize', revealField);
       window.visualViewport?.removeEventListener('scroll', revealField);
     };
-  }, [compactBooking]);
+  }, [compactBooking, manager, supportOpen]);
+  const scrollKey = JSON.stringify([
+    tab, history, historySeatingId,
+    bookingId,
+    tableId,
+    findingTable,
+    findingTable && reserved,
+    showingForm,
+    pickerHall && findingTable ? pickerHall : undefined,
+    tab === 'bookings' && [bookingFilter, bookingSearch],
+    tab === 'tables' && [hallId, statusFilter, tableMap],
+  ]);
+  const loadedNight = view && !supportOpen && !remote.error ? (view.night?.id ?? 'none') : undefined;
+  useLayoutEffect(() => {
+    if (!manager || !loadedNight || !content.current) return;
+    content.current.scrollTop = scrolls.current[scrollKey] ?? 0;
+  }, [manager, loadedNight, scrollKey]);
+
   const nightOptions = tab === 'finance' ? view?.recentNights ?? [] : view?.upcomingNights ?? [];
-  const canPick = Boolean(view?.night && !view.blocked && permits(view, permissions.seat));
-  const showQuickSeat = tab === 'shift' && canPick && !showingForm && !bookingId;
+  const canPick = Boolean(view?.night && !view.blocked && (!manager || (!view.future && !view.historical)) && permits(view, permissions.seat));
+  const showQuickSeat = (tab === 'shift' || (staff && tab==='tables' && !tableId && !history && !findingTable)) && canPick && !showingForm && !bookingId;
   const showQuickBooking = Boolean(view && permits(view, permissions.booking) &&
     (tab === 'shift' || tab === 'bookings') && !showingForm && !bookingId &&
-    (view.night && !view.blocked && !view.historical || view.upcomingNights?.length));
+    (!manager || (bookingFilter!=='attention'||tab==='shift')) && (view.night && !view.blocked && !view.historical || view.upcomingNights?.length));
+  useEffect(() => {
+    if ((!showQuickBooking && !showQuickSeat) || accessLost) setActionsOpen(false);
+  }, [showQuickBooking, showQuickSeat, accessLost]);
+
   const showingNightChoices = tab === 'bookings' || tab === 'finance' || (tab === 'tables' && findingTable === 'booking');
   const hall = view?.halls.find((hall) => hall.tables.some(({ id }) => id === tableId));
   const sessionReceipt = outcome?.receipt.action === 'seat' || outcome?.receipt.action === 'top_up'
@@ -975,17 +1178,46 @@ function NightDesk({
     candidate.id === tableId &&
     (!sessionReceipt || (view?.night?.id === sessionReceipt.nightId && candidate.sessionId === sessionReceipt.sessionId)),
   );
+  const tableWarning = staff && table?.status === 'reserved' && table.bookingId
+    ? view?.bookings.find(item => item.id === table.bookingId && item.tableId === table.id && needsAttention(item))
+    : undefined;
   if (supportOpen && canNavigate && view?.canViewSupport) return (
     <section lang="ru" className="night-desk">
       <SupportShell credential={credential} clubId={profile.id} onExit={() => setSupportOpen(false)} />
     </section>
   );
+  const quickActions = (showQuickBooking || showQuickSeat) && <div className="night-work-quick-actions">
+          {showQuickBooking && <button type="button" className={manager && !showQuickSeat?'ob-button po-primary':'ob-button'} onClick={() => returnToTables('booking')}
+            disabled={!canNavigate || dirty}><CalendarPlus size={18} aria-hidden="true" /> Новая бронь</button>}
+          {showQuickSeat && <button type="button" className="ob-button po-primary"
+            onClick={() => returnToTables('seat')} disabled={unavailable || dirty}>
+            <Armchair size={18} aria-hidden="true" /> Посадить гостей
+          </button>}
+        </div>;
+  const attentionCount=view?.bookings.filter(needsAttention).length ?? 0;
+  const actions=[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }];
   return (
-    <section className={'night-desk night-workspace' + (compactBooking ? ' night-workspace-booking' : '')} aria-label="Рабочая ночь">
-      {!compactBooking && <WorkspaceHeader guestMode={guestMode} name={profile.name} title={profile.positionTitle} view={view} timezone={profile.timezone}
-        menu={[...menu, ...(fresh && view?.canViewSupport && !dirty ? [{ label: 'Обращения гостей', run: () => setSupportOpen(true) }] : []), { label: 'Обновить', run: remote.refresh }]} clubs={clubs} chooseClub={openClub} manage={openManagement} employee={Boolean(entryTab)} />}
-      <div className="night-work-content" ref={content}>
+    <section className={'night-desk night-workspace' + (manager?' mn-desk':'') + (staff?' staff-night':'') + (compactBooking ? ' night-workspace-booking' : '')} aria-label="Рабочая ночь"
+      onKeyDown={e => {if (e.key === 'Escape' && actionsOpen) setActionsOpen(false)}}
+      onClick={e => {
+        if (actionsOpen && !(e.target as Element).closest('.mn-actions')) setActionsOpen(false);
+      }}>
+      {!compactBooking && manager && <ManagerHeader sections={staff ? openManagement:undefined} failed={Boolean(remote.error)} name={profile.name} clubId={profile.id} clubs={clubs} chooseClub={openClub}
+        guestMode={accessLost?undefined:guestMode} menu={accessLost?[{label:'Обновить',run:remote.refresh}]:actions} view={view} timezone={profile.timezone} selectedNight={selectedNight}
+        selectNight={selectNight} locked={dirty} expanded={menuOpen} expand={setMenuOpen} finance={tableMoney || (history && !!view?.canEditSeatings)}/>}
+      {!compactBooking && !manager && <WorkspaceHeader guestMode={guestMode} name={profile.name} title={profile.positionTitle} view={view} timezone={profile.timezone}
+        menu={actions} clubs={clubs} chooseClub={openClub} manage={openManagement} employee={Boolean(entryTab)} />}
+      <div className="night-work-content" ref={content} onScroll={manager && loadedNight ? (event)=>{
+        scrolls.current[scrollKey]=event.currentTarget.scrollTop;
+      }:undefined} onClick={()=>setMenuOpen(false)}>
       <RemoteState {...remote} />
+
+      {reconcile && view && <section className="po-notice" role="alert">
+        <p>Результат предыдущей посадки не подтверждён. Перед новой посадкой сверьте историю и оплату с ответственным сотрудником.</p>
+        <button type="button" className="ob-button" disabled={!fresh} onClick={()=>{
+          requireVerification(false);
+        }}>Результат проверен</button>
+      </section>}
       {remote.revalidating && (
         <p role="status">Проверяем доступ и состояние столов. Подтверждение будет доступно после проверки.</p>
       )}
@@ -995,7 +1227,7 @@ function NightDesk({
             Неизвестно, сохранена ли исходная запись. {intent.label} ·{' '}
             {dateFormat(intent.businessDate)}.
           </p>
-          {intent.body.amountMinor && (
+          {intent.body.amountMinor && view && permits(view,permissions.payments) && (
             <p>
               {amountLabel(intent.body.amountMinor)} ·{' '}
               {tenderLabel(
@@ -1028,19 +1260,23 @@ function NightDesk({
             {isCorrectionAction(outcome.receipt.action)
               ? 'исправление записано'
               : isBookingAction(outcome.receipt.action)
-              ? bookingSuccess(outcome.receipt.action)
+              ? outcome.receipt.action==='move_booking' && !outcome.intent.body.destinationTableId
+                ? 'время приезда изменено' : bookingSuccess(outcome.receipt.action)
               : outcome.receipt.action === 'release'
                 ? 'стол освобождён'
                 : outcome.receipt.action === 'top_up'
                   ? 'доплата записана'
                   : 'гости посажены'}
           </strong>
+          {history && outcome.receipt.action === 'seat' && !outcome.receipt.initialSource &&
+            <p>Посадка №{outcome.receipt.sessionId} · первоначальный источник неизвестен</p>}
+          {outcome.receipt.initialSource && <p>Посадка №{outcome.receipt.sessionId} · при создании {outcome.receipt.initialSource.promoterId?'промоутер №'+outcome.receipt.initialSource.promoterId:'клуб'}</p>}
           {view &&
             permits(view, permissions.payments) &&
             outcome.receipt.amountMinor &&
             outcome.receipt.method && (
               <p>
-                Записано {amountLabel(outcome.receipt.amountMinor)} ·{' '}
+                Записано {amountLabel(outcome.receipt.amountMinor)} ₽ ·{' '}
                 {tenderLabel(
                   outcome.receipt.method,
                   outcome.receipt.cashMinor,
@@ -1048,11 +1284,13 @@ function NightDesk({
                 )}
               </p>
             )}
-          {releasedTable && view && permits(view, permissions.seat) && (
-            <button type="button" className="ob-button po-primary" disabled={unavailable}
-              onClick={() => start('seat', releasedTable.hall, releasedTable.table)}>Посадить других гостей</button>
+          {releasedTable && view && fresh && permits(view, permissions.seat) && (
+            <button type="button" className="ob-button" disabled={unavailable}
+              onClick={() => start('seat', releasedTable.hall, releasedTable.table)}>
+              Посадить других гостей{outcome.receipt.action === 'move_booking' && ' · №' + releasedTable.table.number}
+            </button>
           )}
-          {sessionReceipt && !table && !remote.loading && (
+          {sessionReceipt && !history && !table && !remote.loading && (
             <>
               <p>Эта посадка больше не занимает стол.</p>
               <button type="button" className="ob-button" onClick={closeTable}>К столам</button>
@@ -1064,6 +1302,8 @@ function NightDesk({
         <DeskForm
           draft={draft}
           latestTable={latestTable}
+          clubName={profile.name} view={fresh?view:undefined}
+          sourceMissing={sourceMissing} sourceChanged={sourceChanged}
           set={set}
           heading={formAnchor}
           canRecordDeposit={Boolean(view && permits(view, permissions.deposit))}
@@ -1074,6 +1314,9 @@ function NightDesk({
           sameNight={sameNight}
           sameTable={sameTable}
           categoryChanged={categoryChanged}
+          booking={sameNight && sameTable && fresh ? reviewedBooking : undefined}
+          timezone={profile.timezone}
+          manager={manager}
           currentBookingDeposit={currentBookingDeposit}
           bookingDepositChanged={bookingDepositChanged}
           submit={submit}
@@ -1104,7 +1347,7 @@ function NightDesk({
       {(draft || bookingDraft) && !showingForm && !blocking && (
         <button type="button" className="ob-button" onClick={() => setFormVisible(true)}>Вернуться к форме</button>
       )}
-      {!showingForm && !bookingId && showingNightChoices &&
+      {!manager && !showingForm && !bookingId && showingNightChoices &&
         (nightOptions.length > 0 || selectedNight) && (tab !== 'finance' || tableMoney) && (
         <label className="night-work-select night-work-night-select"><span>Операционная ночь</span>
           <select value={selectedNight} disabled={dirty} onChange={(event) => {
@@ -1121,7 +1364,7 @@ function NightDesk({
       )}
       {!showingForm && view?.blocked && (tab !== 'finance' || !view.tableMoney) && (
         <section className="po-notice" aria-label="Готовность рабочих операций">
-          <p>{blockedReasons[view.blocked] ?? 'Операции этой ночи пока недоступны.'}</p>
+          {(!manager || view.blocked!=='no_current_night') && <p>{blockedReasons[view.blocked] ?? 'Операции этой ночи пока недоступны.'}</p>}
           {view.blocked === 'working_club_preparing' &&
             <button type="button" className="ob-button" onClick={remote.refresh}>Обновить состояние</button>}
           {openCalendar && ['no_current_night', 'working_night_unprepared', 'working_calendar_review_required', 'ambiguous_night'].includes(view.blocked) &&
@@ -1131,9 +1374,13 @@ function NightDesk({
         </section>
       )}
       {!showingForm && tab === 'shift' && view && !bookingId && (
+        supervisor ? <ManagerShift view={view} timezone={profile.timezone} firstHall={summaryHallId} setFirstHall={setSummaryHallId}
+          showTables={(status, room)=>{chooseTab('tables');setHallId(room ?? '');setStatusFilter(status);setTableMap(false)}}
+          showBookings={attention=>{chooseTab('bookings');setBookingFilter(attention?'attention':'');setBookingSearch('')}}
+          openBooking={setBookingId} openNight={id=>{chooseTab('bookings');setSelectedNight(id)}}/> :
         <ShiftOverview view={view} timezone={profile.timezone}
           showTables={(status) => { chooseTab('tables'); setHallId(''); setStatusFilter(status); }}
-          openBooking={setBookingId} showBookings={() => chooseTab('bookings')} />
+          openBooking={setBookingId} showBookings={attention=>attention ? openAttention():chooseTab('bookings')} />
       )}
       {!showingForm && tab === 'finance' && <>
         {view && tableMoney && (!view.blocked || view.tableMoney) && <WorkspaceMoney view={view} timezone={profile.timezone} amount={amountLabel} />}
@@ -1148,19 +1395,41 @@ function NightDesk({
             </select>
           </label>
           {view.seatings?.filter((seat) => seat.id === historySeatingId).map((seat) =>
-            <ClubSeatingCard key={seat.id} seating={seat} view={view} disabled={blocking || !fresh}
+            <ClubSeatingCard timezone={profile.timezone} key={seat.id} seating={seat} view={view} disabled={blocking || !fresh}
               onEditing={setEditingSeating} record={recordCorrection} />)}
         </section>}
         {canSeeReports && financialReport}
       </>}
-      {!showingForm && view && !view.historical && (
+      {!showingForm && view && history && tab==='tables' && <SeatingHistory
+        view={view} timezone={profile.timezone} locked={editingSeating || blocking}
+        selected={historySeatingId} select={setHistorySeatingId} back={backHistory}
+        selectNight={id=>selectNight(id,!!id)}
+        card={seat=><ClubSeatingCard key={seat.id} timezone={profile.timezone} seating={seat} view={view}
+          disabled={blocking || !fresh} onEditing={setEditingSeating} record={recordCorrection}/>}/>}
+      {!showingForm && view && !history && !view.historical && (
         <>
+          {staff && !bookingId && !tableId && !findingTable && (tab==='tables' || (tab==='bookings' && bookingFilter!=='attention')) &&
+            <div className="mn-line staff-title"><h3>{tab==='tables'?'Столы':'Брони'} <small>{tab==='tables'?view.halls.reduce((n,h)=>n+h.tables.length,0):view.bookings.length}</small></h3>
+              {attentionCount>0 && <button className="staff-attention" type="button" onClick={openAttention}>Внимание · {attentionCount} ›</button>}
+            </div>}
           {tab === 'tables' && !bookingId && (
             <section ref={anchor} aria-label="Залы и столы">
-              {findingTable && <p className="night-grid-prompt" role="status">
+              {findingTable && !(manager && findingTable==='seat') && <p className="night-grid-prompt" role="status">
                 {findingTable === 'booking' ? 'Новая бронь · выберите свободный стол' : 'Посадка · выберите стол'}
               </p>}
-              {!table && <ClubNightTableGrid halls={view.halls} hallId={hallId} setHallId={setHallId}
+              {manager && findingTable==='seat' && <>
+                <div className="mn-line"><button className="po-back" type="button" onClick={()=>chooseTab(pickerOrigin.current)}>Назад</button><h3>Посадить гостей</h3></div>
+                <div className="mn-switch">{['По брони','Без брони'].map((label,i)=><button type="button" key={label} aria-pressed={reserved===(i===0)}
+                  onClick={()=>{setReserved(i===0);setPickerHall('')}}>{label} · {i===0 ? readyBookings.length : view.halls.flatMap(h => h.tables).filter(pickable).length}</button>)}</div>
+              </>}
+              {manager && findingTable==='seat' && reserved ?
+                <ReservedPicker bookings={readyBookings} businessDate={view.night?.businessDate} timezone={profile.timezone} choose={candidate=>{
+                  const room = view.halls.find(h=>h.tables.includes(candidate));
+                  if(room)start('seat',room,candidate);
+                }}/> :
+              !table && <ClubNightTableGrid manager={manager} staff={staff}
+                history={!dirty && !findingTable && (view.canEditSeatings || tableMoney) ? ()=>{showHistory(true);setHistorySeatingId('');setOutcome(undefined)}:undefined}
+                reservation={id=>{const b=view.bookings.find(item=>item.id===id);return b && {time:b.arrivalBy ? formatTime(b.arrivalBy,profile.timezone):'',alert:needsAttention(b)}}} halls={view.halls} hallId={manager&&findingTable?pickerHall:hallId} setHallId={manager&&findingTable?setPickerHall:setHallId}
                 status={statusFilter} setStatus={setStatusFilter} map={tableMap} setMap={setTableMap}
                 picking={Boolean(findingTable)} eligible={pickable} choose={chooseTable}
                 credential={credential} clubId={profile.id} fresh={canNavigate} refresh={remote.refresh} />}
@@ -1175,12 +1444,17 @@ function NightDesk({
                   </div>
                   <p className="po-muted">{hall.name}</p>
                   <p className="po-muted">Мест: {table.capacity}
+                    {staff && table.status==='free' && <> · Комфорт {table.recommendedCapacity??table.capacity} · По договорённости до {table.staffCapacity??table.capacity}</>}
                     {table.seatedGuests !== undefined && ' · Фактически сели: ' + table.seatedGuests}</p>
+                  {tableWarning && <p className="staff-table-warning">
+                    {entryDenied(tableWarning) ? 'Вход запрещён' :
+                      'Срок ожидания истёк в ' + formatTime(tableWarning.waitUntil!, profile.timezone) + ' · бронь действует'}
+                  </p>}
                   {table.minDeposit != null && <p className="po-muted">
                     Минимальный депозит за стол: {Number(table.minDeposit).toLocaleString('ru-RU')} ₽
                   </p>}
                   {view.seatings?.filter((seat) => seat.id === table.sessionId).map((seat) =>
-                    <ClubSeatingCard key={seat.id} seating={seat} view={view}
+                    <ClubSeatingCard timezone={profile.timezone} key={seat.id} seating={seat} view={view}
                       disabled={blocking || !fresh} onEditing={setEditingSeating} record={recordCorrection} />)}
                   {permits(view, permissions.payments) && (
                     <PaymentHistory payments={table.payments} />
@@ -1225,7 +1499,7 @@ function NightDesk({
                             : 'Остановить продажи'}
                         </button>
                       )}
-                    {seatingAvailable(table) &&
+                    {(manager ? seatCandidate(view,table) : seatingAvailable(table)) &&
                       permits(view, permissions.seat) && (
                         <button
                           type="button"
@@ -1281,7 +1555,9 @@ function NightDesk({
           {initialBooking && bookingId === initialBooking.bookingId && !view.bookings.some(({ id }) => id === bookingId) &&
             <p role="status">Бронь недоступна в этой операционной ночи.</p>}
           {((tab === 'bookings' && !view.blocked) || bookingId) && (
-            <BookingsList
+            <BookingsList manager={manager} back={attentionOrigin ? closeAttention:undefined} paid={hasRecordedPayment}
+              movedBooking={outcome?.receipt.action==='move_booking' && outcome.intent.body.destinationTableId &&
+                outcome.receipt.nightId===view.night?.id ? outcome.receipt.bookingId ?? undefined : undefined}
               view={view}
               search={bookingSearch} setSearch={setBookingSearch} filter={bookingFilter} setFilter={setBookingFilter}
               timezone={profile.timezone}
@@ -1296,21 +1572,22 @@ function NightDesk({
       )}
       </div>
       {!compactBooking && <footer className="night-work-footer">
-        {(showQuickBooking || showQuickSeat) && <div className="night-work-quick-actions">
-          {showQuickBooking && <button type="button" className="ob-button" onClick={() => returnToTables('booking')}
-            disabled={!canNavigate || dirty}><CalendarPlus size={18} aria-hidden="true" /> Новая бронь</button>}
-          {showQuickSeat && <button type="button" className="ob-button po-primary"
-            onClick={() => returnToTables('seat')} disabled={unavailable || dirty}>
-            <Armchair size={18} aria-hidden="true" /> Посадить гостей
-          </button>}
-        </div>}
-        <WorkspaceNavigation tab={tab} finance={tableMoney || canSeeReports} select={chooseTab} />
+        {supervisor && tab === 'shift' && !accessLost && !bookingId && !showingForm ?
+          <ShiftLinks shortcuts={managerShortcuts ?? {}} night={view?.night?.id}
+            expanded={actionsOpen} toggle={() => {setMenuOpen(false);setActionsOpen(open => !open)}}>
+            {quickActions}
+          </ShiftLinks> : quickActions}
+        <WorkspaceNavigation staff={staff} manage={supervisor && !accessLost ? openManagement : undefined} tab={tab} finance={tableMoney || canSeeReports} select={chooseTab} />
       </footer>}
     </section>
   );
 }
 
 function DeskForm({
+  clubName, view, sourceMissing,sourceChanged,
+  booking,
+  manager,
+  timezone,
   draft,
   latestTable,
   canRecordDeposit,
@@ -1330,6 +1607,13 @@ function DeskForm({
   close,
 }: {
   draft: Draft;
+  view?:Desk;
+  clubName:string;
+  sourceChanged:boolean;
+  sourceMissing:boolean;
+  booking?: Booking;
+  manager: boolean;
+  timezone: string;
   latestTable?: Table;
   canRecordDeposit: boolean;
   canReadPayments: boolean;
@@ -1348,7 +1632,9 @@ function DeskForm({
   close: () => void;
 }) {
   const money = needsMoney(draft);
-  const capacityTable = latestTable ?? draft.table;
+  const capacityTable = sameNight && sameTable && latestTable ? latestTable : draft.table;
+  const arrival = booking?.arrivalBy ? clubLocalTime(booking.arrivalBy, timezone) : '';
+  const [date, time] = arrival.split('T');
   const { amount, remaining, extraTotal, extraValid } = getAllocation(draft);
   const split = splitTender(draft, amount);
   const allocationError =
@@ -1387,12 +1673,36 @@ function DeskForm({
       </div>
       <p>
         <strong>
-          {draft.hall.name} · {tableName(draft.table)}
+          {view?.clubId && draft.origin && clubName+' · '}{draft.hall.name} · {tableName(draft.table)}
         </strong>{' '}
         · {dateFormat(draft.night.businessDate)}
       </p>
-      {draft.action === 'seat' && draft.table.hasRecordedPayment === true &&
-        <p className="po-muted">Депозит уже внесён</p>}
+      {draft.action==='seat' && <p>{draft.table.bookingId?'По брони'+(booking?.guestName?' · '+booking.guestName:''):'Без брони'}</p>}
+      {manager && draft.action === 'seat' && (
+        <div className="mn-seat-info">
+          {booking && <>
+            <div>Приезд <b>{date ? dateFormat(date) + ' · ' + time : 'Время не указано'}</b></div>
+            <div>По плану <b>{booking.guests == null ? 'Не указано' : booking.guests + ' чел.'}</b></div>
+            <div>Вход <b>{booking.entryStatus ? entryStatuses[booking.entryStatus] || 'Нет подтверждения' : 'Приход не отмечен'}</b></div>
+          </>}
+          <div className="mn-capacity">
+            <span>Комфорт<b>{capacityTable.recommendedCapacity ?? capacityTable.capacity}</b></span>
+            <span>Самостоятельно<b>до {capacityTable.capacity}</b></span>
+            <span>По договорённости<b>до {capacityTable.staffCapacity ?? capacityTable.capacity}</b></span>
+          </div>
+        </div>
+      )}
+      {draft.action==='seat' && booking && waitingExpired(booking) && <p className="mn-hint">
+        Срок ожидания истёк{booking.waitUntil && ' в '+formatTime(booking.waitUntil,timezone)}. Бронь пока действует.</p>}
+      {draft.origin && view && <SeatingOrigin view={view} table={draft.table.number}
+        automatic={draft.origin.kind==='AUTO'}
+        current={draft.origin.kind==='PROMOTER' ? draft.origin.promoterId : draft.origin.kind==='AUTO' && !sourceMissing ? booking?.promoterId : null}
+        unknown={sourceMissing} disabled={frozen||sourceChanged}
+        select={id=>set('origin',id ? {kind:'PROMOTER',promoterId:id}:{kind:'CLUB'})}/>}
+      {sourceChanged ? <p role="alert">Бронь или доступ изменились. Откройте форму заново.</p> :
+        sourceMissing && <p role="alert">Источник не подтверждён. Выберите клуб или действующего промоутера.</p>}
+      {draft.action==='seat' && <p className="po-muted">{manager ? 'Приход отмечается отдельно.' : 'Посадка не отмечает приход. Вход регистрируют отдельно.'}</p>}
+      {draft.action === 'seat' && draft.priorPayment && sameTable && sameNight && <p className="po-muted">{paymentNotice}</p>}
       {draft.action === 'seat' && draft.table.bookingId && currentBookingDeposit !== undefined &&
         <p className="po-muted">Депозит по брони: {currentBookingDeposit == null
           ? 'нет согласованной суммы' : amountLabel(currentBookingDeposit) + ' ₽'}</p>}
@@ -1438,7 +1748,7 @@ function DeskForm({
       <fieldset disabled={blocking}>
         {draft.action === 'seat' && (
           <>
-            <label className="ob-field">
+            <label className="ob-field mn-mode">
               Режим посадки
               <select
                 value={draft.mode}
@@ -1455,12 +1765,7 @@ function DeskForm({
                 ))}
               </select>
             </label>
-            {draft.mode === 'DEPOSIT' && !money && canReadPayments && (
-              <p className="po-muted">
-                Депозит уже записан. После посадки можно отдельно записать
-                доплату.
-              </p>
-            )}
+
           </>
         )}
         {money && (
@@ -1561,8 +1866,8 @@ function DeskForm({
           </>
         )}
         {draft.action === 'seat' && (
-          <details>
-            <summary>Число гостей и комментарий (по желанию)</summary>
+          <details open={Boolean(draft.origin) || undefined}>
+            <summary>{manager ? 'Гости и комментарий' : 'Число гостей и комментарий (по желанию)'}</summary>
             <label className="ob-field">
               Фактически сели
               <input
@@ -1577,7 +1882,7 @@ function DeskForm({
             {Number(draft.guests) > capacityTable.capacity && <label className="ob-check">
               <input type="checkbox" checked={Boolean(draft.capacityConfirmed)}
                 onChange={(event) => set('capacityConfirmed', event.target.checked)} />
-              Подтверждаю размещение сверх гостевого максимума
+              {draft.origin ? 'Подтверждаю договорённость на ' + draft.guests + ' чел.' : 'Подтверждаю размещение сверх гостевого максимума'}
             </label>}
             <label className="ob-field">
               Комментарий
@@ -1600,7 +1905,7 @@ function DeskForm({
           type="submit"
           className="ob-button po-primary"
           disabled={
-            frozen ||
+            frozen || sourceChanged || sourceMissing ||
             (money &&
               (remaining === null ||
                 amount === 0n ||
@@ -1623,7 +1928,7 @@ function PaymentHistory({ payments }: { payments?: Payment[] }) {
       <ul>
         {payments.map((payment) => (
           <li key={payment.operationId}>
-            {amountLabel(payment.amountMinor)} ·{' '}
+            {amountLabel(payment.amountMinor)} ₽ ·{' '}
             {tenderLabel(payment.method, payment.cashMinor, payment.cardMinor)}
           </li>
         ))}

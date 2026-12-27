@@ -5,6 +5,11 @@ import { join } from 'node:path';
 import { musicUploadServer } from './music-upload-server';
 import { contrast, telegramTheme } from './telegram-theme';
 
+async function openClubMusic(page: Page) {
+  await page.getByText('Оформление и контент', { exact: true }).click();
+  await page.getByRole('button', { name: 'Музыка', exact: true }).click();
+}
+
 const club = 'Клуб на набережной';
 const token = randomBytes(16).toString('hex');
 const night = {
@@ -257,7 +262,6 @@ test('manager reaches the four programme tools from the club cabinet', async ({ 
     tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
   });
   await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
-  await page.getByLabel('Меню управления').click();
   await page.getByRole('button', { name: 'Гостевая программа', exact: true }).click();
   const tabs = page.getByRole('navigation', { name: 'Настройки гостевой программы' });
   await expect(page.getByText('Черновик', { exact: true })).toBeVisible();
@@ -467,7 +471,9 @@ test('compact team keeps eighteen active staff, invitations and history distinct
   await screenshot(page, 'team-02-member-320');
   await page.getByRole('button', { name: 'Отозвать назначение' }).click();
   await page.getByLabel('Причина отзыва').fill('Завершил работу');
-  await page.getByRole('button', { name: 'Подтвердить отзыв' }).click();
+  await page.getByRole('button', { name: 'Проверить отзыв' }).click();
+  await expect(page.getByText('Завершил работу', { exact: false }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Отозвать назначение', exact: true }).click();
   await expect(list.getByRole('button')).toHaveCount(17);
   await page.getByRole('button', { name: 'Приглашения · 1' }).click();
   await expect(page.getByText('Ждём принятия')).toBeVisible();
@@ -699,6 +705,12 @@ test.describe('promoter guest lists', () => {
       expect(commits[0].body).toMatchObject({ names: ['Анна Смирнова', 'Анна Смирнова'], allowDuplicates: true });
       await expect(page.getByText('Пришёл', { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Изменить Анна Смирнова' })).toHaveCount(1);
+      const lookup = page.getByLabel('Найти гостя по имени или фамилии');
+      await lookup.fill('Орлова');
+      await expect(page.getByText('Такого имени в списке нет.')).toBeVisible();
+      await lookup.fill('Смирнова Анна');
+      await expect(page.locator('.promoter-guest')).toHaveCount(2);
+      await lookup.clear();
       await shot('entries');
       await page.getByLabel('Условия входа').fill('Вход по имени после 23:00');
       await page.getByRole('button', { name: 'Создать ссылку' }).click();
@@ -884,6 +896,15 @@ test.describe('promoter outcome analytics', () => {
         expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(width);
         if (folder) await page.screenshot({ path: join(folder, `${info.project.name}-${width}-${theme}-${name}.png`), fullPage: true });
       };
+      await expect(total.getByText('Зачтённые посадки · нет данных')).toBeVisible();
+      const method = page.locator('.prom-method');
+      await expect(method).toBeVisible();
+      expect(await method.evaluate(node => Boolean(
+        node.compareDocumentPosition(document.querySelector('.promoter-analytics-night')!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ))).toBe(true);
+      await method.getByText('Как считаем').click();
+      await expect(method).toContainText('Каждая посадка учитывается один раз');
+      await method.getByText('Как считаем').click();
       await screenshot('summary');
       await page.getByText('12 декабря 2026 г.').click();
       const nightHours = page.getByText('12 дек., 23:00 — 13 дек., 07:00');
@@ -1113,6 +1134,7 @@ test('club news manager previews, confirms and reads delivery at 320 px', async 
   });
   const launch = new URLSearchParams({ tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
   await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
+  await page.getByText('Оформление и контент', { exact: true }).click();
   await page.getByRole('button', { name: /Новости клуба/ }).click();
   await page.getByLabel('Опубликованный материал').selectOption('18');
   const preview = page.getByRole('button', { name: 'Предпросмотр' });
@@ -1259,7 +1281,7 @@ test('music manager opens a revision-bound news preview and returns to the relea
   });
   const launch = new URLSearchParams({ tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
   await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
-  await page.getByRole('button', { name: /Музыка.*Треки и DJ-сеты/ }).click();
+  await openClubMusic(page);
   const entry = page.getByRole('button', { name: 'К предпросмотру новости' });
   await entry.click();
   await expect(page.getByLabel('Тема')).toHaveValue('MUSIC');
@@ -1381,7 +1403,7 @@ test('manager playlists save, reorder, publish and return at 320 px', async ({ p
   });
   const launch = new URLSearchParams({ tgWebAppData: auth, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
   await page.goto('/app?mode=client&screen=management&resource=1#' + launch);
-  await page.getByRole('button', { name: /Музыка.*Треки/ }).click();
+  await openClubMusic(page);
   await page.getByRole('button', { name: 'Подборки клуба' }).click();
   await page.getByRole('button', { name: 'Создать подборку' }).click();
   await page.getByLabel('Название').fill('До рассвета');
@@ -1663,7 +1685,7 @@ test.describe('music upload from the packaged Mini App', () => {
         const entry = new URLSearchParams({ tgWebAppData: credential, tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios' });
         await page.goto(server.origin + '/app?mode=client&screen=management&resource=1#' + entry);
         await telegramTheme(page, theme);
-        await page.getByRole('button', { name: /Музыка.*Треки и DJ-сеты/ }).click();
+        await openClubMusic(page);
         await page.getByRole('button', { name: 'Добавить трек или DJ-сет' }).click();
         const audio = page.getByLabel('Выбрать аудиофайл');
         const cover = page.getByLabel('Добавить обложку');
@@ -1744,7 +1766,7 @@ test.describe('music upload from the packaged Mini App', () => {
           entry.set('tgWebAppData', credential);
           await page.goto(server.origin + '/app?mode=client&screen=management&resource=1#' + entry);
           await telegramTheme(page, theme);
-          await page.getByRole('button', { name: /Музыка.*Треки и DJ-сеты/ }).click();
+          await openClubMusic(page);
           await expect(page.getByText('Черновик', { exact: true })).toBeVisible();
           expect(writes).toEqual(['create']);
           await page.getByRole('button', { name: 'Добавить трек или DJ-сет' }).click();

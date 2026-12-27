@@ -191,6 +191,20 @@ internal class ClubNightDesk(
             put("tableId", row["hall_table_id"])
             put("sessionId", row["session_id"])
             put("bookingId", row["booking_id"])
+            if (action == "seat" && sql.seatingSourcePresent) {
+                val initial =
+                    sql
+                        .row(
+                            "SELECT initial_source_kind,initial_promoter_user_id FROM table_sessions " +
+                                "WHERE club_id=? AND id=?",
+                            clubId,
+                            row.long("session_id"),
+                        )?.initialSource()
+                initial?.let {
+                    put("initialSource", it.view())
+                    put("version", "0")
+                }
+            }
             row["correction_id"]?.let { put("correctionId", it) }
             operation?.let {
                 put("operationId", it["id"])
@@ -297,21 +311,26 @@ internal class ClubNightDesk(
         val mode = body.string("mode")?.takeIf { it in setOf("DEPOSIT", "BILL", "CLUB") } ?: fail("validation_error")
         val guests = body.optionalCount("guests", maxOf(MAX_BOOKING_CAPACITY, table.capacity))
         table.limits.checkStaff(guests, body)
+        val origin = SeatingSources(session, client, clubId).resolve(body, booking)
         val payment = initialPayment(client, state, bookingId, mode, body)
+        val columns = if (origin == null) "" else ",initial_source_kind,initial_promoter_user_id"
+        val values = if (origin == null) "" else ",?,?"
         val id =
-            sql.insert(
+            sql.insertWithArguments(
                 "INSERT INTO table_sessions(club_id,night_start_utc,table_id,status," +
                     "open_marker,opened_at,opened_by,note," +
-                    "staff_booking_id,seating_mode,seated_guests) VALUES (?,?,?,'OPEN',1,?,?,?,?,?,?)",
-                clubId,
-                state.night.legacyStart,
-                table.bookingId,
-                session.now,
-                actor,
-                body.text("note", DESK_NOTE_LENGTH).ifBlank { null },
-                bookingId,
-                mode,
-                guests,
+                    "staff_booking_id,seating_mode,seated_guests$columns) VALUES (?,?,?,'OPEN',1,?,?,?,?,?,?$values)",
+                listOf(
+                    clubId,
+                    state.night.legacyStart,
+                    table.bookingId,
+                    session.now,
+                    actor,
+                    body.text("note", DESK_NOTE_LENGTH).ifBlank { null },
+                    bookingId,
+                    mode,
+                    guests,
+                ) + origin?.let { listOf(it.kind, it.promoter) }.orEmpty(),
             )
         if (bookingId != null) {
             sql.update(
@@ -328,7 +347,11 @@ internal class ClubNightDesk(
             id,
             operation,
             bookingId,
-            auditDetails = buildJsonObject { table.limits.audit(this, guests) },
+            auditDetails =
+                buildJsonObject {
+                    table.limits.audit(this, guests)
+                    origin?.let { put("initialSource", it.view()) }
+                },
         )
     }
 
@@ -440,7 +463,7 @@ internal class ClubNightDesk(
         val PAYMENT_FIELDS = setOf("amountMinor", "method", "cashMinor", "categoryVersion", "extras")
         val SEAT_FIELDS =
             (SESSION_FIELDS - "sessionId") + setOf("bookingId", "mode", "guests", "note", CAPACITY_CONFIRMATION) +
-                PAYMENT_FIELDS
+                PAYMENT_FIELDS + setOf("seatingSource", "expectedBookingUpdatedAt")
     }
 }
 

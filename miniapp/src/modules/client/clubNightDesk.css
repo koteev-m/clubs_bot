@@ -135,7 +135,19 @@
 .client-workspace .po-page-title {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
-.client-workspace .po-main { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+/* Forms and lists scroll in .po-main. Only desks with their own scroll region
+   need a bounded flex column around their controls. */
+.client-workspace:not(.club-ux-shell) .po-main {
+  scroll-padding-block: 12px;
+  padding-block: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px))
+    calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
+}
+.client-workspace .po-main:has(> .night-workspace, > .entrance-workspace) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
 .night-workspace {
   --work-space: 14px;
   display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 0;

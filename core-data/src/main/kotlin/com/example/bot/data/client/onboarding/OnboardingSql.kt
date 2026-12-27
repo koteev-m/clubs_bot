@@ -201,6 +201,13 @@ internal class OnboardingSql(
         ) != null
     }
 
+    val seatingSourcePresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='table_sessions' AND LOWER(COLUMN_NAME)='initial_source_kind'",
+        ) != null
+    }
+
     val bookingCapacityPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +

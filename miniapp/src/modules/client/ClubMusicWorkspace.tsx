@@ -3,7 +3,7 @@ import { ListMusic } from 'lucide-react';
 import { GuestMusicStaff } from '../guest-cabinet/GuestMusicStaff';
 import { ClubNewsComposer, type MusicNewsTarget } from './ClubNewsComposer';
 import { ClubPlaylistEditor, ClubPlaylists } from './ClubPlaylists';
-import { Shell } from './OnboardingShared';
+import { WorkPage } from './WorkPage';
 import '../guest-cabinet/guest-cabinet.css';
 
 export function ClubMusicWorkspace({
@@ -40,7 +40,7 @@ export function ClubMusicWorkspace({
   }
 
   const title = announcing ? 'Новости клуба' : managingPlaylists ? 'Подборки клуба' : 'Музыка';
-  return <Shell title={title} subtitle={name} back={goBack} backDisabled={backDisabled}>
+  return <WorkPage title={title} subtitle={name} back={goBack} backDisabled={backDisabled}>
     <div hidden={announcing || managingPlaylists}>
       {!direct && !editing && canManagePlaylists && <button type="button" className="ob-button" disabled={backDisabled}
         onClick={() => { if (canLeave()) setShowPlaylists(true); }}><ListMusic size={18} />Подборки клуба</button>}
@@ -58,5 +58,5 @@ export function ClubMusicWorkspace({
       ? <ClubPlaylistEditor key={playlist} credential={credential} clubId={clubId} id={playlist}
           canPrepare={canPreparePlaylists} canPublish={canPublishPlaylists} opened={setPlaylist} reportDirty={reportDirty} reportPending={reportPending} />
       : <ClubPlaylists credential={credential} clubId={clubId} canPrepare={canPreparePlaylists} select={setPlaylist} />)}
-  </Shell>;
+  </WorkPage>;
 }

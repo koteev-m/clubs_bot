@@ -1,3 +1,4 @@
+import { wheelTests, reachByWheel } from './workspace-scroll';
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -81,7 +82,8 @@ for (const { width, scheme } of [{ width: 320, scheme: 'dark' }, { width: 390, s
         staffTaskPendingCount: created && !issuer && task.status === 'PENDING' ? 1 : 0,
       } });
       if (path.endsWith('/operations')) return route.fulfill({ json: {
-        clubId: '42', clientId: '7', actorId: '17', permissions, blocked: 'no_current_night',
+        clubId: '42', clientId: '7', actorId: '17', permissions, blocked: 'no_current_night', night:null,
+        categories:{version:'1',primary:{id:'1',name:'Бар'},extras:[]},
         halls: [], recentNights: [], upcomingNights: [], bookings: [],
       } });
       if (path.endsWith('/context')) return route.fulfill({ json: { clients: [] } });
@@ -214,3 +216,30 @@ for (const { width, scheme } of [{ width: 320, scheme: 'dark' }, { width: 390, s
     await expect(page.getByRole('button', { name: 'Поставленные поручения' })).toBeVisible();
   });
 }
+
+wheelTests(() => {
+  test('reaches the last assignment in a long inbox', async ({ page }) => {
+    await page.setViewportSize({ width: 430, height: 650 });
+    const mine = Array.from({ length: 12 }, (_, i) => ({
+      id: String(i + 1), title: 'Проверить стол ' + (i + 1), status: 'PENDING', version: '1',
+      author: 'Управляющий', assignee: 'Менеджер', authorAvailable: true, assigneeAvailable: true,
+      overdue: false, returned: false,
+    }));
+    await page.route('**/api/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/profile')) return route.fulfill({ json: {
+        id: '42', clientId: '7', name: 'Тестовый клуб', timezone: 'Europe/Moscow', businessRole: 'FLOOR_MANAGER',
+        managerProfile: true, permissions: ['client.club.read', 'client.club.tasks.receive'],
+        availableActions: [], staffTaskPendingCount: mine.length,
+      } });
+      if (path === base) return route.fulfill({ json: { mine, issued: [], timezone: 'Europe/Moscow', recipients: [] } });
+      return route.fulfill({ status: 404, json: { code: 'not_found' } });
+    });
+    const data = new URLSearchParams({ user: JSON.stringify({ id: 8812 }), auth_date: '1', hash: 'fixture' });
+    await page.goto('/app?mode=client&screen=club&resource=42#' + new URLSearchParams({
+      tgWebAppData: data.toString(), tgWebAppVersion: '7.10', tgWebAppPlatform: 'ios',
+    }));
+    await page.getByRole('button', { name: /Поручения/ }).first().click();
+    await reachByWheel(page.getByRole('button', { name: /Проверить стол 12/ }));
+  });
+});

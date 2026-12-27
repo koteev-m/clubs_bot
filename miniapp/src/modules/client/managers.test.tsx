@@ -250,3 +250,231 @@ it('confirms only the selected configuration section and shows the package when 
   await screen.findByText('Запись полученного депозита');
   expect((screen.getByLabelText('Роль сотрудника') as HTMLSelectElement).value).toBe('FLOOR_MANAGER');
 });
+
+it.each(['fresh', 'changed-source', 'conflict', 'unknown-changed', 'forbidden'])(
+  'groups distinct manager sources separately from the promoter · %s',
+  async (scenario) => {
+    const roles = ['FLOOR_MANAGER', 'ENTRANCE_MANAGER', 'FINANCE_MANAGER', 'PROMOTER'];
+    const permission = 'client.club.operations.seat';
+    const assignments = roles.map((role, i) => ({
+      ...assignment,
+      id: 'item' + i,
+      role,
+      version: String(1 + i),
+      accessOptions: i < 3 ? [{ permission, enabled: i === 0 }] : undefined,
+      permissions: [i === 3 ? 'client.club.promoter.booking' : permission],
+    }));
+    let changed = false,
+      written = false;
+    const posts: object[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+      if (String(url).endsWith('/staff-tasks'))
+        return Response.json({ recipients: [], mine: [], issued: [] });
+      if (String(url).includes('/promo')) return Response.json({ code: 'not_found' }, { status: 404 });
+      if (changed && scenario === 'forbidden') return Response.json({ code: 'not_found' }, { status: 404 });
+      if (options?.method === 'POST') {
+        posts.push(JSON.parse(String(options.body)));
+        if (scenario === 'conflict') return Response.json({ code: 'version_conflict' }, { status: 409 });
+        written = true;
+        if (scenario === 'unknown-changed') return Response.json({ code: 'unavailable' }, { status: 503 });
+      }
+      return Response.json({
+        ...roster,
+        roles,
+        managerOptions: [permission],
+        version: written ? '8' : '7',
+        assignments: written
+          ? [assignments[3]]
+          : assignments.map((a, i) =>
+              changed && scenario === 'changed-source' && i === 2 ? { ...a, version: '4' } : a,
+            ),
+      });
+    });
+    render(<ClientAccess initialToken={null} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Назначение клуба/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть · Менеджер' }));
+    const button = () =>
+      screen.getByRole('button', { name: 'Отозвать 3 назначения менеджера' }) as HTMLButtonElement;
+    changed = true;
+    fireEvent.click(button());
+    if (scenario === 'forbidden') {
+      await waitFor(() => expect(screen.queryByText('Подтверждение отзыва')).toBeNull());
+      expect(screen.queryByLabelText('Причина отзыва')).toBeNull();
+      expect(posts).toEqual([]);
+      return;
+    }
+    fireEvent.change(screen.getByLabelText('Причина отзыва'), { target: { value: 'Перевод' } });
+    expect(screen.getByText('Сохранится другое назначение')).toBeTruthy();
+    expect(screen.getByText(/Бронирование столов промоутером/)).toBeTruthy();
+    if (scenario === 'changed-source') {
+      await screen.findByText(/Список обновился/);
+      expect(screen.queryByRole('button', { name: 'Проверить отзыв' })).toBeNull();
+      expect(screen.queryByText('Сохранится другое назначение')).toBeNull();
+      expect(posts).toEqual([]);
+      return;
+    }
+    const check = screen.getByRole('button', { name: 'Проверить отзыв' }) as HTMLButtonElement;
+    await waitFor(() => expect(check.disabled).toBe(false));
+    fireEvent.click(check);
+    await waitFor(() => expect(button().disabled).toBe(false));
+    fireEvent.click(button());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      action: 'revoke_assignment',
+      confirmed: true,
+      expectedVersion: '7',
+      assignmentId: 'item0',
+      expectedAssignmentVersion: '1',
+      managerSources: { item0: '1', item1: '2', item2: '3' },
+      reason: 'Перевод',
+    });
+    if (scenario === 'unknown-changed') {
+      fireEvent.click(await screen.findByRole('button', { name: 'Проверить состояние' }));
+      await screen.findByText('Результат отзыва неизвестен');
+      expect(screen.queryByRole('button', { name: 'Повторить ту же операцию' })).toBeNull();
+      expect(screen.queryByText('Отзыв остановлен')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'К списку сотрудников' }));
+      await screen.findByRole('button', { name: /Назначение клуба/ });
+      expect(screen.queryByText('Результат отзыва неизвестен')).toBeNull();
+      expect(posts).toHaveLength(1);
+    } else if (scenario === 'conflict') {
+      await screen.findByText(/Список обновился/);
+      expect(screen.queryByRole('button', { name: /Отозвать 3/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Заново открыть карточку' })).toBeTruthy();
+    } else await waitFor(() => expect(screen.queryByLabelText('Причина отзыва')).toBeNull());
+  },
+);
+
+it('addresses only the employee and current permitted assignment, keeps a draft and returns to that card', async () => {
+  const assignments = ['FLOOR_MANAGER', 'PROMOTER'].map((role, i) => ({
+    ...assignment,
+    id: 'item' + i,
+    role,
+  }));
+  let revoked = false;
+  const writes: object[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+    if (String(url).endsWith('/staff-tasks/42'))
+      return Response.json({ code: 'not_found' }, { status: 404 });
+    if (String(url).endsWith('/staff-tasks')) {
+      if (options?.method === 'POST') {
+        writes.push(JSON.parse(String(options.body)));
+        return Response.json({ id: '42', version: '1' });
+      }
+      return Response.json({
+        mine: [],
+        issued: [],
+        timezone: 'Europe/Moscow',
+        recipients: [
+          { id: '391', role: 'FLOOR_MANAGER', name: 'Тёзка' },
+          ...(!revoked ? [{ id: '391', role: 'PROMOTER', name: 'Тёзка' }] : []),
+          { id: '777', role: 'PROMOTER', name: 'Тёзка' },
+        ],
+      });
+    }
+    return Response.json({ ...roster, roles: ['FLOOR_MANAGER', 'PROMOTER'], assignments });
+  });
+  render(<ClientAccess initialToken={null} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Назначение клуба/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Поставить поручение' }));
+  const field = () => screen.getByRole('combobox', { name: /Назначение сотрудника/ }) as HTMLSelectElement;
+  await screen.findByText('Назначение клуба · Тестовый клуб');
+  await screen.findByRole('combobox');
+  expect([...field().options].map((o) => o.value)).toEqual(['', '391:FLOOR_MANAGER', '391:PROMOTER']);
+  fireEvent.change(field(), { target: { value: '391:PROMOTER' } });
+  fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'Проверка' } });
+  fireEvent.change(screen.getByLabelText('Ожидаемый результат'), { target: { value: 'Готово' } });
+  vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByRole('button', { name: 'К сотруднику' }));
+  revoked = true;
+  act(() => window.dispatchEvent(new Event('client-session-resumed')));
+  await waitFor(() => expect(field().options.length).toBe(2));
+  expect(field().value).toBe('');
+  expect((screen.getByLabelText('Название') as HTMLInputElement).value).toBe('Проверка');
+  expect((screen.getByRole('button', { name: 'Поставить поручение' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  fireEvent.change(field(), { target: { value: '391:FLOOR_MANAGER' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Поставить поручение' }));
+  await waitFor(() =>
+    expect(writes).toEqual([
+      {
+        action: 'create',
+        title: 'Проверка',
+        description: 'Готово',
+        assignee: '391',
+        role: 'FLOOR_MANAGER',
+      },
+    ]),
+  );
+  await screen.findByRole('heading', { name: 'Поручение' });
+  fireEvent.click(screen.getByRole('button', { name: 'К сотруднику' }));
+  await screen.findByRole('region', { name: 'Карточка сотрудника' });
+});
+
+it('retains a draft and retries only the original employee assignment after a lost response', async () => {
+  let roles = ['FLOOR_MANAGER'];
+  const posts: { body: string; key: string | null }[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+    if (String(url).endsWith('/staff-tasks/42'))
+      return Response.json({ code: 'not_found' }, { status: 404 });
+    if (String(url).endsWith('/staff-tasks')) {
+      if (options?.method === 'POST') {
+        posts.push({
+          body: String(options.body),
+          key: new Headers(options.headers).get('Idempotency-Key'),
+        });
+        return posts.length === 1
+          ? Response.json({ code: 'unavailable' }, { status: 503 })
+          : Response.json({ id: '42', version: '1' });
+      }
+      return Response.json({
+        mine: [],
+        issued: [],
+        timezone: 'Europe/Moscow',
+        recipients: roles.map((role) => ({ id: '391', role, name: 'Сотрудник' })),
+      });
+    }
+    return Response.json({
+      ...roster,
+      roles: ['FLOOR_MANAGER', 'PROMOTER'],
+      assignments: ['FLOOR_MANAGER', 'PROMOTER'].map((role) => ({ ...assignment, role, id: role })),
+    });
+  });
+  render(<ClientAccess initialToken={null} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Назначение клуба/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Поставить поручение' }));
+  const refresh = () =>
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('client-session-resumed'));
+    });
+  const role = () => screen.getByRole('combobox') as HTMLSelectElement;
+  fireEvent.change(await screen.findByLabelText('Название'), { target: { value: 'Проверка' } });
+  fireEvent.change(screen.getByLabelText('Ожидаемый результат'), { target: { value: 'Готово' } });
+  roles = [];
+  refresh();
+  await screen.findByText('Нет доступных назначений для этого поручения.');
+  expect((screen.getByLabelText('Название') as HTMLInputElement).value).toBe('Проверка');
+  roles = ['FLOOR_MANAGER'];
+  refresh();
+  await waitFor(() => expect(role().options.length).toBe(2));
+  expect(role().value).toBe('');
+  fireEvent.change(role(), { target: { value: '391:FLOOR_MANAGER' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Поставить поручение' }));
+  const retry = 'Повторить ту же операцию';
+  await screen.findByRole('button', { name: retry });
+  roles = ['PROMOTER'];
+  refresh();
+  await waitFor(() => expect(role().options[1].value).toBe('391:PROMOTER'));
+  expect(screen.queryByRole('button', { name: retry })).toBeNull();
+  expect(posts).toHaveLength(1);
+  roles = ['PROMOTER', 'FLOOR_MANAGER'];
+  fireEvent.click(screen.getByRole('button', { name: 'Проверить состояние' }));
+  fireEvent.click(await screen.findByRole('button', { name: retry }));
+  await screen.findByRole('heading', { name: 'Поручение' });
+  expect(posts).toHaveLength(2);
+  expect(JSON.parse(posts[1].body).role).toBe('FLOOR_MANAGER');
+  expect(posts[1].body).toBe(posts[0].body);
+  expect(Boolean(posts[0].key) && posts[0].key === posts[1].key).toBe(true);
+});

@@ -73,14 +73,20 @@ internal class PromoterOutcomeAnalytics(
                 }
             }
         val rows = if (startedOnly) scheduled.filter { it.instant("start_at") <= now } else scheduled
-        val valid = rows.mapNotNull(::verified)
+        val valid =
+            rows
+                .mapNotNull(::verified)
+                .groupBy { it.legacyStart }
+                .values
+                .mapNotNull { it.singleOrNull() }
+        val partial = valid.size != rows.size
         val measured = PromoterOutcomeQueries(sql, club, promoter, access).measure(valid)
         return buildJsonObject {
             put("timezone", zone.id)
             put("from", dates?.from?.toString())
             put("to", dates?.to?.toString())
-            put("partial", valid.size != rows.size)
-            put("totals", measured.values.reduceOrNull(PromoterOutcome::plus)?.view(access) ?: JsonNull)
+            put("partial", partial)
+            put("totals", measured.values.reduceOrNull(PromoterOutcome::plus)?.view(access, partial) ?: JsonNull)
             put("nights", JsonArray(rows.map { nightView(it, measured[it.long("id")], access) }))
         }
     }
@@ -95,12 +101,11 @@ internal class PromoterOutcomeAnalytics(
                 now,
             ).singleOrNull()
 
-    private fun verified(row: DbRow): Long? =
+    private fun verified(row: DbRow): LockedCanonicalNight? =
         row["event_id"]
             ?.toLong()
             ?.let { sql.verifiedLinkedCanonicalNight(club, it, zone.id) }
             ?.takeIf { it.id == row.long("id") }
-            ?.id
 
     private fun nightView(
         row: DbRow,
@@ -140,6 +145,7 @@ private data class PromoterOutcome(
     val manualArrivals: Long = 0,
     val electronicArrivals: Long = 0,
     val bookings: Map<String, Long> = emptyMap(),
+    val credit: SeatingCredit? = null,
 ) {
     operator fun plus(other: PromoterOutcome): PromoterOutcome =
         PromoterOutcome(
@@ -149,9 +155,13 @@ private data class PromoterOutcome(
             manualArrivals + other.manualArrivals,
             electronicArrivals + other.electronicArrivals,
             bookingStatuses.associateWith { bookings.getOrDefault(it, 0) + other.bookings.getOrDefault(it, 0) },
+            if (credit != null && other.credit != null) credit + other.credit else null,
         )
 
-    fun view(access: PromoterOutcomeAccess): JsonObject =
+    fun view(
+        access: PromoterOutcomeAccess,
+        missingNights: Boolean = false,
+    ): JsonObject =
         buildJsonObject {
             if (access.lists) {
                 put("manual", manual)
@@ -159,6 +169,7 @@ private data class PromoterOutcome(
             }
             put("personal", personal)
             put("arrivals", manualArrivals + electronicArrivals)
+            put("creditedSeatings", credit?.view(missingNights) ?: JsonNull)
             if (access.bookings) {
                 put(
                     "bookings",
@@ -178,8 +189,10 @@ private class PromoterOutcomeQueries(
     private val promoter: Long,
     private val access: PromoterOutcomeAccess,
 ) {
-    fun measure(nights: List<Long>): Map<Long, PromoterOutcome> {
-        if (nights.isEmpty()) return emptyMap()
+    fun measure(verified: List<LockedCanonicalNight>): Map<Long, PromoterOutcome> {
+        if (verified.isEmpty()) return emptyMap()
+        val nights = verified.map { it.id }
+        val credits = sql.seatingCredits(club, promoter, verified)
         val manual = if (access.lists) manual(nights) else emptyMap()
         val electronic = electronic(nights)
         val bookings = if (access.bookings) bookings(nights) else emptyMap()
@@ -193,6 +206,7 @@ private class PromoterOutcomeQueries(
                 manualArrivals = entries?.long("arrivals") ?: 0,
                 electronicArrivals = invitations?.long("arrivals") ?: 0,
                 bookings = bookings[id].orEmpty(),
+                credit = credits[id],
             )
         }
     }

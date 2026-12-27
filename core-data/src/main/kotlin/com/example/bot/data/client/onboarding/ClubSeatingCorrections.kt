@@ -18,13 +18,16 @@ internal class ClubSeatingCorrections(
     private val sql get() = session.sql
     private val club get() = state.clubId
 
+    private val sourceColumns get() =
+        if (sql.seatingSourcePresent) ",s.initial_source_kind,s.initial_promoter_user_id" else ""
+
     private fun seats(): List<DbRow> =
         sql.rows(
             """
             SELECT s.id,s.status,s.opened_at,s.staff_booking_id,s.seated_guests,s.note,t.capacity${sql.capacityColumns(
                 "t",
             )},
-                   t.table_number,r.hall_table_id
+                   t.table_number,r.hall_table_id$sourceColumns
             FROM client_table_operation_receipts r
             JOIN table_sessions s ON s.id=r.session_id AND s.club_id=r.club_id
             JOIN tables t ON t.id=s.table_id AND t.club_id=s.club_id
@@ -60,7 +63,7 @@ internal class ClubSeatingCorrections(
         return JsonArray(
             seats().map { seat ->
                 val id = seat.long("id")
-                val edits = edits(id)
+                val edits = effectiveEdits(seat)
                 val metadata = edits.lastOrNull { it["operation_id"] == null }
                 buildJsonObject {
                     put("id", seat["id"])
@@ -73,6 +76,7 @@ internal class ClubSeatingCorrections(
                     put("staffCapacity", limits.staff)
                     put("bookingId", seat["staff_booking_id"])
                     put("version", metadata?.get("id") ?: "0")
+                    seat.initialSource()?.let { put("initialSource", it.view()) }
                     put("details", metadata?.snapshot("new_value") ?: original(seat))
                     put("canEdit", canEdit)
                     put("canCorrectMoney", canCorrectMoney && (shift == "DRAFT" || closedAccess))
@@ -99,6 +103,19 @@ internal class ClubSeatingCorrections(
                 }
             },
         )
+
+    private fun effectiveEdits(seat: DbRow): List<DbRow> {
+        var previous = original(seat)
+        return edits(seat.long("id")).map { edit ->
+            if (edit["operation_id"] != null) return@map edit
+            val before = edit.snapshot("previous_value")
+            val after = edit.snapshot("new_value")
+            val effective = previous.nextSeatingDetails(before, after) ?: fail("version_conflict")
+            val result = edit + mapOf("previous_value" to previous.toString(), "new_value" to effective.toString())
+            previous = effective
+            result
+        }
+    }
 
     private fun edits(id: Long): List<DbRow> =
         sql.rows("SELECT * FROM client_seating_corrections WHERE session_id=? ORDER BY id", id)
@@ -225,14 +242,17 @@ internal class ClubSeatingCorrections(
         body: JsonObject,
     ): Edit {
         val fields = setOf("guests", "note", "promoterId")
-        body.only(COMMON_FIELDS + fields + CAPACITY_CONFIRMATION)
+        body.only(COMMON_FIELDS + fields + CAPACITY_CONFIRMATION + "sourceAction")
+        val explicit = "sourceAction" in body
+        if (explicit && (body.string("sourceAction") != "CHOOSE" || !sql.seatingSourcePresent)) fail("validation_error")
         if (!body.keys.containsAll(fields)) fail("validation_error")
-        val last = edits(seat.long("id")).lastOrNull { it["operation_id"] == null }
+        val last = effectiveEdits(seat).lastOrNull { it["operation_id"] == null }
         body.requireVersion(last?.get("id"))
         val previous = last?.snapshot("new_value") ?: original(seat)
         val promoter = body.string("promoterId")?.let { body.id("promoterId") }
+        val replacing = explicit || promoter?.toString() != previous.string("promoterId")
         if (promoter != null &&
-            promoter.toString() != previous.string("promoterId") &&
+            replacing &&
             session.bookingPromoters(client, club).none { it.long("id") == promoter }
         ) {
             fail("not_found")
@@ -246,7 +266,7 @@ internal class ClubSeatingCorrections(
                 put("guests", guests)
                 put("note", body.text("note", DESK_NOTE_LENGTH).ifBlank { null })
                 put("promoterId", promoter?.toString())
-            }
+            }.withSource(previous, explicit)
         if (updated == previous) fail("validation_error")
         return Edit(
             previous,
@@ -307,7 +327,7 @@ internal class ClubSeatingCorrections(
         buildJsonObject {
             put("guests", seat["seated_guests"]?.toInt())
             put("note", seat["note"])
-            put("promoterId", null as String?)
+            putSeatingSource(seat.initialSource())
         }
 
     private fun JsonObject.requireVersion(current: String?) {

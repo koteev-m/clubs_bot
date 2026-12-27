@@ -218,17 +218,15 @@ private class ClubReportCsv(
             meta("Промоутер ID", subject)
             meta("Период промоутера от", outcomes.value("from"))
             meta("Период промоутера до", outcomes.value("to"))
-            val status =
-                coverageStatus(
-                    outcomes.objects("nights").any { night -> night.value("preliminary") == "true" },
-                    outcomes.value("partial") == "true",
-                )
-            promoterMetrics(Context("Итог промоутера", subject, status = status), outcomes.obj("totals"))
+            val preliminary = outcomes.objects("nights").any { night -> night.value("preliminary") == "true" }
+            val status = coverageStatus(preliminary, outcomes.value("partial") == "true")
+            promoterMetrics(Context("Итог промоутера", subject, status = status), outcomes.obj("totals"), preliminary)
             outcomes.objects("nights").forEach { night ->
                 val metrics = night.obj("metrics")
                 promoterMetrics(
                     Context("Ночь промоутера", subject, night.value("date"), nightStatus(night, metrics)),
                     metrics,
+                    night.value("preliminary") == "true",
                 )
             }
         }
@@ -283,9 +281,18 @@ private class ClubReportCsv(
     private fun promoterMetrics(
         context: Context,
         metrics: JsonObject?,
+        preliminary: Boolean,
     ) {
         fields(context, metrics, PROMOTER)
         fields(context, metrics?.obj("bookings"), BOOKING_STATUSES)
+        val credit = metrics?.obj("creditedSeatings")
+        val status =
+            if (credit == null) {
+                if (preliminary) "Предварительно, данные недоступны" else "Недоступно"
+            } else {
+                coverageStatus(preliminary, credit.value("partial") == "true")
+            }
+        fields(context.copy(status = status), credit, mapOf("count" to "Зачтённые посадки"))
     }
 
     private fun meta(
@@ -471,7 +478,7 @@ private val BOOKING_STATUSES =
     mapOf(
         "BOOKED" to "Брони промоутера",
         "CONFIRMED" to "Подтверждённые брони промоутера",
-        "SEATED" to "Посадки по броням промоутера",
+        "SEATED" to "Брони с посадкой",
         "CANCELLED" to "Отмены броней промоутера",
         "NO_SHOW" to "Неявки по броням промоутера",
     )

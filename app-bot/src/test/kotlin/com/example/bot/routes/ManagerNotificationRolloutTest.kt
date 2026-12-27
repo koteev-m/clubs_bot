@@ -118,6 +118,7 @@ internal open class ManagerNotificationRolloutTest : GuestClubNewsFixture() {
             assertEquals(source.scalar("SELECT id FROM staff_notices"), boundary)
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "123"))
             assertEquals(1, migrateBookingRulesFixture(source, dialect, "124"))
+            assertEquals(1, migrateBookingRulesFixture(source, dialect, "125"))
             assertEquals(0, migrateBookingRulesFixture(source, dialect))
             val sent = mutableListOf<String>()
             val worker = worker(StaffNoticeQueue(source, setOf(fixture.club.toLong()), clock), clock, sent)

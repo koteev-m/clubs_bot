@@ -8,6 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import ClubManagement from './ClubManagement';
 import ClubNightDesk from './ClubNightDesk';
 import type { Command, Desk, Table } from './clubNightDesk.types';
 import { permissions } from './clubNightDesk.types';
@@ -279,7 +280,7 @@ it('offers an independent card top-up with all money in the main category', asyn
     await screen.findByRole('button', { name: 'Внести доплату · Стол 1' }),
   );
   const form = screen.getByRole('form', { name: 'Доплата по посадке' });
-  expect(within(form).getByText(/800,00 · Наличные/)).toBeTruthy();
+  expect(within(form).getByText(/800,00 ₽ · Наличные/)).toBeTruthy();
   const cash = within(form).getByRole('radio', {
     name: 'Наличные',
   }) as HTMLInputElement;
@@ -343,7 +344,7 @@ it('seats a prepaid guest as hall staff without amounts or payment controls', as
   fireEvent.click(screen.getByRole('button', { name: /Тестовый гость/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Посадить по брони' }));
   const form = screen.getByRole('form', { name: 'Посадка гостей' });
-  expect(within(form).getByText('Депозит уже внесён')).toBeTruthy();
+  expect(within(form).getByText('Платёж по брони зарегистрирован. При посадке деньги повторно не записываются.')).toBeTruthy();
   expect(form.textContent).not.toMatch(/₽|доплату|Фактически получено/);
   fireEvent.click(within(form).getByRole('button', { name: 'Посадить гостей' }));
   await screen.findByText('Стол 1 · гости посажены');
@@ -390,7 +391,7 @@ it('seats an existing booking using a recorded deposit without duplicating money
   expect(within(extra).getByText('Минимум за стол')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Посадить по брони' }));
   const form = screen.getByRole('form', { name: 'Посадка гостей' });
-  expect(within(form).getByText(/Депозит уже записан/)).toBeTruthy();
+  expect(within(form).getByText(/Платёж по брони зарегистрирован/)).toBeTruthy();
   expect(within(form).queryByLabelText('Фактически получено')).toBeNull();
   fireEvent.click(
     within(form).getByRole('button', { name: 'Посадить гостей' }),
@@ -730,7 +731,7 @@ it('asks for newly received money when a linked legacy deposit has a zero balanc
   useServer(() => current, writes);
   mount();
   const form = await openSeat();
-  expect(within(form).queryByText(/Депозит уже записан/)).toBeNull();
+  expect(within(form).queryByText(/Платёж по брони зарегистрирован/)).toBeNull();
   amount(form, '200');
   fireEvent.click(within(form).getByRole('radio', { name: 'Карта' }));
   submitDeposit(form);
@@ -812,4 +813,374 @@ it('shows the relevant setup action and hides unavailable shift metrics', async 
   desk.rerender(<ClubNightDesk profile={profile} credential="synthetic" openLayout={openLayout} />);
   fireEvent.click(screen.getByRole('button', { name: 'Открыть залы и столы' }));
   expect(openLayout).toHaveBeenCalledTimes(1);
+});
+
+const managerDesk = () =>
+  render(
+    <ClubNightDesk
+      credential="synthetic"
+      profile={{ ...profile, businessRole: 'CLUB_MANAGER' }}
+      openManagement={vi.fn()}
+    />,
+  );
+it('shows all attention cases including the sixth booking, without treating an unmarked arrival or a QR error as denial', async () => {
+  const current = view();
+  current.bookings = Array.from({ length: 7 }, (_, i) => ({
+    id: String(i),
+    guests: null,
+    tableId: String(i),
+    guestName: 'Гость ' + i,
+    status: i === 6 ? 'NO_SHOW' : 'BOOKED',
+    entryStatus: i === 5 ? 'DENIED' : i === 2 ? 'QR_ERROR' : null,
+    updatedAt: '2026-11-27T18:20:30Z',
+    waitUntil: i === 0 || i === 6 ? '2020-01-01T14:00:00Z' : null,
+  }));
+  useServer(() => current, vi.fn());
+  managerDesk();
+  const attention = await screen.findByRole('button', { name: 'Требуют внимания · 2' });
+  expect(attention.textContent).toContain('Гость 5 · вход запрещён');
+  expect(screen.queryByRole('button', { name: /Гость 5/ })).toBeNull();
+  fireEvent.click(attention);
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  expect(screen.getByText(/Срок ожидания истёк/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Гость 5/ }));
+  expect(screen.getByText(/Вход запрещён/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Посадить по брони' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+  fireEvent.click(screen.getByRole('button', { name: /Все брони/ }));
+  fireEvent.change(screen.getByLabelText('Статус'), { target: { value: 'NO_SHOW' } });
+  fireEvent.click(screen.getByRole('button', { name: /Гость 6/ }));
+  expect(screen.getByText(/Неявка по данным клуба/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Отметить приход' })).toBeNull();
+});
+it('separates reserved and free tables, accepts a partial payment as recorded and never sends money again', async () => {
+  const current = view();
+  current.halls[0].tables.push({
+    ...free,
+    id: '2',
+    number: 2,
+    label: 'Стол 2',
+    status: 'reserved',
+    bookingId: 'b',
+    payments: [{ operationId: '1', amountMinor: '15000', method: 'CARD' }],
+  });
+  current.bookings = [
+    {
+      id: 'b',
+      guests: 2,
+      tableId: '2',
+      guestName: 'Анна',
+      status: 'BOOKED',
+      bookingDepositMinor: '90000',
+      waitUntil: '2020-01-01T14:00:00Z',
+      updatedAt: '2026-11-27T18:20:30Z',
+    },
+  ];
+  const writes = vi.fn((command: Command) => response(receipt(command)));
+  useServer(() => current, writes);
+  managerDesk();
+  fireEvent.click(await screen.findByRole('button', { name: 'Действия' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Посадить гостей' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Без брони · 1' }));
+  expect(screen.getByRole('button', { name: 'Стол 1' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Анна/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'По брони · 1' }));
+  fireEvent.click(screen.getByRole('button', { name: /Анна/ }));
+  expect(screen.getByText(/Платёж по брони зарегистрирован/)).toBeTruthy();
+  expect(screen.queryByLabelText(/Фактически получено/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Посадить гостей' }));
+  await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+  expect(writes.mock.calls[0][0]).toEqual({
+    action: 'seat',
+    nightId: '7',
+    tableId: '2',
+    expectedLastSessionId: null,
+    mode: 'DEPOSIT',
+    bookingId: 'b',
+  });
+});
+it('keeps independent task and guest-list links on a temporary desk failure', async () => {
+  useServer(() => Promise.resolve(response({ code: 'server_error' }, 503)), vi.fn());
+  const tasks = vi.fn(),
+    lists = vi.fn();
+  render(
+    <ClubNightDesk
+      credential="synthetic"
+      profile={{ ...profile, businessRole: 'CLUB_MANAGER' }}
+      managerShortcuts={{ tasks, lists }}
+    />,
+  );
+  await screen.findByText('Данные ночи недоступны', {}, { timeout: 4500 });
+  fireEvent.click(screen.getByRole('button', { name: 'Поручения' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Списки гостей' }));
+  expect(tasks).toHaveBeenCalledOnce();
+  expect(lists).toHaveBeenCalledWith(undefined);
+  expect(screen.queryByRole('button', { name: 'Посадить гостей' })).toBeNull();
+});
+
+it('opens a direct link to a closed night in Finance and distinguishes a confirmed zero from missing money data', async () => {
+  const href = window.location.href;
+  try {
+    window.history.replaceState({}, '', '/app?mode=client&screen=club&resource=42&night=7');
+    const current = view();
+    current.historical = true;
+    current.tableMoney = [];
+    current.permissions = [permissions.read, permissions.payments];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      expect(String(url)).toBe('/api/client/clubs/42/operations/nights/7');
+      return response(current);
+    });
+    managerDesk();
+    const receipts = await screen.findByRole('region', { name: 'Поступления по столам' });
+    expect(within(receipts).getByText('Операций за эту ночь нет.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Финансы' }).getAttribute('aria-current')).toBe('page');
+    delete current.tableMoney;
+    fireEvent(window, new Event('focus'));
+    await screen.findByText('Данные о поступлениях за эту ночь недоступны.');
+    expect(screen.queryByText('Операций за эту ночь нет.')).toBeNull();
+  } finally {
+    window.history.replaceState({}, '', href);
+  }
+});
+
+it('cannot regain the Finance tab from an old club workspace after revocation', () => {
+  render(
+    <ClubManagement
+      profile={{ ...profile, businessRole: 'CLUB_MANAGER', permissions: [permissions.read] }}
+      back={vi.fn()}
+      busy={false}
+      open={vi.fn()}
+      selectTab={vi.fn()}
+      workspace={{
+        tab: 'shift',
+        night: '',
+        nights: {},
+        search: '',
+        filter: '',
+        tableMap: false,
+        finance: true,
+      }}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Брони' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Финансы' })).toBeNull();
+});
+
+it('keeps manager controls in the shift menu and restores the selected set of halls on return', async () => {
+  const current = view();
+  const statuses = ['free', 'reserved', 'seated', 'holding', 'stopped', 'unavailable'] as const;
+  current.halls = statuses.map((status, i) => ({
+    id: String(i + 1),
+    name: 'Зал ' + (i + 1),
+    tables: [{ ...free, id: String(i + 1), label: 'Стол ' + (i + 1), status }],
+  }));
+  useServer(() => current, vi.fn());
+  managerDesk();
+  const actions = await screen.findByRole('button', { name: 'Действия' });
+  expect(screen.queryByRole('button', { name: 'Новая бронь' })).toBeNull();
+  fireEvent.click(actions);
+  expect(screen.getByRole('button', { name: 'Новая бронь' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Посадить гостей' })).toBeTruthy();
+  fireEvent.click(actions);
+  for (const name of ['Свободно', 'В брони', 'Занято', 'Оформление', 'Стоп продаж', 'Недоступно']) {
+    expect(screen.getByRole('button', { name: name + ' · все залы · 1' })).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Следующие залы' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Зал 6 · Недоступно · 1' }));
+  expect(screen.getByRole('button', { name: 'Стол 6' })).toBeTruthy();
+  expect((screen.getByLabelText('Зал') as HTMLSelectElement).value).toBe('6');
+  expect((screen.getByLabelText('Другие статусы столов') as HTMLSelectElement).value).toBe('unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Смена' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Зал 6 · Занято · 0' }));
+  expect(screen.getByText('Подходящих столов нет.')).toBeTruthy();
+});
+
+it.each([0, 1, 2, 5, 11, 21])('keeps all %i warnings reachable with at most two previews', async (n) => {
+  const current = view();
+  current.bookings = Array.from({ length: n }, (_, i) => ({
+    id: String(i),
+    tableId: null,
+    guests: null,
+    guestName: 'Гость ' + i,
+    status: 'BOOKED',
+    entryStatus: 'DENIED',
+    updatedAt: '2026-11-27T18:20:30Z',
+  }));
+  current.permissions = [permissions.read];
+  useServer(() => current, vi.fn());
+  managerDesk();
+  await screen.findByRole('table');
+  expect(screen.queryByRole('button', { name: 'Действия' })).toBeNull();
+  const button = screen.queryByRole('button', { name: 'Требуют внимания · ' + n });
+  if (!n) {
+    expect(button).toBeNull();
+    return;
+  }
+  expect(button?.querySelectorAll('small')).toHaveLength(Math.min(n, 2));
+  const phrase = [1, 21].includes(n) ? 'бронь требует' : n === 2 ? 'брони требуют' : 'броней требуют';
+  expect(button?.textContent).toContain(n + ' ' + phrase + ' внимания');
+  fireEvent.click(button!);
+  expect(screen.getAllByRole('listitem')).toHaveLength(n);
+});
+
+it('keeps capacity, local arrival date, planned guests and arrival independent of money access', async () => {
+  const current = view();
+  current.permissions = [permissions.read, permissions.seat];
+  current.halls[0].tables[0] = { ...free, capacity: 4, recommendedCapacity: 3, staffCapacity: 6 };
+  current.halls[0].tables.push({
+    ...free,
+    id: '2',
+    label: 'Стол 2',
+    number: 2,
+    status: 'reserved',
+    bookingId: 'b',
+    hasRecordedPayment: true,
+  });
+  current.bookings = [
+    {
+      id: 'b',
+      guests: 3,
+      tableId: '2',
+      guestName: 'Роман',
+      status: 'BOOKED',
+      arrivalBy: '2026-11-27T22:10:00Z',
+      entryStatus: 'LATE',
+      updatedAt: '2026-11-27T18:20:30Z',
+    },
+  ];
+  useServer(() => current, vi.fn());
+  managerDesk();
+  fireEvent.click(await screen.findByRole('button', { name: 'Действия' }));
+  expect(screen.queryByRole('button', { name: 'Новая бронь' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Посадить гостей' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Без брони · 1' }));
+  const seat = screen.getByRole('button', { name: 'Стол 1' });
+  expect(seat.textContent).toContain('До 4 чел.');
+  fireEvent.click(seat);
+  expect(screen.getByText('до 6')).toBeTruthy();
+  expect(screen.getByText('до 4')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Закрыть форму' }));
+  fireEvent.click(screen.getByRole('button', { name: 'По брони · 1' }));
+  fireEvent.click(screen.getByRole('button', { name: /Роман/ }));
+  const form = screen.getByRole('form', { name: 'Посадка гостей' });
+  expect(form.textContent).toContain('28.11.2026 · 01:10');
+  expect(form.textContent).toContain('3 чел.');
+  expect(form.textContent).toContain('Вход зарегистрирован с опозданием');
+  expect(form.textContent).toContain('Платёж по брони зарегистрирован');
+  expect(form.textContent).not.toMatch(/₽|Фактически получено|Чей стол/);
+});
+
+it.each(['AUTO', 'CLUB', 'PROMOTER'] as const)('keeps the selected seating origin %s separate from prepayment and arrival', async kind=>{
+  const current=view();
+  current.permissions=[permissions.read,permissions.seat];
+  current.seatingSourceSupported=true;
+  current.promoters=[{id:'314',name:'Анна Орлова',username:'anna_north'},{id:'319',name:'Анна Орлова',username:'anna_south'}];
+  current.halls[0].tables[0]={...free,status:'reserved',bookingId:'book',hasRecordedPayment:true};
+  current.bookings=[{id:'book',tableId:'1',guestName:'Антон',guests:4,status:'BOOKED',source:'PROMOTER',
+    promoterId:'314',autoSourceAvailable:true,updatedAt:'2026-11-27T18:20:30Z'}];
+  const writes=vi.fn((body:Command)=>response({...receipt(body),initialSource:{kind,promoterId:kind==='AUTO'?'314':kind==='CLUB'?null:'319'}}));
+  useServer(()=>current,writes);
+  render(<ClubNightDesk credential="synthetic" entryTab="tables" profile={{...profile,businessRole:'FLOOR_MANAGER'}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Стол 1'}));
+  fireEvent.click(screen.getByRole('button',{name:'Посадить · Стол 1'}));
+  const dialog=document.querySelector('dialog')!;
+  dialog.showModal=()=>dialog.setAttribute('open','');
+  dialog.close=()=>dialog.removeAttribute('open');
+  fireEvent.click(screen.getByRole('button',{name:/Чей стол.*314/}));
+  fireEvent.change(within(dialog).getByRole('searchbox'),{target:{value:'@anna_south'}});
+  expect(within(dialog).queryByText(/№314/)).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button',{name:kind==='AUTO'?/Вернуться без выбора/:kind==='CLUB'?/^Клуб/:/319/}));
+  const form=screen.getByRole('form',{name:'Посадка гостей'});
+  expect(form.textContent).not.toMatch(/₽|Фактически получено/);
+  fireEvent.click(within(form).getByRole('button',{name:'Посадить гостей'}));
+  await screen.findByText('Стол 1 · гости посажены');
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(writes).toHaveBeenCalledWith({action:'seat',nightId:'7',tableId:'1',bookingId:'book',expectedLastSessionId:null,mode:'DEPOSIT',
+    seatingSource:kind==='PROMOTER'?{kind,promoterId:'319'}:{kind},expectedBookingUpdatedAt:current.bookings[0].updatedAt},expect.any(String));
+});
+
+it.each([false, true])('reopens the exact seating after correction and reuse, source support %s', async (supported) => {
+  const current = view();
+  current.seatingSourceSupported = supported;
+  current.canEditSeatings = true;
+  current.promoters = [{ id: '319', name: 'Лев Петров' }];
+  const writes = vi.fn<[Command, string], Response>();
+  writes.mockImplementationOnce(() => { throw new Error('offline'); });
+  writes.mockImplementation((body) => response({
+    ...receipt(body), initialSource: supported ? { kind: 'AUTO', promoterId: null } : undefined,
+  }));
+  useServer(() => current, writes);
+  mount();
+  const form = await openSeat();
+  amount(form, '25');
+  fireEvent.click(within(form).getByRole('radio', { name: 'Карта' }));
+  submitDeposit(form);
+  const retry = await screen.findByRole('button', { name: 'Проверить исходную запись' });
+  current.halls[0].tables[0] = { ...free, status: 'seated', sessionId: '58', lastSessionId: '58' };
+  current.seatings = [{
+    id: '57', status: 'CLOSED', openedAt: new Date().toISOString(), tableId: '1', tableNumber: 1,
+    capacity: 6, bookingId: null, version: '1', canEdit: true, canCorrectMoney: false, corrections: [],
+    details: { guests: null, note: null, promoterId: '319', sourceKind: 'PROMOTER' },
+  }];
+  fireEvent.click(retry);
+  await screen.findByText(supported ? /Посадка №57 · при создании клуб/ : /Посадка №57 · первоначальный источник неизвестен/);
+  const history = await screen.findByRole('region', { name: 'История посадок' });
+  await within(history).findByText(/Чей стол · Лев Петров · №319/);
+  expect(history.textContent).toContain('Завершена');
+  expect(writes.mock.calls[1]).toEqual(writes.mock.calls[0]);
+});
+
+it.each([401, 403, 404])('requires reconciliation after retry denial %s with no browser storage', async (status) => {
+  const current = view();
+  current.actorId = '992';
+  const writes = vi.fn<[Command, string], Response>();
+  writes.mockImplementationOnce(() => { throw new Error('lost'); });
+  writes.mockImplementationOnce(() => response({ code: status === 401 ? 'unauthorized' : 'not_found' }, status));
+  useServer(() => current, writes);
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage off'); });
+  const instance = mount();
+  const form = await openSeat();
+  amount(form, '15');
+  fireEvent.click(within(form).getByRole('radio', { name: 'Карта' }));
+  submitDeposit(form);
+  fireEvent.click(await screen.findByRole('button', { name: 'Проверить исходную запись' }));
+  await screen.findByRole('button', { name: 'Результат проверен' });
+  instance.unmount();
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Результат проверен' }));
+  expect(writes.mock.calls[1]).toEqual(writes.mock.calls[0]);
+  expect(writes).toHaveBeenCalledTimes(2);
+  storage.mockRestore();
+});
+
+it.each([true, false])('distinguishes the original and new seat after a transfer, walk-in %s', async (walkIn) => {
+  const current=view();
+  const source={...free,id:'5',number:5,label:'Стол 5'};
+  const destination={...free,id:'16',number:16,label:'Стол 16'};
+  current.halls[0].tables=[{...source,status:'reserved',bookingId:'eva'},destination];
+  current.bookings=[{id:'eva',guestName:'Ева Лесная',tableId:'5',status:'CONFIRMED',
+    guests:5,bookingDepositMinor:'1200000',updatedAt:'2026-11-27T19:00:00Z'}];
+  const writes=vi.fn((body:Command)=>{
+    if(body.action==='move_booking'){
+      current.bookings[0].tableId='16';
+      current.halls[0].tables=[source,{...destination,status:'reserved',bookingId:'eva'}];
+    }
+    return response(receipt(body));
+  });
+  useServer(()=>current,writes);
+  mount();
+  fireEvent.click(await screen.findByRole('button',{name:/Ева Лесная/}));
+  fireEvent.click(screen.getByRole('button',{name:'Перенести бронь'}));
+  const move=within(screen.getByRole('form',{name:'Перенести бронь'}));
+  fireEvent.change(move.getByLabelText('Новый стол'),{target:{value:'16'}});
+  fireEvent.click(move.getByRole('button',{name:'Перенести бронь'}));
+  expect(await screen.findByText('Стол №5 → №16 · бронь перенесена')).toBeTruthy();
+  expect(writes.mock.calls[0][0]).toMatchObject({action:'move_booking',bookingId:'eva',tableId:'5',destinationTableId:'16'});
+  const other=await screen.findByRole('button',{name:'Посадить других гостей · №5'});
+  const booked=await screen.findByRole('button',{name:'Посадить по брони · №16'});
+  fireEvent.click(walkIn?other:booked);
+  const seating=within(screen.getByRole('form',{name:'Посадка гостей'}));
+  expect(seating.getByText(walkIn?/Стол 5/:/Стол 16/)).toBeTruthy();
+  expect(seating.getByText(walkIn?'Без брони':'По брони · Ева Лесная')).toBeTruthy();
+  expect(writes).toHaveBeenCalledTimes(1);
 });

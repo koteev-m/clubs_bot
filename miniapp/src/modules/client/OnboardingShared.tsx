@@ -45,24 +45,42 @@ export function Shell({
   }, [title, subtitle, compact]);
   useEffect(() => {
     const surface = heading.current?.closest<HTMLElement>('.platform-owner');
+    let frame = 0;
+    let previousHeight = 0;
     const resize = () => {
       const telegramHeight = webApp.viewportHeight || window.innerHeight;
-      const height = compact
+      const platform = owner ? surface?.closest<HTMLElement>('.platform-owner-frame') : null;
+      const height = compact || platform
         ? Math.min(telegramHeight, window.visualViewport?.height || telegramHeight)
         : webApp.viewportHeight || window.visualViewport?.height || window.innerHeight;
-      if (height > 0)
-        surface?.style.setProperty('--po-viewport-height', `${height}px`);
+      if (height <= 0 || !surface) return;
+      surface.style.setProperty('--po-viewport-height', `${height}px`);
+      platform?.style.setProperty('--owner-frame-height', `${height}px`);
+      // The keyboard can shrink the viewport after the browser has focused the
+      // field. Finance and the night desk handle their own focus and scrolling.
+      if ((compact || platform) && height < previousHeight) {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          const field = document.activeElement;
+          if (field instanceof HTMLElement && surface.contains(field) &&
+              field.matches('input, textarea, select') && (platform || field.closest('.pc-frame, .task-workspace, .work-page'))) {
+            field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        });
+      }
+      previousHeight = height;
     };
     resize();
     webApp.onEvent?.('viewportChanged', resize);
     window.addEventListener('resize', resize);
     window.visualViewport?.addEventListener('resize', resize);
     return () => {
+      cancelAnimationFrame(frame);
       webApp.offEvent?.('viewportChanged', resize);
       window.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('resize', resize);
     };
-  }, [webApp, compact]);
+  }, [webApp, compact, owner]);
   const latestBack = useRef(back);
   useLayoutEffect(() => {
     latestBack.current = backDisabled ? undefined : back;

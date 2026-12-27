@@ -16,7 +16,7 @@ export default function ClubShowcasePreview({ access, snapshot, draft, assets, b
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
-  const [width, setWidth] = useState<320 | 390>(320);
+  const [width, setWidth] = useState<320 | 390 | 430>(320);
   const [full, setFull] = useState(false);
   const night = snapshot.night;
   const nightTitle = draft.title?.trim() || night?.title || '';
@@ -35,13 +35,14 @@ export default function ClubShowcasePreview({ access, snapshot, draft, assets, b
   useEffect(() => { dialog.current?.showModal(); }, []);
   return <dialog ref={dialog} className="cse-dialog" aria-label="Предпросмотр гостевой витрины" onClose={close}>
     <div className="cse-dialog-bar">
-      <strong>Предпросмотр витрины</strong>
+      <strong>Предпросмотр черновика</strong>
       <button type="button" className="cse-icon" onClick={() => dialog.current?.close()} aria-label="Закрыть предпросмотр"><X /></button>
     </div>
     <div className="cse-dialog-tools">
       <div role="group" aria-label="Ширина предпросмотра">
         <button type="button" aria-pressed={width === 320} onClick={() => setWidth(320)}>320 px</button>
         <button type="button" aria-pressed={width === 390} onClick={() => setWidth(390)}>390 px</button>
+        <button type="button" aria-pressed={width === 430} onClick={() => setWidth(430)}>430 px</button>
       </div>
       <div role="group" aria-label="Тема предпросмотра">
         <button type="button" aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>Светлая</button>

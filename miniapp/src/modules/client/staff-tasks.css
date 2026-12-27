@@ -19,3 +19,27 @@
 .task-card label.task-photo-input { position: relative; display: inline-flex; justify-self: start; cursor: pointer; }
 .task-photo-input input { position: absolute; inset: 0; block-size: 100%; opacity: 0; cursor: inherit; }
 .task-photo-input:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.task-person { display: grid; gap: 6px; padding-top: 6px; overflow-wrap: anywhere; }
+.task-person .po-back { margin: 0; justify-self: start; min-height: 44px; }
+.task-person h2, .task-person p { margin: 0; }
+.task-person p { font-weight: 600; color: var(--po-muted); }
+.task-person ~ .task-card label { font-size: 14px; }
+.task-workspace:has(.task-person) { padding: 0 14px 22px; }
+.task-workspace .task-person h2 { font-size: 23px; font-weight: 700; letter-spacing: -.03em; }
+.task-workspace .task-person small { line-height: 1.4; font-size: 14px; }
+.task-person ~ form.task-card { margin: 0; border: 1px solid var(--po-line); background: var(--po-card); border-radius: 18px; padding: 14px; }
+.task-person ~ .task-card :is(select, input, textarea) { font-size: 16px; min-height: 46px; border: 1px solid var(--po-line); background-color: var(--po-bg); border-radius: 11px; padding: 8px; }
+.task-person ~ .task-card button { margin: 0; min-height: 48px; width: 100%; background-color: var(--po-accent); color: var(--po-bg); }
+
+.task-hub .task-buttons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.task-hub .task-buttons button { line-height:1.2; font-size:.9rem; padding:8px; }
+.task-hub .task-buttons button[aria-pressed=true] { background:var(--ob-soft); color:var(--po-accent); }
+.task-hub .task-card { background:var(--po-card); border:1px solid var(--po-line); border-radius:16px; padding:14px; }
+.task-hub .task-card :is(input:not([type=file]),select,textarea) { font-size:1rem; min-height:44px; border:1px solid var(--po-line); background:var(--po-bg); color:inherit; border-radius:11px; padding:9px; min-width:0; }
+.task-hub .task-card input[type=datetime-local] { appearance:none; }
+.task-hub .task-list { gap:6px; }
+.task-hub .task-list .ob-button { grid-template-columns:minmax(0,1fr); justify-content:stretch; background:var(--po-card); color:var(--nc-text); border-color:var(--po-line); text-align:left; font-size:.94rem; }
+.task-hub .task-list :is(.task-meta,small) { font-weight:450; font-size:.85rem; color:var(--po-muted); }
+.task-hub .task-count { padding:2px 6px; margin-left:4px; }
+.task-hub .task-list .task-meta strong { color:var(--ob-danger); }

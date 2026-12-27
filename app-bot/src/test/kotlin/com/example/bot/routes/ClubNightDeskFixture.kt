@@ -17,6 +17,9 @@ open class ClubNightDeskFixture : ClientManagerRoutesFixture() {
         source: DataSource,
         openShift: Boolean = true,
         durationSeconds: Long = 3600,
+        opensAt: Instant? = null,
+        number: Int = 1,
+        zone: ZoneId? = null,
     ): DeskFixture {
         val (club, other) = business(source)
         val roster = "$C/clubs/$club/managers"
@@ -29,8 +32,8 @@ open class ClubNightDeskFixture : ClientManagerRoutesFixture() {
                 "$C/clubs/$club/halls/${hall.string("id")}/tables",
                 SECOND_MANAGER,
                 JsonObject(
-                    obj("label" to "Стол 1", "expectedVersion" to hall.string("layoutRevision")) +
-                        ("tableNumber" to JsonPrimitive(1)) + ("capacity" to JsonPrimitive(6)),
+                    obj("label" to "Стол $number", "expectedVersion" to hall.string("layoutRevision")) +
+                        ("tableNumber" to JsonPrimitive(number)) + ("capacity" to JsonPrimitive(6)),
                 ),
             )
         val table =
@@ -39,10 +42,11 @@ open class ClubNightDeskFixture : ClientManagerRoutesFixture() {
             )
         val slot = source.scalar("SELECT booking_table_id FROM hall_tables WHERE id=$table")
         val org = source.scalar("SELECT client_id FROM client_clubs WHERE club_id=$club")
+        if (zone != null) source.execute("UPDATE clubs SET timezone='${zone.id}' WHERE id=$club")
         val tz = ok("$C/clubs/$club/profile", SECOND_MANAGER).string("timezone")
         val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
-        val start = now.minusSeconds(120)
-        val end = now.plusSeconds(durationSeconds)
+        val start = opensAt ?: now.minusSeconds(120)
+        val end = (opensAt ?: now).plusSeconds(durationSeconds)
         val date = start.atZone(ZoneId.of(tz)).toLocalDate()
         source.execute(
             "UPDATE tables SET active=TRUE WHERE id=$slot",

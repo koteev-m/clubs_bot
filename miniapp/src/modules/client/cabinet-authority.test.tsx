@@ -402,8 +402,8 @@ it('shows verified owner metrics and closed reports only under the reports capab
         };
         return reply({
           clubId: '42',
-          from: '2026-11-21',
-          to: '2026-11-27',
+          from: '2026-11-23',
+          to: '2026-11-25',
           timezone: 'Europe/Moscow',
           totals: { ...amounts, closedCount: 1, originalReceiptsKnown: 1, currentReceiptsKnown: 1 },
           reports: [{ ...amounts, id: '27', businessDate: '2026-11-25', closedAt: '2026-11-26T04:00Z' }],
@@ -413,16 +413,21 @@ it('shows verified owner metrics and closed reports only under the reports capab
       return reply({}, 404);
     });
   render(<ClubCabinet {...props} />);
+  await screen.findByText('Всего броней');
+  fireEvent.click(screen.getByText('Операционный отчёт'));
   expect(await screen.findByText('25.11.2026 · приходов 7')).toBeTruthy();
   expect(screen.getByText('24.11.2026 · нет данных')).toBeTruthy();
   expect(screen.getAllByText('23.11.2026 · приходов 0')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Отчёты' }));
+  fireEvent.click(screen.getByText('Финансовые отчёты'));
   expect(
     screen.getAllByRole('region', { name: 'Финансовые показатели' }),
   ).toHaveLength(1);
   expect(
     (await screen.findAllByText(/1,23/)).map((element) => element.textContent?.replace(/\s/g, '')),
   ).toContain('9007199254740991,23₽');
-  expect(screen.getByRole('button', { name: 'Управляющие' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Команда' }));
+  expect(screen.getByRole('button', { name: /Управляющие/ })).toBeTruthy();
   expect(
     screen.queryByRole('button', {
       name: 'Назначить ответственного за подготовку',

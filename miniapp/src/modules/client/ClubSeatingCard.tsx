@@ -1,9 +1,11 @@
+import { SeatingOrigin, sourceName as describe, localStamp } from './SeatingOrigin';
 import MoneyInput from '../../shared/MoneyInput';
 import { useEffect, useState } from 'react';
 import type { Command, Desk, Method, Seating, SeatingPayment } from './clubNightDesk.types';
 
 type Props = {
   seating: Seating;
+  timezone?:string;
   view: Desk;
   disabled: boolean;
   record: (body: Command) => void;
@@ -19,7 +21,31 @@ const minor = (value: string) => {
 };
 const methodLabels = { CASH: 'Наличные', CARD: 'Карта', MIXED: 'Наличные и карта' };
 
-export default function ClubSeatingCard({ seating, view, disabled, record, onEditing }: Props) {
+function CorrectionReview({ seating, timeZone, view, before, after }: {
+  seating: Seating; timeZone?: string; view: Desk; before: string; after?: string;
+}) {
+  const table = view.halls.flatMap((hall) => hall.tables).find((item) => item.id === seating.tableId);
+  const currentId = seating.status === 'CLOSED' && !view.historical && table?.status === 'seated' &&
+    table.sessionId !== seating.id ? table.sessionId : undefined;
+  const source = currentId ? view.seatings?.find((item) =>
+    item.tableId === seating.tableId && item.id === currentId && item.status === 'OPEN')?.details : undefined;
+  const currentName = source?.sourceKind === 'PROMOTER' && source.promoterId
+    ? describe(view, source.promoterId)
+    : source?.sourceKind === 'CLUB' ? 'Клуб' : undefined;
+
+  return <section className="staff-correction-review" aria-label="Проверка исправления">
+    <strong>Стол №{seating.tableNumber}{timeZone && ' · ' + localStamp(seating.openedAt, timeZone)}</strong>
+    <span>Посадка №{seating.id} · {seating.status === 'OPEN' ? 'За столом' : 'Гости ушли'}</span>
+    {after ? <div className="staff-source-change">
+      <span><small>Было</small>{before}</span>
+      <span><small>Станет</small>{after}</span>
+    </div> : <span>Чей стол · {before}</span>}
+    {currentId ? <span>Текущая посадка №{currentId}{currentName && ' · ' + currentName} — без изменений.</span>
+      : <span>Другие посадки не изменятся.</span>}
+  </section>;
+}
+
+export default function ClubSeatingCard({ timezone, seating, view, disabled, record, onEditing }: Props) {
   const [editor, setEditor] = useState<'details' | SeatingPayment>();
   const [reason, setReason] = useState('');
   const [version, setVersion] = useState('');
@@ -35,9 +61,12 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
   const [extras, setExtras] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState('');
   useEffect(() => () => onEditing(false), [onEditing]);
-  const sourceName = (id?: string | null) => id
-    ? view.promoters?.find((person) => person.id === id)?.name ?? 'Промоутер (назначение изменилось)'
-    : 'От клуба';
+  const [chosen, setChosen] = useState(false);
+  const sourceName = (id?:string|null,kind?:string) => describe(view,id,kind==='UNKNOWN'||!kind&&!id);
+  const previousName=sourceName(seating.details.promoterId,seating.details.sourceKind);
+  const changed = chosen && (promoter !== (seating.details.promoterId ?? '') || seating.details.sourceKind==='UNKNOWN');
+  const stale = editor === 'details' && (!seating.canEdit || seating.version !== version ||
+    (changed && !!promoter && !view.promoters?.some(person=>person.id===promoter)));
   const amountMinor = minor(total);
   const cashMinor = minor(cash);
   function categories(payment: SeatingPayment) {
@@ -51,6 +80,7 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
   function open(next: 'details' | SeatingPayment) {
     setProblem('');
     setReason('');
+    setChosen(false);
     confirmCapacity(false);
     setVersion(next === 'details' ? seating.version : next.version);
     setCategoryVersion(view.categories.version);
@@ -75,7 +105,7 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
   }
 
   function submit() {
-    if (!view.night || disabled || !editor || !reason.trim()) return;
+    if (!view.night || disabled || stale || !editor || !reason.trim()) return;
     const subject = {
       nightId: view.night.id, tableId: seating.tableId, sessionId: seating.id, reason: reason.trim(),
     };
@@ -91,6 +121,7 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
       }
       record({
         ...subject, action: 'correct_seating', expectedVersion: version,
+        ...(changed ? {sourceAction:'CHOOSE' as const}:{}),
         guests: guests ? Number(guests) : null, note, promoterId: promoter || null,
         ...(aboveGuestMaximum ? { capacityExceptionConfirmed: true } : {}),
       });
@@ -120,9 +151,10 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
 
   return <section className="night-seating-card" aria-label="Карточка посадки">
     <strong>Посадка · стол №{seating.tableNumber}</strong>
+    <p>№{seating.id}{timezone && ' · '+localStamp(seating.openedAt,timezone)}</p>
     <p>{seating.status === 'OPEN' ? 'За столом' : 'Завершена'} · {seating.bookingId ? 'По брони' : 'Без брони'}</p>
     <p>{seating.details.guests == null ? 'Число гостей не указано' : 'Гостей: ' + seating.details.guests} · {
-      sourceName(seating.details.promoterId)}</p>
+      'Чей стол · '+previousName}</p>
     {seating.details.note && <p>{seating.details.note}</p>}
     {seating.canEdit && !editor && <button type="button" className="ob-button" disabled={disabled}
       onClick={() => open('details')}>Изменить посадку</button>}
@@ -144,14 +176,18 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
           <input type="checkbox" checked={capacityConfirmed} onChange={(event) => confirmCapacity(event.target.checked)} />
           Подтверждаю размещение сверх гостевого максимума
         </label>}
-        <label className="ob-field">Источник посадки
+        {view.seatingSourceSupported ? <>
+          <SeatingOrigin view={view} current={promoter} disabled={disabled||stale}
+            table={seating.tableNumber} unknown={!chosen && seating.details.sourceKind==='UNKNOWN'}
+            select={id=>{setChosen(true);setPromoter(id)}}/>
+        </> : <label className="ob-field">Источник посадки
           <select value={promoter} onChange={(e) => setPromoter(e.target.value)}>
             <option value="">От клуба</option>
             {promoter && !view.promoters?.some(({ id }) => id === promoter) &&
               <option value={promoter}>{sourceName(promoter)}</option>}
             {view.promoters?.map(({ id, name }) => <option key={id} value={id}>{name ?? 'Промоутер'}</option>)}
           </select>
-        </label>
+        </label>}
         <label className="ob-field">Комментарий
           <textarea maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
@@ -176,8 +212,14 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
         <textarea required maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       {problem && <p role="alert">{problem}</p>}
-      <div className="night-desk-actions night-seating-submit">
-        <button className="ob-button po-primary" disabled={disabled || !reason.trim()}>Подтвердить исправление</button>
+      {stale && <p role="alert">Данные изменились. Отмените правку и сверьте актуальную карточку.</p>}
+      {editor === 'details' && view.seatingSourceSupported && !stale &&
+        <CorrectionReview seating={seating} view={view} timeZone={timezone}
+          before={previousName} after={changed ? describe(view, promoter) : undefined} />}
+      <div className={'night-desk-actions night-seating-submit' + (editor === 'details' && view.seatingSourceSupported ? ' staff-edit-actions' : '')}>
+        <button className="ob-button po-primary" disabled={disabled || stale || !reason.trim()}>
+          {editor === 'details' && view.seatingSourceSupported ? 'Исправить посадку №' + seating.id : 'Подтвердить исправление'}
+        </button>
         <button type="button" className="ob-button" onClick={close}>Отмена</button>
       </div>
     </form>}
@@ -185,11 +227,11 @@ export default function ClubSeatingCard({ seating, view, disabled, record, onEdi
       <summary>История исправлений ({seating.corrections.length})</summary>
       <ul>{seating.corrections.map(({ at, actorId, operationId, reason: why, previous, current }, index) =>
         <li key={index}>
-          <p>{new Date(at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })} · {why}</p>
+          <p>{timezone ? localStamp(at,timezone) : new Date(at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })} · {why}</p>
           <p>{operationId && previous.amountMinor && current.amountMinor
             ? formatMinor(previous.amountMinor) + ' → ' + formatMinor(current.amountMinor)
-            : (previous.guests ?? '—') + ' → ' + (current.guests ?? '—') + ' · ' +
-              sourceName(previous.promoterId) + ' → ' + sourceName(current.promoterId)}</p>
+            : (previous.guests!==current.guests?'Гости · '+(previous.guests ?? '—') + ' → ' + (current.guests ?? '—') + ' · ':'') +
+              sourceName(previous.promoterId,previous.sourceKind) + ' → ' + sourceName(current.promoterId,current.sourceKind)}</p>
           {!operationId && previous.note !== current.note && <p>{previous.note || '—'} → {current.note || '—'}</p>}
           <small>Сотрудник №{actorId}</small>
         </li>)}</ul>
