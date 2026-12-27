@@ -55,7 +55,12 @@ tasks.test {
     providers.gradleProperty("ciApplicationShard").orNull?.let { shard ->
         require(providers.gradleProperty("runIT").orNull == "true") { "Application shards require -PrunIT=true" }
         require(!providers.gradleProperty("ciPostgresShard").isPresent) { "Do not mix app-bot and core-data shards" }
-        // One partition, including nested classes. New packages automatically run in the complement.
+        // ClubBot also matches Club*. Give it to guest-bot only, including nested classes.
+        val guestBotClasses =
+            listOf(
+                "com/example/bot/routes/Guest*.class",
+                "com/example/bot/routes/ClubBot*.class",
+            )
         val clubClasses =
             listOf(
                 "com/example/bot/routes/Business*.class",
@@ -64,8 +69,12 @@ tasks.test {
                 "com/example/bot/plugins/target/**",
             )
         when (shard) {
-            "application-club" -> include(clubClasses)
-            "application" -> exclude(clubClasses)
+            "application-guest-bot" -> include(guestBotClasses)
+            "application-club" -> {
+                include(clubClasses)
+                exclude(guestBotClasses)
+            }
+            "application" -> exclude(clubClasses + guestBotClasses)
             else -> error("Unknown PostgreSQL application shard: $shard")
         }
     }

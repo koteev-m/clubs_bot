@@ -4433,33 +4433,46 @@ for pg_mutation in cached-application cached-application-club missing-migration;
 done
 
 # Exercise the actual Gradle selector with synthetic class files, without running or replacing any test task.
-pg_probe="$TMP_DIR/app-postgres-partition.init.gradle"
+pg_probe="$TMP_DIR/postgres-partition.init.gradle"
 cat >"$pg_probe" <<'GRADLE'
 gradle.projectsEvaluated {
-    if (gradle.parent != null) return // buildSrc has no app-bot.
-    def app = gradle.rootProject.project(':app-bot')
-    def test = app.tasks.named('test').get()
-    def club = ['routes/BusinessNew', 'routes/ClientNew$Nested', 'routes/ClubNew', 'plugins/target/new/Future']
-    def rest = ['routes/GuestNew', 'routes/Client/New', 'future/New$Nested', 'NewTest']
+    if (gradle.parent != null) return // Skip buildSrc.
+    def app = gradle.rootProject.hasProperty('ciApplicationShard')
+    def module = gradle.rootProject.project(app ? ':app-bot' : ':core-data')
+    def shard = module.property(app ? 'ciApplicationShard' : 'ciPostgresShard')
+    def test = module.tasks.named('test').get()
+    def groups = [
+        'application': ['routes/Client/New', 'routes/Guest/New', 'future/New$Nested', 'NewTest'],
+        'application-club': ['routes/BusinessNew', 'routes/ClientNew$Nested', 'routes/ClubNew', 'plugins/target/new/Future'],
+        'application-guest-bot': ['routes/GuestNew', 'routes/GuestNew$Nested', 'routes/ClubBotNew', 'routes/ClubBotNew$Nested'],
+        'data-client': ['data/client/onboarding/new/Future', 'data/client/bindings/New$Nested',
+                        'data/client/bindings/sub/CommitMaintenanceNew'],
+        'data-other': ['data/client/bindings/CommitMaintenanceNew', 'data/client/bindings/CommitMaintenanceNew$Nested',
+                       'data/client/future/Other', 'data/Future'],
+    ]
+    assert gradle.startParameter.taskNames == ["${module.path}:help".toString()]
     def root = new File(System.getenv('PG_PROBE_DIR'))
-    (club + rest).each { path ->
+    groups.findAll { key, value -> key.startsWith('application') == app }.values().flatten().each { path ->
         def file = new File(root, "com/example/bot/${path}.class")
         file.parentFile.mkdirs()
         file.createNewFile()
     }
-    assert gradle.startParameter.taskNames == [':app-bot:help']
-    test.testClassesDirs = app.files(root)
+    test.testClassesDirs = module.files(root)
     assert test.filter.includePatterns.empty && test.filter.excludePatterns.empty
-    assert test.options.includeTags.empty && test.options.excludeTags.empty
-    assert test.systemProperties.FLYWAY_LOCATIONS == 'classpath:db/migration/postgresql'
-    def expected = app.property('ciApplicationShard') == 'application-club' ? club : rest
-    assert test.candidateClassFiles.files == expected.collect { new File(root, "com/example/bot/${it}.class") }.toSet()
-    println "Verified PostgreSQL partition ${app.property('ciApplicationShard')}"
+    assert test.options.includeTags == (app ? [] : ['it']).toSet() && test.options.excludeTags.empty
+    assert test.systemProperties.FLYWAY_LOCATIONS == (app ? 'classpath:db/migration/postgresql' :
+        'classpath:db/migration,classpath:db/migration/postgresql')
+    assert test.candidateClassFiles.files == groups[shard].collect { new File(root, "com/example/bot/${it}.class") }.toSet()
+    println "Verified PostgreSQL partition ${shard}"
 }
 GRADLE
-for shard in application application-club; do
-  PG_PROBE_DIR="$TMP_DIR/pg-$shard" "$ROOT_DIR/gradlew" :app-bot:help \
-    -PrunIT=true "-PciApplicationShard=$shard" --init-script "$pg_probe" \
+for shard in application application-club application-guest-bot data-client data-other; do
+  case "$shard" in
+    application*) pg_args=(:app-bot:help "-PciApplicationShard=$shard") ;;
+    data-*) pg_args=(:core-data:help "-PciPostgresShard=$shard") ;;
+  esac
+  PG_PROBE_DIR="$TMP_DIR/pg-$shard" "$ROOT_DIR/gradlew" "${pg_args[@]}" \
+    -PrunIT=true --init-script "$pg_probe" \
     --dependency-verification=strict --no-configuration-cache --console=plain
 done
 

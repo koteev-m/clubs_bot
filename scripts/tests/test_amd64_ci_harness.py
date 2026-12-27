@@ -202,15 +202,54 @@ class LogsPolicyTest(unittest.TestCase):
                 self.assertEqual(len(calls.read_text().splitlines()), 1)
 
     def test_postgres_matrix_requires_all_shards_and_preserves_successful_siblings(self):
-        mutations = (
-            ('strategy', {'fail-fast': False, 'matrix': {'shard': ['application', 'data-client']}}),
-            ('strategy', {'fail-fast': False, 'matrix': {'shard': ['application', 'data-client', 'data-other']}}),
-            ('strategy', {'fail-fast': True, 'matrix': {'shard': ['application', 'application-club', 'data-client', 'data-other']}}),
-        )
-        for key, value in mutations:
-            changed = deepcopy(self.workflow)
-            changed['jobs']['integration-tests'][key] = value
-            self.assertNotEqual(self.validate(changed).returncode, 0)
+        shards = ['application', 'application-club', 'application-guest-bot', 'data-client', 'data-other']
+        self.assertEqual(self.workflow['jobs']['integration-tests']['strategy'],
+                         {'fail-fast': False, 'matrix': {'shard': shards}})
+        mutations = [(False, shards[:i] + shards[i+1:]) for i in range(len(shards))]
+        mutations.extend([(False, shards + ['application']), (True, shards)])
+        for fail_fast, names in mutations:
+            with self.subTest(fail_fast=fail_fast, shards=names):
+                changed = deepcopy(self.workflow)
+                changed['jobs']['integration-tests']['strategy'] = {
+                    'fail-fast': fail_fast, 'matrix': {'shard': names}}
+                self.assertNotEqual(self.validate(changed).returncode, 0)
+
+    def test_repartition_preserves_methods_profiles_and_multiplicity(self):
+        reports = load('compare_profiles', ROOT / 'scripts/compare-test-profiles.py')
+        with tempfile.TemporaryDirectory() as directory:
+            before, after = (Path(directory) / name for name in ('before', 'after'))
+
+            def report(root, artifact, methods, status='passed', module='app-bot'):
+                path = root / artifact / module / 'build/reports/tests/test/classes/routes.GuestTest.html'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                rows = ''.join(f'<tr><td class="x">same display</td><td class="x">{method}</td>'
+                               f'<td class="x">1s</td><td class="x">{status}</td></tr>' for method in methods)
+                path.write_text(f'<div id="tests"><div class="counter">{len(methods)}</div></div>{rows}')
+                return path
+
+            old = 'integration-test-reports-application'
+            new = 'integration-test-reports-application-guest-bot'
+            for root in (before, after):
+                report(root, 'jvm-test-reports', ['h2'])
+            report(before, old, ['one', 'two'])
+            report(after, new, ['one', 'two'])
+            reports.compare(before, after)
+            for methods in ([], ['one'], ['one', 'two', 'two'], ['one', 'one']):
+                with self.subTest(methods=methods), self.assertRaises(ValueError):
+                    report(after, new, methods)
+                    reports.compare(before, after)
+            report(after, new, ['one', 'two'], 'ignored')
+            with self.assertRaises(ValueError):
+                reports.compare(before, after)
+            report(after, new, ['h2'])
+            report(after, 'jvm-test-reports', ['one', 'two'])
+            with self.assertRaises(ValueError):
+                reports.compare(before, after)
+            report(after, 'jvm-test-reports', ['h2'])
+            report(after, new, ['one'])
+            report(after, old, ['two'])
+            with self.assertRaisesRegex(ValueError, 'multiple workers'):
+                reports.compare(before, after)
 
     def test_postgres_workers_check_all_reports_for_skips(self):
         workflow = deepcopy(self.workflow)
@@ -238,12 +277,19 @@ class LogsPolicyTest(unittest.TestCase):
             self.assertNotEqual(verify(known, '<skipped/>', 0).returncode, 0)
             self.assertNotEqual(verify(known, '', 0, started=2**63-1).returncode, 0)
             self.assertNotEqual(verify(known, '', 0, shard='data-other').returncode, 0)
-            self.assertNotEqual(verify(known, '', 0, shard='application-club').returncode, 0)
+            app_shards = ('application-club', 'application-guest-bot')
+            for shard in app_shards:
+                self.assertNotEqual(verify(known, '', 0, shard=shard).returncode, 0)
             out = root / 'app-bot/build/test-results/test' / f'TEST-{suite}.xml'
             out.parent.mkdir(parents=True)
-            self.assertEqual(verify('new case', '', 0, shard='application-club').returncode, 0)
-            self.assertNotEqual(verify(known, '<skipped/>', 1, shard='application-club').returncode, 0)
-            self.assertNotEqual(verify('new case', '', 0, started=2**63-1, shard='application-club').returncode, 0)
+            for shard in app_shards:
+                self.assertEqual(verify('new case', '', 0, shard=shard).returncode, 0)
+                self.assertNotEqual(verify(known, '<skipped/>', 1, shard=shard).returncode, 0)
+                self.assertNotEqual(verify('new case', '', 0, started=2**63-1, shard=shard).returncode, 0)
+                self.assertNotEqual(verify('new case', '<failure/>', 0, shard=shard).returncode, 0)
+                out.write_text(f'<testsuite name="{suite}" tests="0" skipped="0"/>')
+                self.assertNotEqual(subprocess.run([sys.executable, str(ROOT / 'scripts/verify-postgres-skips.py'),
+                                                    shard, '0'], cwd=root, capture_output=True).returncode, 0)
             out = root / 'core-data/build/test-results/test' / f'TEST-{suite}.xml'
             out.parent.mkdir(parents=True)
             self.assertNotEqual(verify(known, '<skipped/>', 1, shard='data-client').returncode, 0)
@@ -255,6 +301,8 @@ class LogsPolicyTest(unittest.TestCase):
                 'PostgreSQL 16 validation preserves full dump on positive and negative evidence']),
             'application-club': ('app-bot', 'com.example.bot.routes.BusinessOwnershipPostgresRoutesIT', [
                 'existing prepared reads survive ownership and manager migrations on the same connection']),
+            'application-guest-bot': ('app-bot', 'com.example.bot.routes.GuestClubNewsPostgresIT', [
+                'isolated rehearsal limits all three queues to one guest and one opted in employee']),
             'data-client': ('core-data', 'com.example.bot.data.client.onboarding.BookingCutoverFencePostgresIT', [
                 'protected seating excludes direct legacy HOLD and createBooked']),
             'data-other': ('core-data', 'com.example.bot.data.migration.FlywayPostgresSmokeTest', [
@@ -264,14 +312,18 @@ class LogsPolicyTest(unittest.TestCase):
             root = Path(directory)
             (root / 'scripts').symlink_to(ROOT / 'scripts', target_is_directory=True)
             gradle = root / 'gradlew'
-            gradle.write_text('#!/bin/sh\nif [ "$MODE" = fresh ]; then cp fixture.xml "$REPORT"; fi\n')
+            gradle.write_text('#!/bin/sh\n[ "$MODE" != failed ] || exit 42\n'
+                              'if [ "$MODE" = fresh ]; then cp fixture.xml "$REPORT"; fi\n')
             gradle.chmod(0o700)
             for shard, (module, suite, names) in profiles.items():
                 with self.subTest(shard=shard):
                     output = root / module / 'build/test-results/test' / f'TEST-{suite}.xml'
                     output.parent.mkdir(parents=True, exist_ok=True)
                     env = dict(os.environ, PG_SHARD=shard, REPORT=str(output), MODE='fresh')
-                    subset = shard in ('application-club', 'data-client')
+                    failed = subprocess.run(['bash', '-e', '-c', step], cwd=root,
+                                            env=dict(env, MODE='failed'), capture_output=True)
+                    self.assertEqual(failed.returncode, 42)
+                    subset = shard in ('application-club', 'application-guest-bot', 'data-client')
                     reported = names + (['another passing case'] if subset else [])
                     for skipped in (False, True):
                         cases = ''.join(f'<testcase name="{name}()" classname="{suite}">' +

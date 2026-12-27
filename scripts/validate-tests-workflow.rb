@@ -16,12 +16,17 @@ module TestsWorkflow
         suite=com.example.bot.tools.BootstrapValidatePostgresIT
         cases=('PostgreSQL 16 validation preserves full dump on positive and negative evidence')
         ;;
-      application-club)
+      application-club|application-guest-bot)
         tasks=(:app-bot:test --rerun "-PciApplicationShard=$PG_SHARD")
         module=app-bot
         check_xml=--verify-junit-case
-        suite=com.example.bot.routes.BusinessOwnershipPostgresRoutesIT
-        cases=('existing prepared reads survive ownership and manager migrations on the same connection')
+        if [[ "$PG_SHARD" == application-club ]]; then
+          suite=com.example.bot.routes.BusinessOwnershipPostgresRoutesIT
+          cases=('existing prepared reads survive ownership and manager migrations on the same connection')
+        else
+          suite=com.example.bot.routes.GuestClubNewsPostgresIT
+          cases=('isolated rehearsal limits all three queues to one guest and one opted in employee')
+        fi
         ;;
       data-client)
         check_xml=--verify-junit-case
@@ -88,7 +93,7 @@ module TestsWorkflow
       "with" => {"min-wrapper-count" => "1", "allow-snapshots" => "false"},
     }, "#{PATH}: pinned fail-closed wrapper validation")
     policy.validate_exact_value(jobs["integration-tests"]["strategy"], {
-      "fail-fast" => false, "matrix" => {"shard" => %w[application application-club data-client data-other]},
+      "fail-fast" => false, "matrix" => {"shard" => %w[application application-club application-guest-bot data-client data-other]},
     }, "#{PATH}: PostgreSQL shard coverage")
     pg = jobs["integration-tests"].fetch("steps")
     policy.validate_exact_value(pg.take(setup.length), setup, "#{PATH}: PostgreSQL setup")
