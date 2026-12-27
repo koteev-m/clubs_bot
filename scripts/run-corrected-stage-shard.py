@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run an exhaustive, disjoint class partition of the unmodified corrected suite.
+"""Run an exhaustive, disjoint partition of the unmodified corrected suite.
 
 Each invocation imports the complete suite in a fresh process, preserving its
 module fixtures and unittest class/method ordering. No test selector is accepted.
-New methods are discovered automatically; new classes require an explicit map.
+Each class has a default shard for existing and future tests. A Class.test_method
+entry moves one whole method, including all subTests, to a different shard.
 """
 
 import argparse
@@ -52,16 +53,20 @@ def partition(tests, mapping):
     ids = [test.id() for test in tests]
     if not ids or len(ids) != len(set(ids)):
         raise ContractError("empty or duplicate discovered test IDs")
-    owners = {}
-    for shard, classes in mapping.items():
-        if not isinstance(classes, list) or not classes:
-            raise ContractError(f"empty or invalid class mapping: {shard}")
-        for name in classes:
-            if not isinstance(name, str) or not name.isidentifier():
-                raise ContractError("invalid mapped class")
-            if name in owners:
-                raise ContractError(f"duplicate class coverage: {name}")
-            owners[name] = shard
+    owners, moves = {}, {}
+    for shard, entries in mapping.items():
+        if not isinstance(entries, list) or not entries:
+            raise ContractError(f"empty or invalid mapping: {shard}")
+        for name in entries:
+            if not isinstance(name, str):
+                raise ContractError("invalid mapped name")
+            cls, dot, method = name.partition(".")
+            if not cls.isidentifier() or (dot and not (method.isidentifier() and method.startswith("test_"))):
+                raise ContractError(f"invalid mapped name: {name}")
+            target = moves if dot else owners
+            if name in target:
+                raise ContractError(f"duplicate mapping: {name}")
+            target[name] = shard
     discovered = {type(test).__name__ for test in tests}
     if set(owners) != discovered:
         raise ContractError(
@@ -75,7 +80,13 @@ def partition(tests, mapping):
                for target in (type(test), method)
                for attribute in ("__unittest_skip__", "__unittest_expecting_failure__")):
             raise ContractError(f"skip/expectedFailure is forbidden: {test.id()}")
-        groups[owners[type(test).__name__]].append(test)
+        cls = type(test).__name__
+        key = f"{cls}.{test._testMethodName}"
+        if moves.get(key) == owners[cls]:
+            raise ContractError(f"redundant method mapping: {key}")
+        groups[moves.pop(key, owners[cls])].append(test)
+    if moves:
+        raise ContractError(f"undiscovered methods: {sorted(moves)}")
     assigned = [test.id() for group in groups.values() for test in group]
     if any(not group for group in groups.values()) or Counter(assigned) != Counter(ids):
         raise ContractError("shards must cover every discovered test exactly once")
@@ -142,6 +153,13 @@ def main():
     args = parser.parse_args()
     if args.check == bool(args.shard):
         parser.error("choose exactly one shard or --check")
+    try:
+        return run(args)
+    except SystemExit as error:
+        raise ContractError("premature exit before test accounting") from error
+
+
+def run(args):
     groups = partition(discover(), json.loads(MAPPING.read_text(), object_pairs_hook=unique_object))
     inventory = {name: [test.id() for test in tests] for name, tests in groups.items()}
     print("corrected-stage-shard-inventory:" + json.dumps(inventory, sort_keys=True), flush=True)

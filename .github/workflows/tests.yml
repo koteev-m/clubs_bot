@@ -184,8 +184,8 @@ jobs:
             --no-build-cache \
             --console=plain
 
-      # These tasks share the H2 test results in one Gradle graph. PG uses
-      # a separate profile because runIT also changes the Flyway locations.
+      # Run each H2 test task once in the shared build/coverage graph, even on
+      # a warm cache. Only test gets --rerun. PG has separate Flyway locations.
       - name: Build, H2 tests, coverage and logs policy
         env:
           CI: "true"
@@ -193,7 +193,7 @@ jobs:
           NOTIFICATIONS_ENABLED: "false"
           FLYWAY_LOCATIONS: classpath:db/migration/h2
         run: >-
-          ./gradlew build coverageGate :app-bot:checkLogsPolicy ktlintCheck detektGate
+          ./gradlew build test --rerun coverageGate :app-bot:checkLogsPolicy ktlintCheck detektGate
           dependencyGuard verifyResolvedProductionDependencyGraph
           -PktorEnforcedVersion=3.3.1 --dependency-verification=strict
           --no-configuration-cache --console=plain --stacktrace
