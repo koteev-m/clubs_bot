@@ -296,6 +296,19 @@ open class PromoCollectionsTest : PromoCollectionsFixture() {
             assertEquals(first, ok(bookings, B, booking, key = bookingKey))
             assertEquals("1", source.scalar("SELECT COUNT(*) FROM promo_booking_sources"))
             assertEquals(1, ok(promoter, B)["bookings"]!!.jsonArray.size)
+
+            suspend fun automaticSource(): String {
+                val desk = ok("$C/clubs/${f.club}/operations", THIRD_MANAGER)
+                val row =
+                    desk
+                        .getValue("bookings")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                assertEquals(ok(promoter, B).string("selfPromoterId"), row.string("promoterId"))
+                return row.string("autoSourceAvailable")
+            }
+            assertEquals("true", automaticSource())
             for (scope in listOf("SHOW", "ALL")) {
                 val revision = ok(path, SECOND_MANAGER).string("revision")
                 ok(
@@ -320,8 +333,11 @@ open class PromoCollectionsTest : PromoCollectionsFixture() {
             ok(path, SECOND_MANAGER, batch(false))
             for (who in listOf(A, B)) assertEquals("false", ok(promoter, who).string("canBook"))
             assertEquals("0", source.scalar("SELECT COUNT(*) FROM promo_booking_grants"))
+            assertEquals("false", automaticSource())
             ok(path, SECOND_MANAGER, batch(true))
+            assertEquals("true", automaticSource())
             ok(path, A, obj("action" to "remove", "team" to team, "member" to member))
+            assertEquals("false", automaticSource())
             assertEquals("false", ok(promoter, B).string("canBook"))
             assertEquals("true", ok(promoter, A).string("canBook"))
             val (current, target) = assignment(roster, B)

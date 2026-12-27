@@ -58,6 +58,7 @@ internal class PromoterWorkspace(
         timezone: String?,
     ): JsonObject =
         buildJsonObject {
+            put("selfPromoterId", checkNotNull(session.userId).toString())
             put("canBook", canBook)
             put("timezone", timezone)
             put("nights", JsonArray(nights(client).map { it.nightView() }))

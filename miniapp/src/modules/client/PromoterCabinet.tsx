@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CalendarDays, BarChart3, ClipboardList, Ticket, Users } from 'lucide-react';
 import { GuestInvitationStaff } from '../guest-cabinet/GuestInvitationStaff';
 import { nightHours } from '../guest-cabinet/guest-format';
 import { PROMOTER_GUEST_LISTS_PERMISSION, PromoterGuestLists } from './PromoterGuestLists';
 import { PromoterAnalytics } from './PromoterAnalytics';
-import { CommandState, RemoteState, Shell } from './OnboardingShared';
+import { WorkPage, WorkSearch, matchesWorkSearch } from './WorkPage';
+import { CommandState, RemoteState } from './OnboardingShared';
 import { endWorkingSession } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
 import type { ClubProfile } from './onboarding.types';
@@ -13,19 +14,19 @@ import './promoter-cabinet.css';
 export const PROMOTER_BOOKING_PERMISSION = 'client.club.promoter.booking';
 const statuses: Record<string, string> = {
   BOOKED: 'Забронирован', CONFIRMED: 'Подтверждён', CANCELLED: 'Отменён',
-  SEATED: 'Гости за столом', NO_SHOW: 'Неявка',
+  SEATED: 'Бронь с посадкой', NO_SHOW: 'Неявка',
 };
 
 type Night = { id: string; date: string; start: string; end: string };
 type Table = { id: string; number: string; capacity: number; hall: string; available: boolean };
 type Booking = { id: string; status: string; date: string; guestName: string; tableNumber: string };
-type Workspace = { canBook: boolean; timezone: string; nights: Night[]; bookings?: Booking[] };
+type Workspace = { selfPromoterId?: string; canBook: boolean; timezone: string; nights: Night[]; bookings?: Booking[] };
 type NightView = { sources?: {member:string;name:string}[]; personal?: boolean; night: Night; bookable: boolean; tables: Table[] };
 type Section = 'home' | 'calendar' | 'bookings' | 'invitations' | 'guest-lists' | 'analytics';
 
 export type PromoterSection = Exclude<Section, 'home'>;
 
-export function PromoterCabinet({ initialSection, credential, profile, leave, reportPending, reportDirty, staffTasks, backLabel = 'Другие кабинеты' }: {
+export function PromoterCabinet({ initialNight, initialSection, credential, profile, leave, reportPending, reportDirty, staffTasks, backLabel = 'Другие кабинеты' }: {
   credential: string;
   profile: ClubProfile;
   leave: () => void;
@@ -33,11 +34,16 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
   reportPending: (pending: boolean) => void;
   reportDirty: (dirty: boolean) => void;
   initialSection?: PromoterSection;
+  initialNight?: string;
   staffTasks?: React.ReactNode;
 }) {
   const [section, setSection] = useState<Section>(initialSection ?? 'home');
   const [night, setNight] = useState<Night>();
   const [table, setTable] = useState<Table>();
+  const [query, setQuery] = useState('');
+  const [availableOnly, showAvailable] = useState(false);
+  const [invite, setInvite] = useState({busy:false,dirty:false});
+  const onInvite = useCallback((busy:boolean,dirty:boolean)=>setInvite({busy,dirty}),[]);
   const [member,setMember] = useState('');
   const [guestName, setGuestName] = useState('');
   const [guests, setGuests] = useState('1');
@@ -47,21 +53,25 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
   const canManageLists = profile.permissions.includes(PROMOTER_GUEST_LISTS_PERMISSION);
   const canInvite = profile.guestProgramPermissions?.includes('invitations.issue');
   const path = '/api/client/clubs/' + profile.id + '/promoter';
-  const overview = useRemote<Workspace>(credential, section === 'calendar' || section === 'bookings' ? path : null,
+  const overview = useRemote<Workspace>(credential, section === 'calendar' || section === 'bookings' || section === 'home' ? path : null,
     undefined, { retainOnFailure: true, retainOnForeground: true });
   const availability = useRemote<NightView>(credential, section === 'calendar' && night && canBook ?
     path + '/nights/' + night.id : null, undefined, { retainOnFailure: true, retainOnForeground: true });
   const command = useCommand<{ bookingId: string }>(credential);
   const tables = availability.data?.night.id === night?.id ? availability.data : undefined;
-  const origins = [...(tables?.personal!==false?[{member:'own',name:'Личная бронь'}]:[]),...(tables?.sources??[])];
-  const origin = origins.length===1 ? origins[0] : origins.find(o=>o.member===member);
+  const origins = [...(tables && tables.personal!==false?[{member:'own',name:'Личная бронь'}]:[]),...(tables?.sources??[])];
+  const origin = origins.find(o=>o.member===member);
+  const tableAvailable = Boolean(tables?.bookable && tables.tables.some(item=>item.id===table?.id && item.available && item.capacity===table.capacity));
   const waiting = availability.loading || availability.stale || Boolean(availability.error);
-  const draft = Boolean(guestName.trim() || guests !== '1');
+  const draft = Boolean(guestName.trim() || guests !== '1' || invite.dirty);
+  const pending = command.blocked || invite.busy;
+  const visibleBookings = overview.data?.bookings?.filter(item=>matchesWorkSearch(query,item.guestName,String(item.tableNumber),item.date));
+  const filteredTables = tables?.tables.filter(item=>!availableOnly || item.available);
 
   useEffect(() => {
-    reportPending(command.blocked);
+    reportPending(pending);
     return () => reportPending(false);
-  }, [command.blocked, reportPending]);
+  }, [pending, reportPending]);
 
   useEffect(() => {
     reportDirty(draft);
@@ -69,7 +79,7 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
   }, [draft, reportDirty]);
 
   function back() {
-    if (command.blocked) return;
+    if (pending || (invite.dirty && !window.confirm('Закрыть приглашение без сохранения?'))) return;
     if (table) {
       if (draft && !window.confirm('Отменить ввод данных для бронирования?')) return;
       setTable(undefined);
@@ -96,7 +106,7 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
   }, [canManageLists, section]);
 
   if (section === 'guest-lists' && canManageLists) {
-    return <PromoterGuestLists credential={credential} club={profile.id} clubName={profile.name}
+    return <PromoterGuestLists initialNight={initialNight} credential={credential} club={profile.id} clubName={profile.name}
       leave={initialSection ? leave : () => select('home')} reportPending={reportPending} reportDirty={reportDirty} />;
   }
   if (section === 'analytics') {
@@ -104,9 +114,9 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
       club={profile.id} clubName={profile.name} leave={initialSection ? leave : () => select('home')} />;
   }
 
-  return <Shell title={section === 'home' ? profile.name : section === 'invitations' ? 'Приглашения' :
+  return <WorkPage title={section === 'home' ? profile.name : section === 'invitations' ? 'Приглашения' :
     section === 'bookings' ? 'Мои бронирования' : table ? 'Подтверждение брони' : night ? 'Доступные столы' : 'Календарь ночей'}
-    subtitle={section === 'home' ? 'Промоутер' : profile.name} back={back} backDisabled={command.blocked}
+    subtitle={section === 'home' ? 'Промоутер' : profile.name} back={back} backDisabled={pending}
     backLabel={section === 'home' ? backLabel : 'Назад'}>
     <div className="promoter-workspace">
       {section === 'home' && <>
@@ -125,9 +135,12 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
         }}>Завершить рабочую сессию</button>
         {sessionError && <p role="alert">{sessionError}</p>}
       </>}
+      {section==='home' && !overview.loading && !overview.stale && !overview.error && overview.data?.selfPromoterId && !night &&
+        <p className="po-card ob-card">Мой номер в Night Concierge · <strong>{overview.data.selfPromoterId}</strong></p>}
       {((section === 'calendar' && !night) || (section === 'bookings' && canBook)) && <RemoteState {...overview} />}
       {section === 'calendar' && !night && overview.data && <section className="po-card ob-card">
         {overview.data.nights.length === 0 && <p>Предстоящих ночей пока нет.</p>}
+        {!canBook && <p className="work-muted">Бронирование доступно только с отдельным разрешением.</p>}
         <ul className="promoter-list">{overview.data.nights.map((item) => <li key={item.id}>
           {canBook && overview.data?.canBook ?
             <button className="ob-button" onClick={() => {setMember('');setNight(item);}}>{time(item)}</button> :
@@ -135,15 +148,20 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
         </li>)}</ul>
       </section>}
       {section === 'calendar' && night && canBook && <>
-        <p>{time(night)}</p>
+        <p className="work-soft">{time(night)}</p>
         <RemoteState {...availability} />
         {notice && <p role="status" className="po-notice">{notice}</p>}
         {!table && tables && <section className="po-card ob-card">
           {!tables.bookable ? <p>Бронирование на эту ночь сейчас недоступно.</p> :
             tables.tables.length === 0 && <p>Нет подключённых к бронированию столов.</p>}
-          <ul className="promoter-list">{tables.tables.map((item) => <li key={item.id}>
-            <button className="ob-button" disabled={!item.available || waiting} onClick={() => {
+          {tables.bookable && tables.tables.length>0 && <div className="work-row">
+            <strong>Свободно · {tables.tables.filter(t=>t.available).length} из {tables.tables.length}</strong>
+            <button type="button" className="ob-button" aria-pressed={availableOnly} onClick={()=>showAvailable(!availableOnly)}>
+              {availableOnly?'Все столы':'Только свободные'}</button></div>}
+          <ul className="promoter-list promo-places">{filteredTables?.map((item) => <li key={item.id}>
+            <button className="ob-button" disabled={!tables.bookable || !item.available || waiting} onClick={() => {
               setNotice('');
+              setMember(origins.length===1 ? origins[0].member : '');
               setTable(item);
             }}>
               <strong>Стол {item.number} · {item.hall}</strong>
@@ -153,7 +171,7 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
         </section>}
         {table && <form className="po-card ob-card promoter-form" onSubmit={(event) => {
           event.preventDefault();
-          if (!origin || waiting || command.blocked || !guestName.trim() || !tables?.tables.some((item) => item.id === table.id && item.available)) return;
+          if (!origin || waiting || command.blocked || !guestName.trim() || !tableAvailable) return;
           command.run(path + '/bookings', {
             action: 'promoter_create_booking', ...(origin.member==='own'?{}:{member:origin.member}), nightId: night.id, tableId: table.id,
             guestName: guestName.trim(), guests: Number(guests), confirmed: true,
@@ -168,14 +186,17 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
           });
         }}>
           <h2>Стол {table.number} · {table.hall}</h2>
+          <p className="work-muted">Вместимость · {table.capacity}</p>
           <fieldset className="ob-fields" disabled={command.blocked}>
-            {origins.length>1 && <label className="ob-field"><span>От чьего имени</span><select required value={member} onChange={e=>setMember(e.target.value)}>
+            {!waiting && !tableAvailable && <p role="alert">Условия изменились. Вернитесь к выбору стола.</p>}
+            {!waiting && member && !origin && <p role="alert">Прежний источник брони недоступен. Выберите заново.</p>}
+            {origins.length>0 && (origins.length>1 || !origin) && <label className="ob-field"><span>От чьего имени</span><select required value={origin?.member ?? ''} onChange={e=>setMember(e.target.value)}>
               <option value="">Выберите источник</option>{origins.map(o=><option key={o.member} value={o.member}>{o.name}</option>)}</select></label>}
-            {origin && origin.member!=='own' && <p>Команда · {origin.name}</p>}
+            {origin && <p>{origin.member==='own' ? 'Личная бронь' : 'Команда · '+origin.name}</p>}
             <label className="ob-field"><span>Имя гостя</span><input value={guestName} onChange={(event) => setGuestName(event.target.value)} maxLength={160} required /></label>
             <label className="ob-field"><span>Количество гостей</span><input type="number" inputMode="numeric" value={guests} min={1} max={table.capacity}
               onChange={(event) => setGuests(event.target.value)} required /></label>
-            <button className="ob-button po-primary" disabled={waiting || !tables?.tables.some((item) => item.id === table.id && item.available)}>
+            <button className="ob-button po-primary" disabled={waiting || !origin || !tableAvailable}>
               Подтвердить бронирование
             </button>
           </fieldset>
@@ -185,12 +206,16 @@ export function PromoterCabinet({ initialSection, credential, profile, leave, re
       </>}
       {section === 'bookings' && canBook && overview.data?.canBook && <section className="po-card ob-card">
         {!overview.data.bookings?.length && <p>У вас пока нет бронирований.</p>}
-        <ul className="promoter-list">{overview.data.bookings?.map((booking) => <li key={booking.id} className="ob-team-row">
+        {Boolean(overview.data.bookings?.length) && <>
+          <WorkSearch query={query} setQuery={setQuery} label="Гость или стол" />
+          <p className="work-muted">По загруженным броням · {visibleBookings?.length} из {overview.data.bookings?.length}</p>
+        </>}
+        <ul className="promoter-list">{visibleBookings?.map((booking) => <li key={booking.id} className="ob-team-row">
           <strong>{booking.guestName || 'Бронь'} · стол {booking.tableNumber}</strong>
           <span>{date(booking.date)} · {statuses[booking.status]}</span>
         </li>)}</ul>
       </section>}
-      {section === 'invitations' && canInvite && <GuestInvitationStaff clubId={profile.id} credential={credential} promoterOnly />}
+      {section === 'invitations' && canInvite && <GuestInvitationStaff initialNight={initialNight} onState={onInvite} clubId={profile.id} credential={credential} promoterOnly />}
     </div>
-  </Shell>;
+  </WorkPage>;
 }

@@ -1,6 +1,9 @@
+import { countLabel } from './countLabel';
 import { ManagerAccess, type AccessOption } from './ManagerAccess';
 import { EffectiveActions, ManagerFields, ManagerProfileEditor } from './ManagerProfileEditor';
-import { managerActions } from './managerCapabilities';
+import StaffTasks, { staffTasksPath, type TaskListData } from './StaffTasks';
+import { useRemote } from './onboarding.hooks';
+import { actionCondition, coveredBy, managerActions } from './managerCapabilities';
 import InvitationDelivery, { invitationRole, invitationScope } from './InvitationDelivery';
 import { useEffect, useMemo, useState } from 'react';
 import { OnboardingError } from './onboarding.api';
@@ -49,6 +52,7 @@ type RevokedAssignment = Pick<Assignment, 'id' | 'recipientLabel' | 'displayName
   role: ManagerRole | StaffRole;
   revokedAt: string;
 };
+const assignmentCount = (n: number) => countLabel(n, 'назначение', 'назначения', 'назначений');
 const staffName = (item: Pick<Assignment, 'recipientLabel' | 'displayName' | 'username'>) =>
   item.recipientLabel || item.displayName || (item.username ? '@' + item.username : 'Сотрудник');
 const staffRole = (role: ManagerRole | StaffRole) => isManagerRole(role) ? businessRoleNames[role] : roleNames[role];
@@ -173,6 +177,89 @@ function employeeCards(data: Managers): Managers {
   return { ...data, roles, assignments };
 }
 
+type StaffItem = Manager | LegacyAssignment;
+type Person = { manager: Manager[]; legacy: LegacyAssignment[] };
+function peopleInClub(view?: Managers) {
+  const people = new Map<string, Person>();
+  function person(item: Assignment) {
+    let p = people.get(item.userId);
+    if (!p) {
+      p = { manager: [], legacy: [] };
+      people.set(item.userId, p);
+    }
+    return p;
+  }
+  view?.assignments.forEach((item) => person(item).manager.push(item));
+  view?.legacyAssignments?.forEach((item) => person(item).legacy.push(item));
+  return people;
+}
+const sourceName = (item: StaffItem) =>
+  (
+    ({
+      FLOOR_MANAGER: 'Менеджер',
+      ENTRANCE_MANAGER: 'Вход · прежнее назначение',
+      FINANCE_MANAGER: 'Финансы · прежнее назначение',
+    }) as Record<string, string>
+  )[item.role] ?? staffRole(item.role);
+
+function knownActions(item: StaffItem) {
+  if (!isManagerRole(item.role)) return [];
+  const m = item as Manager;
+  const codes = [
+    ...new Set([
+      ...(m.permissions ?? []),
+      ...(m.supportPermissions ?? []),
+      ...(m.guestPermissions ?? []),
+      ...(m.delegations ?? []).map((d) => d.permission),
+      ...(m.accessOptions ?? []).filter((o) => o.enabled).map((o) => o.permission),
+    ]),
+  ];
+  const names: Record<string, string> = {
+    ...operationNames,
+    ...managerActions,
+    ...promoterDelegationNames,
+    ...supportNames,
+    ...guestProgramNames,
+  };
+  return [...new Set([...codes, ...Object.keys(managerActions).filter((c) => coveredBy(c, codes))])]
+    .filter((c) => names[c] && !actionCondition(c, codes))
+    .map((c) => names[c]);
+}
+
+function AssignmentSummary({
+  items,
+  title,
+  exclude = [],
+}: {
+  items: StaffItem[];
+  title: string;
+  exclude?: string[];
+}) {
+  return (
+    <section className="mn-permissions">
+      <h3>{title}</h3>
+      {items.length === 0 && <p>Других видимых назначений нет.</p>}
+      {items.map((item) => {
+        const actions = knownActions(item).filter((a) => !exclude.includes(a));
+        return (
+          <div key={item.role + item.id}>
+            <b>{sourceName(item)}</b>
+            <p>{actions.length ? actions.join(' · ') : 'Отдельные полномочия не подтверждены.'}</p>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+function staffSnapshot(roster: Managers, userId: string) {
+  const same = (item: StaffItem) => item.userId === userId;
+  return JSON.stringify([
+    roster.version,
+    roster.assignments.filter(same),
+    roster.legacyAssignments?.filter(same),
+  ]);
+}
+
 export function validManagers(view: Managers) {
   return (
     typeof view.name === 'string' &&
@@ -233,6 +320,7 @@ export function validManagers(view: Managers) {
   );
 }
 type Props = {
+  initialPanel?: 'active' | 'invitations' | 'history';
   inviting: boolean;
   receiptId?: string;
   issued: (id: string) => void;
@@ -247,6 +335,7 @@ type Intent = {
   id: string;
   version: string;
   clubVersion: string;
+  snapshot?:string;
   action:
     | 'confirm'
     | 'revoke_invitation'
@@ -257,7 +346,7 @@ type Intent = {
 import { PromoEditor } from './PromoPanel';
 export default function ClubManagers({
   inviting,
-  receiptId,
+  receiptId, initialPanel,
   issued: showDelivery,
   openInvite,
   credential,
@@ -280,12 +369,26 @@ export default function ClubManagers({
   const [chosenRole, setRole] = useState<ManagerRole>('CLUB_MANAGER');
   const role = view?.roles.includes(chosenRole) ? chosenRole : view?.roles[0] ?? chosenRole;
   const team = Boolean(view?.roles.includes('FLOOR_MANAGER'));
+  const clubTeam =
+    team &&
+    !view?.roles.includes('CLUB_MANAGER') &&
+    [...(view?.assignments ?? []), ...(view?.legacyAssignments ?? [])].every((item) => Boolean(item.userId));
+  const people = useMemo(() => peopleInClub(view), [view]);
+  const [personId, setPersonId] = useState<string>();
+  const [taskPerson, setTaskPerson] = useState<string>();
+  const person = clubTeam && personId ? people.get(personId) : undefined;
+  const visibleAssignments = person
+    ? (roster?.assignments.filter(m => m.userId === personId).length ?? 0) + person.legacy.length
+    : 0;
+
   const [personal, setPersonal] = useState({ title: '', actions: [] as string[] });
   const flexible = role === 'FLOOR_MANAGER' && Boolean(view?.managerOptions?.length);
   const packagePermissions = permissionList(view?.rolePermissions?.[role]);
   const [intent, setIntent] = useState<Intent>();
-  const [panel, setPanel] = useState<'active' | 'invitations' | 'history'>('active');
+  const [panel, setPanel] = useState<'active' | 'invitations' | 'history'>(initialPanel ?? 'active');
   const [selected, setSelected] = useState<{ id: string; legacy: boolean }>();
+  const [confirming,setConfirming]=useState(false);
+  const [verified,setVerified]=useState<string>();
   const [refused, setRefused] = useState(false);
   const refresh = remote.refresh;
   useEffect(() => {
@@ -316,9 +419,11 @@ export default function ClubManagers({
   }, [command.blocked, denied, reportPending]);
   useEffect(() => {
     if (denied) {
+      setConfirming(false);
       setLabel('');
       setPersonal({ title: '', actions: [] });
       setSelected(undefined);
+      setPersonId(undefined);setTaskPerson(undefined);setVerified(undefined);
       setPanel('active');
       setIntent(undefined);
       setInput('');
@@ -347,9 +452,80 @@ export default function ClubManagers({
   const currentManager = selected && !selected.legacy ? view?.assignments.find(({ id }) => id === selected.id) : undefined;
   const currentLegacy = selected?.legacy ? view?.legacyAssignments?.find(({ id }) => id === selected.id) : undefined;
   const currentStaff = currentManager ?? currentLegacy;
+  const combined = person && [...person.manager, ...person.legacy];
+  const showingPerson = Boolean(person && !currentStaff);
+  const itemCount = clubTeam
+    ? people.size
+    : (view?.assignments.length ?? 0) + (view?.legacyAssignments?.length ?? 0);
+  const visibleUser = currentStaff ?? combined?.[0];
+  const taskList = useRemote<TaskListData>(
+    credential,
+    clubTeam && visibleUser && !intent && !taskPerson ? staffTasksPath(id) : null,
+  );
+  useEffect(() => {
+    if (taskPerson && view && !remote.stale && taskPerson !== visibleUser?.userId) setTaskPerson(undefined);
+  }, [taskPerson, view, remote.stale, visibleUser?.userId]);
+  const recipients = taskList.data?.recipients?.filter((r) => r.id === visibleUser?.userId);
+  const taskButton =
+    visibleUser && recipients?.length && !taskList.stale ? (
+      <button
+        type="button"
+        className="ob-button po-primary"
+        disabled={blocked}
+        onClick={() => {
+          if (!editorDirty || leave()) setTaskPerson(visibleUser.userId);
+        }}
+      >
+        Поставить поручение
+      </button>
+    ) : null;
+  const currentSnapshot = roster && currentStaff ? staffSnapshot(roster, currentStaff.userId) : undefined;
+  const [editBasis, setEditBasis] = useState<string>();
+  const changed = Boolean(
+    (editorDirty && editBasis && editBasis !== currentSnapshot) ||
+      (verified &&
+        (verified !== currentSnapshot ||
+          (command.error instanceof OnboardingError && command.error.status === 409))),
+  );
+  useEffect(() => {
+    if (!editorDirty && currentSnapshot) setEditBasis(currentSnapshot);
+  }, [currentSnapshot, editorDirty]);
+  const personSources = roster?.assignments.filter((item) => item.userId === currentStaff?.userId) ?? [];
+  const touched: StaffItem[] = currentLegacy
+    ? [currentLegacy]
+    : personSources.filter((item) =>
+        currentManager?.managerSources
+          ? Object.hasOwn(currentManager.managerSources, item.id)
+          : currentManager?.id === item.id,
+      );
+  const kept = [
+    ...personSources,
+    ...(roster?.legacyAssignments ?? []).filter((m) => m.userId === currentStaff?.userId),
+  ].filter((item) => !touched.includes(item));
+  const groupLabel = currentManager?.managerSources
+    ? 'Отозвать ' + assignmentCount(touched.length) + ' менеджера'
+    : currentManager?.role === 'PROMOTER'
+      ? 'Отозвать назначение промоутера'
+      : 'Отозвать назначение';
+  const retained = (
+    <>
+      <AssignmentSummary items={kept} title={!kept.length ? 'Другие назначения' : kept.length === 1 ? 'Сохранится другое назначение' : 'Сохранятся другие назначения'} />
+      <p className="ma-note">
+        Показаны только доступные вам назначения этого клуба. Поручения автоматически не переносятся.
+      </p>
+    </>
+  );
+  function openAssignment(item: StaffItem, legacy: boolean) {
+    if (!command.blocked) command.reset();
+    setEditBasis(roster ? staffSnapshot(roster, item.userId) : undefined);
+    setVerified(undefined);
+    setSelected({ id: item.id, legacy });
+  }
+
   const history = [...(view?.revokedAssignments ?? []), ...(view?.revokedLegacyAssignments ?? [])]
     .sort((a, b) => b.revokedAt.localeCompare(a.revokedAt));
   function resetIntent() {
+    setConfirming(false);
     setIntent(undefined);
     setInput('');
   }
@@ -366,10 +542,30 @@ export default function ClubManagers({
       ? view?.assignments.find((item) => item.id === intent.id)
       : undefined;
   const assignment = legacyAssignment || managerAssignment;
+  const checkRevoke = Boolean(isAssignment && intent?.snapshot);
+  const previewRevoke = checkRevoke && !confirming;
+  const stopped =
+    checkRevoke &&
+    (intent?.snapshot !== currentSnapshot ||
+      !assignment?.canRevoke ||
+      (command.error instanceof OnboardingError && command.error.status === 409));
+  const changedAfterUnknown = stopped && command.unknown && Boolean(view) && !denied;
+  const reopen = () => {
+    if (remote.loading || remote.revalidating || remote.error || command.saving) return;
+    if (command.unknown && (!changedAfterUnknown || !command.acknowledgeUnknown())) return;
+    resetIntent();
+    setVerified(undefined);
+    setSelected(undefined);
+    setPersonId(assignment?.userId);
+    command.reset();
+    remote.revalidate();
+  };
+
   const validIntent =
     view &&
     intent &&
     intent.clubVersion === view.version &&
+    (!intent.snapshot || (currentSnapshot===intent.snapshot && !(command.error instanceof OnboardingError && command.error.status===409))) &&
     (isAssignment
       ? assignment?.canRevoke === true &&
         assignment.version === intent.version &&
@@ -385,9 +581,15 @@ export default function ClubManagers({
   ) => {
     if (view && !blocked) {
       command.reset();
+      if (clubTeam && currentStaff) {
+        requestAnimationFrame(() => document.querySelector('.mn-revoke')?.closest('main')?.scrollTo?.(0, 0));
+      }
       setRefused(false);
       setInput('');
+      if(clubTeam && currentStaff)remote.revalidate();
+      setConfirming(false);
       setIntent({
+        snapshot:clubTeam && currentStaff?currentSnapshot:undefined,
         id: item.id,
         version: item.version,
         clubVersion: view.version,
@@ -395,6 +597,9 @@ export default function ClubManagers({
       });
     }
   };
+  if(taskPerson && taskPerson===visibleUser?.userId && !denied && clubTeam && view)
+    return <StaffTasks key={taskPerson} credential={credential} club={id} name={view.name} recipientId={taskPerson} employeeName={staffName(visibleUser)} checkingEmployee={remote.stale || remote.revalidating} initialView="create"
+      leave={()=>{setTaskPerson(undefined);remote.revalidate()}} reportDirty={reportDirty} reportPending={reportPending}/>;
   return (
     <Shell
       title={
@@ -402,13 +607,14 @@ export default function ClubManagers({
           ? team ? 'Пригласить сотрудника' : 'Пригласить управляющего'
           : receiptId
             ? team ? 'Приглашение в команду' : 'Приглашение управляющего'
-            : currentStaff ? staffName(currentStaff) : team ? 'Команда клуба' : 'Управляющие'
+            : visibleUser ? staffName(visibleUser) : team ? 'Команда клуба' : 'Управляющие'
       }
       subtitle={currentStaff ? undefined : view?.name}
       back={() => {
         if (command.blocked && !denied) return;
-        if (intent && !denied) { resetIntent(); return; }
-        if (currentStaff && !denied) { if (leave()) setSelected(undefined); return; }
+        if (intent && !denied) { if(confirming && !stopped)setConfirming(false);else resetIntent(); return; }
+        if (currentStaff && !denied) { if (leave()) {setSelected(undefined);setVerified(undefined)} return; }
+        if (showingPerson && !denied) {setPersonId(undefined);return}
         if (panel !== 'active' && !denied) { setPanel('active'); return; }
         if (denied || leave()) back();
       }}
@@ -500,6 +706,10 @@ export default function ClubManagers({
                       </ul>
                     </section>
                   )}
+                  {role === 'NETWORK_MANAGER' && <p className="po-notice">
+                    Управляющий сети сможет настраивать выбранные заведения, читать их операционные и финансовые отчёты,
+                    назначать и отзывать управляющих этих клубов. Владельцем бизнеса остаётесь вы.
+                  </p>}
                   {role === 'NETWORK_MANAGER' && otherClubs.length > 0 && (
                     <fieldset disabled={blocked || Boolean(intent)}>
                       <legend>Дополнительные заведения</legend>
@@ -561,7 +771,7 @@ export default function ClubManagers({
             </section>
           ) : (
             <>
-              {!currentStaff && view.canWrite && view.roles.length > 0 && (
+              {!currentStaff && !showingPerson && view.canWrite && view.roles.length > 0 && (
                 <button
                   className="po-primary"
                   disabled={blocked || Boolean(intent)}
@@ -570,9 +780,9 @@ export default function ClubManagers({
                   {team ? 'Пригласить сотрудника' : 'Пригласить управляющего'}
                 </button>
               )}
-              {!currentStaff && <nav className="ob-team-tabs" aria-label="Разделы команды">
-                <button type="button" className="ob-button" aria-label={'Сотрудники · ' + (view.assignments.length + (view.legacyAssignments?.length ?? 0))} aria-pressed={panel === 'active'} disabled={Boolean(intent)} onClick={() => setPanel('active')}>
-                  <span>Сотрудники</span><small>{view.assignments.length + (view.legacyAssignments?.length ?? 0)}</small>
+              {!currentStaff && !showingPerson && <nav className="ob-team-tabs" aria-label="Разделы команды">
+                <button type="button" className="ob-button" aria-label={'Сотрудники · ' + itemCount} aria-pressed={panel === 'active'} disabled={Boolean(intent)} onClick={() => setPanel('active')}>
+                  <span>Сотрудники</span><small>{itemCount}</small>
                 </button>
                 <button type="button" className="ob-button" aria-label={'Приглашения · ' + view.invitations.length} aria-pressed={panel === 'invitations'} disabled={Boolean(intent)} onClick={() => setPanel('invitations')}>
                   <span>Приглашения</span><small>{view.invitations.length}</small>
@@ -581,7 +791,7 @@ export default function ClubManagers({
                   <span>Отозваны</span><small>{history.length}</small>
                 </button>
               </nav>}
-              {!currentStaff && panel === 'invitations' && (
+              {!currentStaff && !showingPerson && panel === 'invitations' && (
               <section className="ob-section">
                 <h2>Приглашения</h2>
                 {view.invitations.length === 0 && (
@@ -629,12 +839,17 @@ export default function ClubManagers({
                 ))}
               </section>
               )}
-              {!currentStaff && panel === 'active' && <section className="ob-team-active" aria-label="Действующие сотрудники">
+              {!currentStaff && !showingPerson && panel === 'active' && <section className={clubTeam?'ob-team-active mn-team':'ob-team-active'} aria-label="Действующие сотрудники">
                 {!view.assignments.length && !view.legacyAssignments?.length && (
                   <p>{team ? 'Сотрудники пока не назначены.' : 'Управляющие пока не назначены.'}</p>
                 )}
                 <ul className="ob-team-list">
-                  {view.assignments.map((item) => {
+                  {clubTeam ? Array.from(people.entries()).map(([userId,p])=>{
+                    const items=[...p.manager,...p.legacy], first=items[0];
+                    return <li key={userId}><button type="button" className="ob-team-row" onClick={()=>{
+                      if(items.length===1)openAssignment(first,!p.manager.length);else setPersonId(userId);
+                    }}><strong>{staffName(first)}</strong><span>{items.map(item=>item.positionTitle||sourceName(item)).join(' · ')}</span></button></li>;
+                  }):view.assignments.map((item) => {
                     const additional = (item.delegations?.length ?? 0) + (item.supportPermissions?.length ?? 0) + (item.guestPermissions?.length ?? 0);
                     return <li key={item.id}><button className="ob-team-row" type="button" onClick={() => setSelected({ id: item.id, legacy: false })}>
                       <strong>{staffName(item)}</strong>
@@ -642,7 +857,7 @@ export default function ClubManagers({
                         additional > 0 ? ' · Доп. права: ' + additional : ''}</span>
                     </button></li>;
                   })}
-                  {view.legacyAssignments?.map((item) => (
+                  {!clubTeam && view.legacyAssignments?.map((item) => (
                     <li key={'legacy-' + item.id}><button className="ob-team-row" type="button" onClick={() => setSelected({ id: item.id, legacy: true })}>
                       <strong>{staffName(item)}</strong>
                       <span>{staffRole(item.role)} · прежнее назначение</span>
@@ -650,7 +865,7 @@ export default function ClubManagers({
                   ))}
                 </ul>
               </section>}
-              {!currentStaff && panel === 'history' && <section className="ob-section">
+              {!currentStaff && !showingPerson && panel === 'history' && <section className="ob-section">
                 <h2>Отозванные назначения</h2>
                 {!history.length && <p>Отозванных назначений пока нет.</p>}
                 <ul className="ob-team-list">
@@ -660,10 +875,29 @@ export default function ClubManagers({
                   </li>)}
                 </ul>
               </section>}
-              {currentStaff && <section className="po-card ob-card ob-team-detail" aria-label="Карточка сотрудника">
+              {showingPerson && person && combined && <section className="mn-person" aria-label="Карточка сотрудника">
+                <p>Видимые назначения в клубе · {visibleAssignments}</p>
+                {taskButton}
+                {combined.map((item,index)=>{
+                  const legacy=index>=person.manager.length;
+                  const group=(item as Manager).managerSources;
+                  const items=group?roster?.assignments.filter(a=>Object.hasOwn(group,a.id))??[]:[item];
+                  return <article key={item.role+item.id} className="ob-card po-card">
+                    <h2>{item.positionTitle||sourceName(item)}</h2>
+                    <button type="button" className="ob-button" onClick={()=>openAssignment(item,legacy)}>{'Открыть · '+sourceName(item)}</button>
+                    <AssignmentSummary items={items} title="Известные полномочия"/>
+                  </article>;
+                })}
+                <p className="ma-note">Назначения этого клуба изменяются отдельно. Показаны доступные вам данные.</p>
+              </section>}
+              {currentStaff && !intent && <section className={'po-card ob-card ob-team-detail'+(clubTeam?' mn-detail':'')} aria-label="Карточка сотрудника">
                 <StaffIdentity key={currentStaff.id} item={currentStaff} club={view.name} />
+                {clubTeam && !person && taskButton}
+                {clubTeam && <details><summary>Действующие назначения и полномочия</summary>
+                  <AssignmentSummary items={touched} title="Выбранное назначение"/>{retained}
+                </details>}
                 {currentManager?.role==='FLOOR_MANAGER' && !intent && currentManager.canRevoke &&
-                  <PromoEditor key={currentManager.id} credential={credential} club={id} assignment={currentManager.id}/>}
+                  <PromoEditor key={'promo-'+currentManager.id} credential={credential} club={id} assignment={currentManager.id}/>}
                 {currentManager && !intent && (<>
                     {currentManager.accessOptions?.length && !view.managerOptions ? <ManagerAccess key={currentManager.id + ':' + view.version}
                       options={currentManager.accessOptions} label={code => accessNames[code]} disabled={blocked}
@@ -671,14 +905,16 @@ export default function ClubManagers({
                         action: 'access_set', expectedVersion: view.version, assignmentId: currentManager.id,
                         expectedAssignmentVersion: currentManager.version, changes, confirmed: true,
                       }, () => undefined)} /> : null}
-                    {currentManager.accessOptions?.length && view.managerOptions ? <ManagerProfileEditor key={currentManager.id + ':' + view.version}
-                      options={currentManager.accessOptions} onDirty={setEditorDirty} positionTitle={currentManager.positionTitle} disabled={blocked}
+                    {currentManager.accessOptions?.length && view.managerOptions ? <ManagerProfileEditor key={currentManager.id + ':' + (editorDirty?editBasis:currentSnapshot)}
+                      options={currentManager.accessOptions} onDirty={setEditorDirty} positionTitle={currentManager.positionTitle} disabled={blocked || changed}
+                      verify={clubTeam?()=>{setVerified(currentSnapshot);remote.revalidate()}:undefined}
+                      remaining={clubTeam?retained:undefined}
                       apply={(changes, positionTitle) => run({
                         ...(positionTitle !== undefined ? { positionTitle } : {}),
                         managerSources: currentManager.managerSources,
                         action: 'access_set', expectedVersion: view.version, assignmentId: currentManager.id,
                         expectedAssignmentVersion: currentManager.version, changes, confirmed: true,
-                      }, () => undefined)} /> : null}
+                      }, () => {setVerified(undefined);setEditorDirty(false)})} /> : null}
                     {!currentManager.accessOptions && currentManager.role === 'FLOOR_MANAGER' && currentManager.canRevoke && Boolean(view.delegablePermissions?.length) && (
                       <fieldset disabled={blocked || Boolean(intent)}>
                         <legend>Делегированные настройки</legend>
@@ -757,31 +993,45 @@ export default function ClubManagers({
                       </fieldset>
                     )}
                 </>)}
-                {currentStaff.canRevoke && !intent && (
+                {changed && <p role="alert">Назначения изменились. Вернитесь в список и проверьте актуальные полномочия.</p>}
+                {currentStaff.canRevoke && !intent && !changed && (
                   <button type="button" className="ob-button" disabled={blocked} onClick={() => { if (!editorDirty || leave()) begin(currentStaff, selected?.legacy ? 'revoke_legacy_assignment' : 'revoke_assignment'); }}>
-                    {selected?.legacy ? 'Отозвать прежнее назначение' : 'Отозвать назначение'}
+                    {selected?.legacy ? 'Отозвать прежнее назначение' : clubTeam?groupLabel:'Отозвать назначение'}
                   </button>
                 )}
               </section>}
-              {intent && (
-                <section className="po-card ob-card">
+              {stopped && <section className="po-card ob-card mn-revoke">
+                <h2>{changedAfterUnknown ? 'Результат отзыва неизвестен' : 'Отзыв остановлен'}</h2>
+                <p role="alert">
+                  {changedAfterUnknown
+                    ? 'Ответ не получен. Назначения уже изменились. Проверьте их заново без повтора отзыва.'
+                    : 'Список обновился. Проверьте состав назначений и полномочия ещё раз.'}
+                </p>
+                <button type="button" className="po-primary"
+                  disabled={remote.loading || remote.revalidating || Boolean(remote.error) || command.saving}
+                  onClick={reopen}>
+                  {assignment?'Заново открыть карточку':'К списку сотрудников'}
+                </button>
+              </section>}
+              {intent && !stopped && (
+                <section className={'po-card ob-card'+(isAssignment && clubTeam?' mn-revoke':'')}>
                   <h2>
                     {intent.action === 'confirm'
                       ? 'Подтверждение назначения'
                       : 'Подтверждение отзыва'}
                   </h2>
-                  <p>
+                  {!confirming && <p>
                     {isAssignment
                       ? assignment ? staffName(assignment) : ''
                       : invitation?.recipientLabel}{' '}
                     · {view.name}
-                  </p>
+                  </p>}
                   {legacyAssignment && (
                     <p>
                       Прежнее назначение · {roleNames[legacyAssignment.role]}
                     </p>
                   )}
-                  {managerAssignment && (
+                  {managerAssignment && !checkRevoke && (
                     <p>{businessRoleNames[managerAssignment.role]}</p>
                   )}
                   {intent.action === 'confirm' && invitation && sources.includes(invitation.role) && <>
@@ -798,15 +1048,25 @@ export default function ClubManagers({
                       />
                     </Field>
                   )}
-                  {isAssignment && (
-                    <Field label="Причина отзыва">
-                      <input
-                        maxLength={255}
-                        value={input}
-                        onChange={(event) => setInput(event.target.value)}
-                      />
-                    </Field>
-                  )}
+                  {previewRevoke && currentStaff && <>
+                    <AssignmentSummary items={touched} exclude={kept.flatMap(knownActions)} title="Прекращаемые полномочия"/>
+                    {retained}
+                  </>}
+                  {previewRevoke && <p className="ma-note">Перед подтверждением ещё раз проверим состав и версии назначений.</p>}
+                  {isAssignment && !confirming && <Field label="Причина отзыва">
+                    {checkRevoke?<textarea rows={2} maxLength={255} value={input} onChange={event=>setInput(event.target.value)}/>:
+                      <input maxLength={255} value={input} onChange={event=>setInput(event.target.value)}/>}
+                  </Field>}
+                  {checkRevoke && confirming && currentStaff && <>
+                    <div className="mn-revoke-summary">
+                      <strong>{touched.length === 1 ? 'Прекратится' : 'Прекратятся'} · {touched.map(sourceName).join(' + ')}</strong>
+                      <p>{kept.length?(kept.length === 1 ? 'Останется · ' : 'Останутся · ')+kept.map(sourceName).join(', '):'Других видимых назначений нет.'}</p>
+                      <small>Только известные назначения. Поручения не переносятся.</small>
+                    </div>
+                    <p className="mn-reason">Причина · {input}</p>
+                    {remote.revalidating && <p role="status">Сверяем назначения и версии…</p>}
+                    <strong className="mn-confirm">{staffName(currentStaff)} · {view.name}</strong>
+                  </>}
                   {view.version !== intent.clubVersion && (
                     <p role="alert">
                       Список обновился. Отмените действие и проверьте
@@ -814,10 +1074,16 @@ export default function ClubManagers({
                     </p>
                   )}
                   <button
-                    className="po-primary"
+                    className={checkRevoke && confirming?'ob-button ob-danger':'po-primary'}
                     disabled={blocked || !validIntent}
                     onClick={() => {
                       if (blocked || !validIntent) return;
+                      if(previewRevoke){
+                        setConfirming(true);
+                        remote.revalidate();
+                        requestAnimationFrame(()=>document.querySelector('.mn-revoke')?.scrollIntoView?.({block:'start'}));
+                        return;
+                      }
                       run(
                         {
                           action: intent.action,
@@ -847,17 +1113,16 @@ export default function ClubManagers({
                   >
                     {intent.action === 'confirm'
                       ? 'Назначить управляющего'
-                      : 'Подтвердить отзыв'}
+                      : previewRevoke?'Проверить отзыв':checkRevoke ? groupLabel : 'Подтвердить отзыв'}
                   </button>
                   <button
                     className="ob-button"
                     disabled={command.blocked}
                     onClick={() => {
-                      setIntent(undefined);
-                      setInput('');
+                      resetIntent();
                     }}
                   >
-                    Отмена
+                    {checkRevoke && confirming?'Вернуться без изменений':'Отмена'}
                   </button>
                 </section>
               )}
@@ -865,7 +1130,7 @@ export default function ClubManagers({
           )}
         </>
       )}
-      <CommandState command={command} refresh={remote.refresh} />
+      {!changedAfterUnknown && <CommandState command={command} refresh={remote.refresh} />}
     </Shell>
   );
 }

@@ -176,7 +176,7 @@
 }
 .gc-timer strong { color: var(--nc-text); }
 .gc-checkout-fields { display: grid; grid-template-columns: minmax(0, .65fr) minmax(0, 1fr); gap: .7rem; }
-.gc-shell .gc-checkout form { gap: .7rem; margin-bottom: .25rem; }
+.gc-shell .gc-checkout form { gap: 8px; margin-block: 7px .25rem; }
 .gc-shell .gc-checkout form p { margin-block: 0; }
 .gc-checkout .gc-arrival-date { font-size: .9rem; }
 .gc-optional { margin-inline-start: .2rem; font-size: .875rem; }
@@ -247,9 +247,83 @@
 .gc-deposit-total > :last-child { font-size: 1.2rem; }
 .gc-checkout-wait { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 7px; }
 .gc-individual { padding-block-start: 7px; border-top: 1px solid var(--nc-line); }
+.gc-shell .gc-checkout .gc-terms-contact { text-align: left; min-height: 44px; border-top: 1px solid var(--nc-line); }
 .gc-checkout .gc-no-payment { text-align: center; }
 .gc-resume, .gc-home-booking { margin-bottom: 12px; }
 .gc-all-dates { width: 100%; text-align: end; }
 .gc-map-deposits { margin-top: 8px; }
 .gc-map-deposits summary { min-height: 40px; padding-block: 8px; cursor: pointer; }
 .gc-map-deposits dl > div { padding: 6px 0; border-top: 1px solid var(--nc-line); }
+
+/* Guest flows, outside staff editors and the embedded showcase preview. */
+main.gc-shell {
+  --gc-safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) +
+    var(--tg-content-safe-area-inset-top, 0px));
+  padding-top: max(12px, var(--gc-safe-top));
+  overflow-wrap: anywhere;
+}
+.gc-directory-list input { font-size: 1rem; background: var(--nc-card); }
+.gc-directory .gc-directory-row { margin: 0; }
+.gc-event-links, .gc-checkout-top, .gc-filter-tables {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  justify-content: space-between;
+}
+.gc-event-links { margin-bottom: 6px; }
+.gc-event-links .gc-back:only-child { margin-right: auto; }
+.gc-shell .gc-checkout-top h1 { font-size: 1.3rem; }
+.gc-shell .gc-checkout-top .gc-back { min-height: 44px; }
+.gc-shell .gc-checkout-table { margin: 6px 0; font-size: .94rem; }
+.gc-shell .gc-checkout-table h2 { font-size: 1.13rem; line-height: 1.25; }
+.gc-checkout-table p:last-child, .gc-resume .gc-muted { color: var(--nc-muted); }
+.gc-shell .gc-checkout .gc-timer { margin-block: 7px; background: var(--nc-card); color: var(--nc-text); font-size: .94rem; }
+.gc-checkout .gc-timer strong { font-size: 1.1rem; color: var(--nc-accent); }
+.gc-shell .gc-checkout input { font-size: 1rem; scroll-margin-block: 72px 80px; }
+.gc-shell .gc-table-choice {
+  margin-top: -6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+.gc-table-choice h2 { min-width: 0; }
+.gc-shell .gc-table-choice button {
+  flex: none; max-width: 55%; min-height: 44px; font-size: .91rem; line-height: 1.25;
+  text-align: end; text-wrap: balance;
+}
+.gc-shell .gc-event-hold {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px;
+  padding: 9px 12px; border-radius: var(--nc-control-radius); background: var(--nc-tint);
+}
+.gc-event-hold span { font-weight: 650; color: var(--nc-accent); font-variant-numeric: tabular-nums; }
+.gc-shell .gc-switch-copy p:first-child { margin-top: 0; }
+.gc-shell .gc-switch-copy p + p { color: var(--nc-muted); }
+.gc-checkout .gc-deposit-total, .gc-checkout .gc-deposit-line { flex-wrap: wrap; }
+.gc-checkout .gc-deposit-total strong:last-child, .gc-deposit-line span:last-child {
+  max-width: 100%; font-variant-numeric: tabular-nums;
+}
+/* On short viewports a pinned timer covers the deposit breakdown at the end of the form. */
+@media (max-height: 739px) {
+  main.gc-shell:has(.gc-checkout) { padding-bottom: calc(64px + var(--gc-nav-bottom-inset)); }
+}
+@media (min-height: 740px) {
+  .gc-shell[data-keyboard="false"] .gc-checkout .gc-timer {
+    position: sticky; top: max(4px, var(--gc-safe-top)); z-index: 1;
+    box-shadow: 0 1px 0 var(--nc-line);
+  }
+}
+.gc-shell .gc-filter-tables span { font-size: .9rem; color: var(--nc-muted); }
+.gc-filter-tables button { border: 1px solid var(--nc-line); padding: .35rem .7rem; border-radius: 9px; }
+.gc-filter-tables button[aria-pressed="true"] { color: var(--nc-accent); border-color: currentColor; font-weight: 650; background: var(--nc-tint); }
+.gc-shell .gc-table-list .gc-row { margin-block: 6px; padding: 8px 10px; row-gap: 2px; }
+.gc-shell .gc-table-list .gc-row > svg { grid-row: 1 / span 3; }
+.gc-shell .gc-table-list .gc-row span:last-of-type { font-variant-numeric: tabular-nums; color: var(--nc-text); }
+.gc-shell .gc-table-list .gc-row:disabled { opacity: .85; }
+.gc-shell .gc-table-list .gc-row span { font-size: .92rem; line-height: 1.27; }
+.gc-shell .gc-invitation { padding: 14px; }
+.gc-shell .gc-invitation p { margin-block: 6px; }
+.gc-shell .gc-invite-qr { display: grid; place-items: center; }
+.gc-invite-qr canvas { border-radius: 10px; max-width: 100%; scroll-margin-block: 12px 84px; }
+.gc-deposit .gc-special { display: block; color: var(--nc-accent); font-size: .88rem; font-weight: 650; }

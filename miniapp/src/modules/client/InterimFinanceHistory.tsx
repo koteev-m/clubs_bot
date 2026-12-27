@@ -113,54 +113,66 @@ export default function InterimFinanceHistory({
                 </>
               )}
             </dl>
-            <details>
-              <summary>Сохранённые показатели</summary>
-              <dl className="finance-shift-data">
-                {row.people && (
-                  <>
-                    <div>
-                      <dt>Женщины</dt>
-                      <dd>{row.people.women}</dd>
-                    </div>
-                    <div>
-                      <dt>Мужчины</dt>
-                      <dd>{row.people.men}</dd>
-                    </div>
-                    <div>
-                      <dt>Отказы</dt>
-                      <dd>{row.people.rejected}</dd>
-                    </div>
-                  </>
-                )}
-                {row.bracelets?.map((item) => (
-                  <div key={item.id}>
-                    <dt>{item.name}</dt>
-                    <dd>{item.count ?? 'Не указано'}</dd>
-                  </div>
-                ))}
-                {row.articles?.map((item) => (
-                  <div key={item.id}>
-                    <dt>{item.name}</dt>
-                    <dd>
-                      {item.reportSource === 'COUNT'
-                        ? (item.amountMinor ?? 'Не указано')
-                        : signedMoney(item.amountMinor)}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
-            {row.reason && <p>Исправление ручных показателей: {row.reason}</p>}
-            {row.corrections
-              .filter((item) => !prior.has(item.id))
-              .map((item) => (
-                <p key={item.id}>
-                  Поправка в журнале поступлений: {item.reason}
-                </p>
-              ))}
+            <SavedFinanceFields row={row} prior={prior} />
           </details>
         );
       })}
     </section>
+  );
+}
+
+export function SavedFinanceFields({
+  row,
+  prior,
+}: {
+  row: InterimFinanceEntry;
+  prior: Set<string>;
+}) {
+  return (
+    <>
+      <details>
+        <summary>Сохранённые показатели</summary>
+        <dl className="finance-shift-data">
+          {row.people && (
+            <>
+              <div>
+                <dt>Женщины</dt>
+                <dd>{row.people.women}</dd>
+              </div>
+              <div>
+                <dt>Мужчины</dt>
+                <dd>{row.people.men}</dd>
+              </div>
+              <div>
+                <dt>Отказы</dt>
+                <dd>{row.people.rejected}</dd>
+              </div>
+            </>
+          )}
+          {row.bracelets?.map((item) => (
+            <div key={item.id}>
+              <dt>{item.name}</dt>
+              <dd>{item.count ?? 'Не указано'}</dd>
+            </div>
+          ))}
+          {row.articles?.map((item) => (
+            <div key={item.id}>
+              <dt>{item.name}</dt>
+              <dd>
+                {item.reportSource === 'COUNT'
+                  ? (item.amountMinor ?? 'Не указано')
+                  : signedMoney(item.amountMinor)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+      {row.reason && <p>Исправление ручных показателей: {row.reason}</p>}
+      {row.corrections
+        .filter((item) => !prior.has(item.id))
+        .map((item) => (
+          <p key={item.id}>Поправка в журнале поступлений: {item.reason}</p>
+        ))}
+    </>
   );
 }

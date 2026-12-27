@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { OnboardingError } from './onboarding.api';
 import { useRemote } from './onboarding.hooks';
 import { RemoteState, Shell } from './OnboardingShared';
-import { PromoterOutcomeMetrics, type PromoterOutcomeReport } from './PromoterAnalytics';
+import { CreditMethod, PromoterOutcomeMetrics, type PromoterOutcomeReport } from './PromoterAnalytics';
 import ReportExportButton from './ReportExportButton';
 import './operationalReports.css';
 
@@ -44,7 +44,7 @@ type ClubReport = {
 };
 type Subject = { id: string; name: string };
 type SelectedPromoter = { subject: Subject; outcomes: PromoterOutcomeReport };
-type Report = ClubReport & {
+export type Report = ClubReport & {
   exportVersion?: string;
   promoterOptions?: Subject[];
   promoter?: SelectedPromoter;
@@ -56,10 +56,10 @@ type Report = ClubReport & {
 
 const totals = [
   ['entrants', 'Отметки прихода'],
-  ['bookings', 'Все брони'],
+  ['bookings', 'Всего броней'],
   ['cancelledBookings', 'Отмены'],
   ['noShowBookings', 'Неявки'],
-  ['usedTables', 'Использованные столы'],
+  ['usedTables', 'Использовано столов'],
   ['sessions', 'Фактические посадки'],
 ] as const;
 
@@ -110,7 +110,7 @@ function MetricsView({ metrics, byNight = false }: { metrics: Metrics | null; by
       <dl className="operational-counters">
         {totals.map(([key, label]) => (
           <div key={key}>
-            <dt>{key === 'usedTables' && !byNight ? 'Столы, сумма по ночам' : label}</dt>
+            <dt>{key === 'usedTables' && !byNight ? 'Использовано столов, сумма по ночам' : label}</dt>
             <dd>{metrics[key]}</dd>
           </div>
         ))}
@@ -141,7 +141,7 @@ function Comparison({ label, baseline, other }: { label: string; baseline: Summa
       <dl className="operational-sources">
         {totals.map(([key, name]) => (
           <div key={key}>
-            <dt>{key === 'usedTables' ? 'Столы, сумма по ночам' : name}</dt>
+            <dt>{key === 'usedTables' ? 'Использовано столов, сумма по ночам' : name}</dt>
             <dd>{baseline.metrics?.[key] ?? '—'} / {other.metrics?.[key] ?? '—'}</dd>
           </div>
         ))}
@@ -186,10 +186,15 @@ function PromoterResults({ subject, outcomes }: SelectedPromoter) {
   return (
     <section className="po-card ob-card operational-report" aria-label="Результаты промоутера">
       <h3>{subject.name}</h3>
+      <p className="po-muted">Промоутер №{subject.id} · Только начавшиеся ночи</p>
       {outcomes.from && outcomes.to && <p>{dateLabel(outcomes.from)} — {dateLabel(outcomes.to)}</p>}
       {outcomes.partial && outcomes.totals && <p>Итоги промоутера неполные. Для части ночей нет данных.</p>}
       {outcomes.nights.some((night) => night.preliminary && night.metrics) && <p>Включает предварительные данные.</p>}
       {outcomes.totals ? <PromoterOutcomeMetrics metrics={outcomes.totals} bookingTitle="Бронирования промоутера" /> : <p>Показатели промоутера недоступны.</p>}
+      <details className="operational-details">
+        <summary>Как считаем</summary>
+        <CreditMethod />
+      </details>
       {outcomes.nights.length > 0 && <h4>Результаты по ночам</h4>}
       {outcomes.nights.map((night) => (
         <details className="operational-details" key={night.id}>
@@ -201,13 +206,14 @@ function PromoterResults({ subject, outcomes }: SelectedPromoter) {
   );
 }
 
-export function OperationalReportPanel({ id, credential }: { id: string; credential: string }) {
-  const [period, setPeriod] = useState('current');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+export function OperationalReportPanel({ id, credential, initial }: { id: string; credential: string; initial?: Query }) {
+  const [period, setPeriod] = useState(initial?.period ?? 'current');
+  const [from, setFrom] = useState(initial?.from ?? '');
+  const [to, setTo] = useState(initial?.to ?? '');
   const [comparisonClubId, setComparisonClubId] = useState('');
   const [promoterId, setPromoterId] = useState('');
-  const [query, setQuery] = useState<Query>({ period: 'current' });
+  const [invalidated, setInvalidated] = useState(false);
+  const [query, setQuery] = useState<Query>(initial ?? { period: 'current' });
   const remote = useRemote<Report>(credential, '/api/client/clubs/' + id + '/operations/reports', query, {
     onSuccess: (data) => {
       if (data.clubId !== id || !Array.isArray(data.nights) || !data.summary ||
@@ -229,6 +235,7 @@ export function OperationalReportPanel({ id, credential }: { id: string; credent
     <section className="operational-panel" aria-label="Операционные показатели">
       <form className="po-card ob-card cm-preparation operational-report" onSubmit={(event) => {
         event.preventDefault();
+        setInvalidated(false);
         setQuery({
           period,
           ...(period === 'range' ? { from, to } : {}),
@@ -238,7 +245,7 @@ export function OperationalReportPanel({ id, credential }: { id: string; credent
       }}>
         <h2>Операционные показатели</h2>
         <p>Приходы считаются по отметкам входа. Полная посещаемость по ним неизвестна. Столы и посадки считаются по журналу посадок.</p>
-        <label>Период <select value={period} onChange={(event) => setPeriod(event.target.value)}>
+        {!initial&&<><label>Период <select value={period} onChange={(event) => setPeriod(event.target.value)}>
           <option value="current">Текущая ночь</option>
           <option value="previous">Предыдущая ночь</option>
           <option value="week">7 дней</option>
@@ -249,6 +256,7 @@ export function OperationalReportPanel({ id, credential }: { id: string; credent
           <label>Начальная дата <input type="date" required value={from} onChange={(event) => setFrom(event.target.value)} /></label>
           <label>Конечная дата <input type="date" required value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} /></label>
         </>}
+        </>}
         {!!report?.comparisonClubs.length && (
           <label>Клуб для сравнения <select value={comparisonClubId} onChange={(event) => setComparisonClubId(event.target.value)}>
             <option value="">Без сравнения клубов</option>
@@ -258,12 +266,15 @@ export function OperationalReportPanel({ id, credential }: { id: string; credent
         {!!report?.promoterOptions?.length && (
           <label>Промоутер <select value={promoterId} onChange={(event) => setPromoterId(event.target.value)}>
             <option value="">Все операционные показатели</option>
-            {report.promoterOptions.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+            {report.promoterOptions.map((subject) => <option key={subject.id} value={subject.id}>{subject.name} · №{subject.id}</option>)}
           </select></label>
         )}
         <button className="po-primary" type="submit" disabled={remote.loading}>Показать</button>
       </form>
       <RemoteState {...remote} />
+      {invalidated && report?.promoter && <p role="status">
+        Данные или доступ изменились. Проверьте обновлённый отчёт перед выгрузкой.
+      </p>}
       {report && (
         <>
           {report.comparisonUnavailable && <p role="status">Клуб для сравнения недоступен.</p>}
@@ -271,6 +282,7 @@ export function OperationalReportPanel({ id, credential }: { id: string; credent
           {!report.comparisonUnavailable && !report.promoterUnavailable && (
             <ReportExportButton credential={credential} path={'/api/client/clubs/' + id + '/operations/reports/export'}
               filters={query} version={report.exportVersion} filename={'operations-' + id + '.csv'}
+              onInvalidated={report.promoter ? () => { setInvalidated(true); remote.refresh(); } : undefined}
               refresh={remote.refresh} description="В CSV войдут операционные ночи, статусы данных и выбранные сравнения." />
           )}
           <ClubResults report={report} />

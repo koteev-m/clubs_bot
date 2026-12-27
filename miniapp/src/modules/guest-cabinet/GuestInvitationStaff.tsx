@@ -1,11 +1,13 @@
+import './invitation-search.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTelegram } from '../../app/providers/TelegramProvider';
 import { RemoteState } from '../client/OnboardingShared';
 import { authorityLost } from '../client/onboarding.api';
 import { useRemote } from '../client/onboarding.hooks';
+import { localValue } from '../client/promo';
 import { wallTimeOptions } from '../client/calendar';
 import { errorStatus, guestApi } from './guest-api';
-import { nightHours } from './guest-format';
+import { dates, nightHours } from './guest-format';
 import { guestInvitationRoot, invitationError, InvitationDetails, type GuestInvitationCard, type GuestInvitationNight } from './GuestInvitations';
 
 interface StaffInvitations {
@@ -22,7 +24,10 @@ interface IssuedInvitation {
   delivery?: 'delivered' | 'failed' | 'unconfirmed';
 }
 
-export function GuestInvitationStaff({ clubId, credential, promoterOnly = false }: { clubId: string; credential: string; promoterOnly?: boolean }) {
+export function GuestInvitationStaff({ clubId, credential, promoterOnly = false, initialNight, onState }: {
+  clubId: string; credential: string; promoterOnly?: boolean;
+  initialNight?: string; onState?: (busy:boolean, dirty:boolean)=>void;
+}) {
   const request = useMemo(() => guestApi(credential), [credential]);
   const webApp = useTelegram();
   const scope = promoterOnly ? '?scope=promoter' : '';
@@ -36,6 +41,7 @@ export function GuestInvitationStaff({ clubId, credential, promoterOnly = false 
   const [name, setName] = useState('');
   const [conditions, setConditions] = useState('');
   const [expiry, setExpiry] = useState('');
+  const [adjustExpiry, setAdjustExpiry] = useState(false);
   const [telegram, setTelegram] = useState(false);
   const [recipient, setRecipient] = useState('');
   const [consent, setConsent] = useState(false);
@@ -58,6 +64,19 @@ export function GuestInvitationStaff({ clubId, credential, promoterOnly = false 
     });
   const data = remote.data;
   const refresh = remote.refresh;
+  const firstNight = useRef(true);
+  const selected = data?.nights?.find(item => item.id === nightId);
+  const dirty = Boolean(name.trim() || conditions.trim() || expiry || recipient || telegram || consent);
+  useEffect(() => {
+    if (!firstNight.current || !data?.nights?.length) return;
+    firstNight.current = false;
+    const start = data.nights.find(item=>item.id===initialNight) ?? (data.nights.length===1 ? data.nights[0] : undefined);
+    if (start) setNightId(start.id);
+  }, [data, initialNight]);
+  useEffect(() => {
+    onState?.(busy,dirty);
+    return () => onState?.(false,false);
+  }, [busy,dirty,onState]);
   useEffect(() => () => closeScanner.current?.(), []);
 
   const command = useCallback(async (url: string, body: object, label: string, onResult?: (result: IssuedInvitation) => void) => {
@@ -107,11 +126,15 @@ export function GuestInvitationStaff({ clubId, credential, promoterOnly = false 
 
   function issue() {
     const night = data?.nights?.find((item) => item.id === nightId);
-    if (!night) return;
+    if (!night || !data?.canIssue || remote.stale || remote.loading || remote.error || busy) return;
     const [day, time] = expiry.split('T');
     const earlier = expiry ? wallTimeOptions(day, time, night.timezone) : [];
     if (expiry && earlier.length !== 1) {
       setError('Укажите однозначное время окончания в местном времени клуба.');
+      return;
+    }
+    if (earlier[0] && Date.parse(earlier[0]) > Date.parse(night.endsAt)) {
+      setError('Срок приглашения не может быть позже конца выбранной ночи.');
       return;
     }
     void command('', {
@@ -123,13 +146,23 @@ export function GuestInvitationStaff({ clubId, credential, promoterOnly = false 
       setName('');
       setConditions('');
       setExpiry('');
+      setAdjustExpiry(false);
       setRecipient('');
       setConsent(false);
     });
   }
 
-  return <section className="ob-card po-card">
-    <h2>Персональные приглашения</h2>
+  const searchBar = data && <form className="work-invitation-search" onSubmit={event => {
+    event.preventDefault(); const value=query.trim();
+    if (value===search) refresh(); else setSearch(value);
+  }}>
+    <input type="search" className="work-filter" aria-label="Найти гостя по имени или фамилии"
+      placeholder="Имя или фамилия" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/>
+    <button className="ob-button" type="submit" disabled={busy}>Найти</button>
+    {search && <button type="button" className="ob-button" disabled={busy} onClick={()=>{setQuery('');setSearch('')}}>Сбросить</button>}
+  </form>;
+  return <section className={promoterOnly?'work-invitations':'ob-card po-card'}>
+    {!promoterOnly && <h2>Персональные приглашения</h2>}
     <RemoteState {...remote} />
     {error && <p role="alert">{error}{' '}<button className="ob-button" onClick={refresh}>Обновить</button></p>}
     {notice && <p role="status">{notice}</p>}
@@ -143,17 +176,33 @@ export function GuestInvitationStaff({ clubId, credential, promoterOnly = false 
       }}>Скопировать ссылку</button>
       {created.delivery && <p>{created.delivery === 'delivered' ? 'Telegram принял сообщение.' : 'Доставка не подтверждена. Передайте ссылку гостю лично.'}</p>}
     </div>}
-    {data?.canIssue && (data.nights?.length ? <form className="ob-fields" onSubmit={(event) => { event.preventDefault(); issue(); }}>
+    {promoterOnly && searchBar}
+    {data?.canIssue && (!promoterOnly || !search) && (data.nights?.length ? <form className={promoterOnly?'ob-fields ob-card po-card':'ob-fields'} onSubmit={(event) => { event.preventDefault(); issue(); }}>
       <h3>Новое приглашение</h3>
-      <label className="ob-field">Ночь <select required value={nightId} onChange={(event) => { setNightId(event.target.value); setExpiry(''); }}>
+      {promoterOnly && <small className="work-muted">От своего имени · вне гостевого списка</small>}
+      <label className="ob-field">Ночь <select required value={nightId} onChange={(event) => { setNightId(event.target.value); setExpiry(''); setAdjustExpiry(false); }}>
         <option value="">Выберите ночь</option>
         {data.nights.map((night) => <option key={night.id} value={night.id}>{night.title || 'Клубная ночь'} · {nightHours(night)}</option>)}
       </select></label>
+      {selected && <small className="work-muted">Событие · {nightHours(selected)}</small>}
       <label className="ob-field">ФИО гостя <input required maxLength={160} value={name} onChange={(event) => setName(event.target.value)} /></label>
       <label className="ob-field">Условия <textarea maxLength={1000} value={conditions} onChange={(event) => setConditions(event.target.value)} /></label>
-      <label className="ob-field">Закончить действие раньше (местное время клуба)
-        <input type="datetime-local" value={expiry} onChange={(event) => setExpiry(event.target.value)} />
-      </label>
+      {selected && <div className="invitation-deadline">
+        {adjustExpiry ? <>
+          <label className="ob-field">Приглашение действует до
+            <input type="datetime-local" required value={expiry} max={localValue(selected.endsAt, selected.timezone)}
+              onChange={(event) => setExpiry(event.target.value)} />
+          </label>
+          <small>Время клуба. Конец ночи · {dates(selected.endsAt, selected.timezone)}</small>
+          <button type="button" className="ob-button" onClick={()=>{setExpiry(''); setAdjustExpiry(false);}}>До конца ночи</button>
+        </> : <>
+          <span>Приглашение действует до <strong>{dates(selected.endsAt, selected.timezone)}</strong> по времени клуба</span>
+          <button type="button" className="ob-button" onClick={()=>{
+            setExpiry(localValue(selected.endsAt, selected.timezone));
+            setAdjustExpiry(true);
+          }}>Указать более ранний срок</button>
+        </>}
+      </div>}
       {data.canDeliver && <>
         <label className="ob-field"><input type="checkbox" checked={telegram} onChange={(event) => setTelegram(event.target.checked)} /> Доставить в Telegram</label>
         {telegram && <>
@@ -161,16 +210,15 @@ export function GuestInvitationStaff({ clubId, credential, promoterOnly = false 
           <label className="ob-field"><input type="checkbox" required checked={consent} onChange={(event) => setConsent(event.target.checked)} /> Гость согласен получить сообщение от клуба</label>
         </>}
       </>}
-      <button className="ob-button" disabled={busy} type="submit">Создать приглашение</button>
+      <button className="ob-button po-primary" disabled={busy || !selected || !name.trim() || remote.stale || !!remote.error} type="submit">Создать приглашение</button>
     </form> : <p>Приглашение можно создать после подготовки клубной ночи.</p>)}
-    {data && <form className="ob-fields" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); refresh(); }}>
-      <label className="ob-field">Поиск по ФИО <input maxLength={160} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-      <button className="ob-button" type="submit">Найти</button>
-    </form>}
+    {!promoterOnly && searchBar}
+    {promoterOnly && data && <h2 className="work-row">{search?'Совпадения':'Выданные приглашения'} · {data.invitations.length}</h2>}
+    {promoterOnly && search && dirty && <p className="po-notice">Черновик сохранён в форме. Сбросьте поиск, чтобы вернуться к нему.</p>}
     {data?.canAdmit && typeof webApp.showScanQrPopup === 'function' && <button className="ob-button" disabled={busy}
       onClick={scan}>Сканировать QR приглашения</button>}
     {data?.invitations.length === 0 && <p>{search ? 'Приглашения по этому имени не найдены.' : 'Приглашений пока нет.'}</p>}
-    {data?.invitations.map((invite) => <article className="ob-card" key={invite.id}>
+    {data?.invitations.map((invite) => <article className="ob-card po-card" key={invite.id}>
       <InvitationDetails invite={invite} />
       {invite.canAdmit && <button className="ob-button" disabled={busy}
         onClick={() => void command('/' + invite.id + '/admit', {}, 'Вход отмечен')}>Отметить вход по ФИО</button>}

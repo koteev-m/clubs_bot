@@ -1,3 +1,4 @@
+import LeaderDesk,{type LeaderMemory,type ManagerPanel} from './LeaderDesk';
 import type { ClientAuthorityFailure } from './onboarding.api';
 import { IncludedActions } from './ManagerProfileEditor';
 import { managerActions } from './managerCapabilities';
@@ -318,6 +319,8 @@ function ClientWorkspace({
   const createSaving = useRef(false);
   createSaving.current = createClub.saving;
   const dirty = useRef(false);
+  const leaders = useRef<LeaderMemory>({ views: new Map(), deniedFinance: new Set() });
+  const managerPanel=useRef<{club:string;panel:ManagerPanel}>();
   const localWorkspaceMemory = useRef(new Map<string, WorkspaceLocation>());
   const offerInitialShortcut = useRef(screen.type === 'home');
   const approvedBack = useRef<number | null>(null);
@@ -505,8 +508,12 @@ function ClientWorkspace({
     );
   if (screen.type === 'templates')
     return <ClubTemplates key={credential + ':' + screen.id} credential={credential} clientId={screen.id}
-      back={() => goBack(window.history.state?.clientTrail?.at(-1) === 'new:' + screen.id + ':'
-        ? { type: 'new', id: screen.id } : { type: 'space', id: screen.id })}
+      back={() => {
+        const parent=window.history.state?.clientTrail?.at(-1);
+        const club=/^club:([1-9]\d*):$/.exec(parent??'');
+        goBack(club?{type:'club',id:club[1]}:parent === 'new:' + screen.id + ':'
+          ? { type: 'new', id: screen.id } : { type: 'space', id: screen.id });
+      }}
       reportDirty={reportDirty} reportPending={reportSectionPending} />;
   if (screen.type === 'network-profile') {
     const parent = window.history.state?.clientTrail?.at(-1);
@@ -517,7 +524,11 @@ function ClientWorkspace({
   }
   if (screen.type === 'space')
     return (
-      <ClientSpace
+      <ClientSpace memory={leaders.current}
+        returnToClub={(() => {
+          const source=/^club:([1-9]\d*):$/.exec(window.history.state?.clientTrail?.at(-1)??'');
+          return source?()=>goBack({type:'club',id:source[1]}):undefined;
+        })()}
         key={screen.id}
         credential={credential}
         id={screen.id}
@@ -561,7 +572,7 @@ function ClientWorkspace({
     const inviting = screen.type === 'invite-manager';
     const receiptId = screen.type === 'managers' ? screen.invitationId : undefined;
     return (
-      <ClubManagers
+      <ClubManagers initialPanel={managerPanel.current?.club===screen.id?managerPanel.current.panel:undefined}
         key={(inviting || receiptId ? 'manager-invite:' : 'managers:') + screen.id}
         credential={credential}
         id={screen.id}
@@ -689,7 +700,12 @@ function ClientWorkspace({
     screen.id
   )
     return (
-      <ClubCabinet
+      <ClubCabinet leaderBack={()=>{
+          const previous=/^(club|space):([1-9]\d*):$/.exec(window.history.state?.clientTrail?.at(-1)??'');
+          goBack(previous?{type:previous[1]==='space'?'space':'club',id:previous[2]}:{type:'home'});
+        }} leaderMemory={leaders.current}
+        managers={(panel)=>{managerPanel.current={club:screen.id!,panel};navigate({type:'managers',id:screen.id!})}}
+        openOrg={(type,id)=>navigate({type,id})}
         key={screen.type + ':' + screen.id}
         credential={credential}
         sessionEpoch={sessionEpoch}
@@ -781,13 +797,16 @@ function ClientHome({
     clients?.flatMap(({ clubs = [] }) => clubs.map((club) => [club.id, club] as const)),
   ).values());
   const directClub = operatingClubs.length === 1 ? operatingClubs[0].id : undefined;
-  const directSpace = operatingClubs.length === 0 && clients?.length === 1 ? clients[0].id : undefined;
+  const organisation=clients?.length===1?clients[0]:undefined;
+  const identity=useRemote<OnboardingContext>(credential,offerShortcut&&organisation&&operatingClubs.length>1&&organisation.businessOwner===undefined?
+    '/api/client/clients/'+organisation.id+'/onboarding':null);
+  const directSpace = clients?.length === 1 && (operatingClubs.length === 0 || clients[0].businessOwner===true||(identity.data?.id===clients[0].id&&identity.data.businessOwner)) ? clients[0].id : undefined;
   useEffect(() => {
     if (!offerShortcut || savedScreen().type !== 'home') return;
     if (directClub) navigate({ type: 'club', id: directClub }, true);
     else if (directSpace) navigate({ type: 'space', id: directSpace }, true);
   }, [directClub, directSpace, navigate, offerShortcut]);
-  if (offerShortcut && (directClub || directSpace || (!clients && !remote.error)))
+  if (offerShortcut && (directClub || directSpace || identity.loading || (!clients && !remote.error)))
     return <Shell title="Проверяем доступ к кабинету…" closeAtRoot>{null}</Shell>;
   return (
     <Shell
@@ -1098,7 +1117,7 @@ function InvitationScreen({
   );
 }
 
-function ClientSpace({
+function ClientSpace({memory,returnToClub,
   credential,
   id,
   back,
@@ -1107,12 +1126,22 @@ function ClientSpace({
   credential: string;
   id: string;
   back: () => void;
+  memory:LeaderMemory;
+  returnToClub?:()=>void;
   navigate: (screen: Screen) => void;
 }) {
   const remote = useRemote<OnboardingContext>(
     credential,
     '/api/client/clients/' + id + '/onboarding',
   );
+  const org=remote.data;
+  if(org?.businessOwner&&org.id===id)return <LeaderDesk org={org} returnToClub={returnToClub} credential={credential}
+    exit={()=>{if(window.confirm('Завершить рабочую сессию?'))void endWorkingSession(credential).catch(()=>window.alert('Не удалось завершить сессию. Повторите попытку.'))}}
+    memory={memory} back={back} openClub={club=>navigate({type:'club',id:club})}
+    openOrg={type=>navigate({type,id})}
+    applications={org.permissions.includes('client.application.manage')&&
+     <ApplicationList credential={credential} path={'/api/client/clients/'+id+'/applications/search'}
+       open={app=>navigate({type:'application',id:app.id})}/>}/>;
   return (
     <Shell
       title={remote.data?.name ?? 'Клиентское пространство'}

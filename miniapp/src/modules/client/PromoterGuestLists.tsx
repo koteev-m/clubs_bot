@@ -1,7 +1,9 @@
+import { Pencil, Trash2 } from 'lucide-react';
 import { PromoBulk } from './PromoBulk';
 import { useEffect, useId, useRef, useState } from 'react';
 import { localDay, nightHours, time } from '../guest-cabinet/guest-format';
-import { CommandState, RemoteState, Shell } from './OnboardingShared';
+import { WorkPage, WorkSearch, matchesWorkSearch } from './WorkPage';
+import { CommandState, RemoteState } from './OnboardingShared';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { OnboardingError } from './onboarding.api';
 import { GuestListRegistrationLink } from './GuestListRegistrationLink';
@@ -35,7 +37,8 @@ function nightOption(night: Night, timeZone: string, date: Intl.DateTimeFormat) 
   return `${start} ${time(night.start, timeZone)}–${end}${time(night.end, timeZone)}`;
 }
 
-export function PromoterGuestLists({ credential, club, clubName, leave, reportPending, reportDirty }: {
+export function PromoterGuestLists({ credential, club, clubName, leave, reportPending, reportDirty, initialNight }: {
+  initialNight?: string;
   credential: string;
   club: string;
   clubName: string;
@@ -44,6 +47,9 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
   reportDirty: (dirty: boolean) => void;
 }) {
   const [selected, setSelected] = useState('');
+  const [query, setQuery] = useState('');
+  const [listsQuery,filterLists] = useState('');
+  const [linkDraft, setLinkDraft] = useState(false);
   const [title, setTitle] = useState('');
   const [night, setNight] = useState('');
   const [mode, setMode] = useState<Mode>();
@@ -60,6 +66,13 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
   const path = '/api/client/clubs/' + club + '/promoter/guest-lists';
   const readOptions = { retainOnForeground: true, retainOnFailure: true };
   const overview = useRemote<Overview>(credential, selected ? null : path, undefined, readOptions);
+  const applyInitial=useRef(true);
+  useEffect(()=>{
+    if (overview.data && applyInitial.current) {
+      applyInitial.current=false;
+      if (initialNight && overview.data.nights.some(n=>n.id===initialNight)) setNight(initialNight);
+    }
+  },[initialNight,overview.data]);
   const timeZone = overview.data?.timezone;
   const nightDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', timeZone });
   const selectedNight = overview.data?.nights.find((option) => option.id === night);
@@ -68,7 +81,9 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
   const blocked = command.blocked || linkBusy;
   const detail = view.data?.id === selected ? view.data : undefined;
   const fresh = Boolean(detail && !view.loading && !view.stale && !view.error);
-  const draft = selected ? Boolean(bulkDirty || raw.trim() || mode === 'rename') : Boolean(title.trim() || night);
+  const draft = selected ? Boolean(bulkDirty || raw.trim() || linkDraft || mode === 'rename') : Boolean(title.trim() || (night && night!==initialNight));
+  const matches=detail?.entries.filter(e=>matchesWorkSearch(query,e.name));
+  const lists=overview.data?.lists.filter(list=>matchesWorkSearch(listsQuery,list.title,list.date));
   const preview = previewGuestNames(raw, detail?.entries.filter((item) => item.id !== entry?.id).map((item) => item.name) ?? [], mode === 'bulk');
 
   useEffect(() => {
@@ -82,7 +97,8 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
   }, [draft, reportDirty]);
 
   useEffect(() => {
-    if (mode) editorHeading.current?.focus();
+    if (mode==='bulk') document.querySelector<HTMLTextAreaElement>('.promoter-workspace .pc textarea')?.focus();
+    else if (mode) editorHeading.current?.focus();
   }, [mode]);
 
   useEffect(() => {
@@ -90,6 +106,7 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
   }, [command.unknown, command.error]);
 
   function showEditor(next?: Mode, item?: Entry) {
+    if (next && linkDraft && !window.confirm('Открыть редактор без сохранения условий для ссылки?')) return;
     setMode(next);
     setBulkDirty(false);
     setEntry(item);
@@ -103,6 +120,7 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
     if (blocked || (draft && !window.confirm('Выйти без сохранения изменений?'))) return;
     if (mode) showEditor();
     else if (selected) {
+      setQuery('');
       setSelected('');
       setNotice('');
     } else leave();
@@ -112,6 +130,7 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
     command.run(path, change, (saved) => {
       if (!saved.id) return false;
       setSelected(saved.id);
+      setQuery('');
       setTitle('');
       setNight('');
       showEditor();
@@ -131,12 +150,24 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
   const specialError = error === 'guest_list_duplicate_names' ? 'В списке появились совпадающие имена. Обновите список и проверьте предварительный просмотр.' :
     error === 'guest_list_full' ? 'В этом списке уже достигнут предел записей.' : '';
 
-  return <Shell title={detail?.title ?? 'Гостевые списки'} subtitle={clubName} back={back} backDisabled={blocked}>
+  return <WorkPage title={detail?.title ?? 'Гостевые списки'} subtitle={clubName} back={back} backDisabled={blocked} tools={detail && !mode?<button className="ob-button" type="button" onClick={()=>document.getElementById('promo-register')?.scrollIntoView({block:'start'})}>По ссылке</button>:!selected && overview.data && overview.data.lists.length>0 ?
+      <button type="button" className="ob-button" onClick={()=>document.querySelector<HTMLInputElement>('#promo-new input')?.focus()}>+ Список</button>:undefined}>
     <div className="promoter-workspace">
       <RemoteState {...(selected ? view : overview)} />
       {notice && <p className="po-notice" role="status">{notice}</p>}
       {!selected && overview.data && <>
-        <form className="po-card ob-card promoter-form" onSubmit={(event) => {
+        {overview.data.lists.length>0 && <section className="po-card ob-card">
+          <h2>Мои списки · {overview.data.lists.length}</h2>
+          {overview.data.lists.length>4 && <WorkSearch label="Название списка или дата" query={listsQuery} setQuery={filterLists}/>}
+          {!lists?.length && <p>Списков по этому запросу нет.</p>}
+          <ul className="promoter-list">{lists?.map((list) => <li key={list.id}>
+            <button className="ob-button" disabled={blocked} onClick={() => { setQuery('');setSelected(list.id); setNotice(''); }}>
+              <strong>{list.title}</strong><span>{new Date(list.date + 'T00:00:00Z').toLocaleDateString('ru-RU', { timeZone: 'UTC' })}
+               {list.collecting===false?' · запись закрыта':!list.editable?' · просмотр':''}</span>
+            </button>
+          </li>)}</ul>
+         </section>}
+        <form className="po-card ob-card promoter-form promo-new-list" id="promo-new" onSubmit={(event) => {
           event.preventDefault();
           if (night && title.trim() && !overview.stale && !overview.error && !blocked) {
             submit({ action: 'create', nightId: night, title: title.trim() }, 'Список создан.');
@@ -165,15 +196,7 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
             </button>
           </fieldset>
         </form>
-        <section className="po-card ob-card">
-          <h2>Мои списки</h2>
-          {overview.data.lists.length === 0 && <p>Списков пока нет.</p>}
-          <ul className="promoter-list">{overview.data.lists.map((list) => <li key={list.id}>
-            <button className="ob-button" disabled={blocked} onClick={() => { setSelected(list.id); setNotice(''); }}>
-              <strong>{list.title}</strong><span>{new Date(list.date + 'T00:00:00Z').toLocaleDateString('ru-RU', { timeZone: 'UTC' })}</span>
-            </button>
-          </li>)}</ul>
-        </section>
+        {overview.data.lists.length===0 && <p className="work-muted">Списков пока нет.</p>}
       </>}
       {detail && <>
         {mode === 'bulk' && <div className="pc"><fieldset disabled={!fresh||blocked||!detail.editable||detail.collecting===false}>
@@ -225,31 +248,35 @@ export function PromoterGuestLists({ credential, club, clubName, leave, reportPe
           Обновить данные
         </button>}
       </div>
-      {detail && !mode && <GuestListRegistrationLink credential={credential} key={detail.id}
-        path={path + '/' + detail.id + '/registration'} editable={detail.editable && detail.collecting!==false} onPending={setLinkBusy} />}
+
       {detail &&
         <section className="po-card ob-card">
-          <h2>Гости</h2>
+          <div className="work-row"><h2>Гости · {query ? matches?.length+' из ' : ''}{detail.entries.length}</h2>
+          <span className="work-muted">Ночь {detail.date.split('-').reverse().join('.')}</span></div>
           {!detail.editable && <p>Список доступен для просмотра.</p>}
           {detail.collecting===false && <p>Новая запись закрыта.</p>}
-          {detail.editable && detail.collecting!==false && !mode && <div className="cm-actions">
+          {detail.editable && detail.collecting!==false && !mode && <div className="work-pair">
             <button className="ob-button" disabled={!fresh || blocked} onClick={() => showEditor('single')}>Добавить гостя</button>
             <button className="ob-button" disabled={!fresh || blocked} onClick={() => showEditor('bulk')}>Вставить список ФИО</button>
           </div>}
           {detail.entries.length === 0 && <p>В списке пока нет гостей.</p>}
-          <ul className="promoter-list">{detail.entries.map((item) => <li className="ob-team-row promoter-guest" key={item.id}>
+          {detail.entries.length>0 && <WorkSearch label="Найти гостя по имени или фамилии" placeholder="Имя или фамилия" query={query} setQuery={setQuery}/>}
+          {query && !matches?.length && <p>Такого имени в списке нет.</p>}
+          <ul className="promoter-list">{matches?.map((item) => <li className="ob-team-row promoter-guest" key={item.id}>
             <strong>{item.name}</strong>
-            <span>{item.registered ? 'Самостоятельная запись' : 'Добавлен вручную'}</span>
+            <small>{item.registered ? 'Самостоятельная запись' : 'Добавлен вручную'} · №{item.id}</small>
             <span>{statusLabels[item.status] ?? 'Статус ещё не отображается'}</span>
-            {item.editable && !mode && <div className="cm-actions">
-              <button className="ob-button" disabled={!fresh || blocked} onClick={() => showEditor('rename', item)}>Изменить<span className="promoter-guest-sr"> {item.name}</span></button>
-              <button className="ob-button" disabled={!fresh || blocked} onClick={() => {
-                if (window.confirm('Удалить запись гостя «' + item.name + '»?')) edit('remove_entry', { entryId: item.id }, 'Гость удалён.');
-              }}>Удалить<span className="promoter-guest-sr"> {item.name}</span></button>
+            {item.editable && !mode && <div className="promoter-guest-actions">
+              <button className="ob-button" disabled={!fresh || blocked} aria-label={'Изменить ' + item.name} onClick={() => showEditor('rename', item)}><Pencil size={17} aria-hidden /></button>
+              <button className="ob-button" disabled={!fresh || blocked} aria-label={'Удалить ' + item.name} onClick={() => {
+                if (window.confirm('Удалить запись гостя «' + item.name + '» из списка? Запись №' + item.id)) edit('remove_entry', { entryId: item.id }, 'Гость удалён.');
+              }}><Trash2 size={17} aria-hidden /></button>
             </div>}
           </li>)}</ul>
         </section>
       }
+      {detail && !mode && <GuestListRegistrationLink credential={credential} key={detail.id}
+        path={path + '/' + detail.id + '/registration'} editable={detail.editable && detail.collecting!==false} onPending={setLinkBusy} onDirty={setLinkDraft} />}
     </div>
-  </Shell>;
+  </WorkPage>;
 }

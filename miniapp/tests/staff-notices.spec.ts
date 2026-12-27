@@ -158,6 +158,7 @@ test('manager changes only personal support alerts and loses the switch after re
   });
   await page.goto('/app?mode=client&screen=management&resource=42' + telegram);
   const settingsButton = page.getByRole('button', { name: /Рабочие уведомления/ });
+  await page.getByText('Оформление и контент', { exact: true }).click();
   await expect(page.getByRole('button', { name: /Новости клуба/ })).toBeVisible();
   await settingsButton.click();
   const questions = page.getByRole('checkbox', { name: 'Обращения гостей' });

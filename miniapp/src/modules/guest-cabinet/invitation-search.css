@@ -1,0 +1,35 @@
+.work-invitation-search {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.work-invitation-search input.work-filter {
+  flex: 1 1 140px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 10px;
+  font: inherit;
+  font-size: 1rem;
+  border-radius: var(--nc-control-radius);
+  border: 1px solid var(--ob-line);
+  background-color: var(--po-bg);
+  color: var(--nc-text);
+}
+.work-invitation-search .ob-button {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  padding-inline: 12px;
+}
+
+.invitation-deadline {
+  display: grid;
+  gap: 6px;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.invitation-deadline .ob-button {
+  min-height: 44px;
+}

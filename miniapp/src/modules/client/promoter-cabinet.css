@@ -108,6 +108,40 @@
   margin-top: 16px;
 }
 
+.prom-credit {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--nc-tint);
+  overflow-wrap: anywhere;
+}
+
+.prom-credit dl,
+.prom-credit dd,
+.prom-credit p {
+  margin: 0;
+}
+
+.prom-credit dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  align-items: center;
+  font-weight: 650;
+}
+
+.prom-credit dd {
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.prom-credit p {
+  padding-top: 3px;
+  font-size: 0.892rem;
+  line-height: 1.35;
+}
+
 .promoter-analytics-night {
   border-top: 1px solid var(--ob-line);
 }
@@ -117,3 +151,23 @@
   padding-block: 12px;
   cursor: pointer;
 }
+
+.work-page .promoter-list{gap:6px}
+.work-page .promoter-list>.ob-team-row{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:10px 0}
+.work-page .promoter-list>.promoter-guest{grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;align-items:start}
+.promoter-guest :is(strong,small){grid-column:1}
+.promoter-guest small{font-size:.83rem;color:var(--po-muted)}
+.promoter-guest>span{grid-column:1 / -1;font-size:.875rem}
+.promoter-guest-actions{grid-row:1/3;grid-column:2;display:flex;gap:5px}
+.work-page .promoter-list .promoter-guest-actions .ob-button{display:grid;place-items:center;min-width:44px;min-height:44px;padding:0}
+.work-page .promoter-list.promo-places{grid-template-columns:repeat(auto-fit,minmax(min(146px,100%),1fr))}
+.work-page .promo-places .ob-button{height:100%;font-size:.9rem;align-content:start}
+.work-page .promo-places .ob-button span{font-size:.85rem;color:var(--po-muted)}
+.work-page .promo-places .ob-button:not(:disabled) span{color:var(--po-accent)}
+.work-page .promoter-analytics-metrics{gap:0}
+.work-page .promoter-analytics-metrics>div{padding:7px 0;border-bottom:1px solid var(--ob-line)}
+.work-page .promoter-analytics-metrics>div:last-child{border:0}
+.work-page .prom-method p+p{margin-top:10px}
+.work-page .promoter-analytics-range{margin-top:0}
+.work-invitations{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.work-invitations .work-row{font-size:1.08rem}

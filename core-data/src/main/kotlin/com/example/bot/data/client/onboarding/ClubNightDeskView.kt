@@ -15,6 +15,7 @@ internal class ClubNightDeskView(
 ) {
     private val sql get() = session.sql
 
+    private val origins = SeatingSources(session, clientId, clubId)
     private val allowed by lazy { session.clubPermissions(clientId, clubId) }
     private val canPriceBookings get() = READ_TABLE_MONEY in allowed || WRITE_DESK_BOOKING in allowed
 
@@ -62,6 +63,7 @@ internal class ClubNightDeskView(
             put("recentNights", JsonArray(history.map { it.nightView() }))
             blocked?.let { put("blocked", it) }
             put("permissions", JsonArray(permissions.sorted().map(::JsonPrimitive)))
+            if (SEAT_TABLE in allowed && sql.seatingSourcePresent) put("seatingSourceSupported", true)
             put("canEditSeatings", SEAT_TABLE in allowed)
             put("canCorrectPayments", READ_TABLE_MONEY in allowed && RECORD_TABLE_TOP_UP in allowed)
             if (clubId in session.publishedGuestClubIds && sql.supportAccessPresent()) {
@@ -88,9 +90,10 @@ internal class ClubNightDeskView(
                 put(
                     "promoters",
                     JsonArray(
-                        session.bookingPromoters(clientId, clubId).map { promoter ->
+                        origins.people.map { promoter ->
                             buildJsonObject {
                                 put("id", promoter["id"])
+                                if (SEAT_TABLE in allowed) origins.namesakeHint(promoter)?.let { put("username", it) }
                                 put(
                                     "name",
                                     promoter["display_name"]?.takeIf(String::isNotBlank)
@@ -403,6 +406,9 @@ internal class ClubNightDeskView(
             if (canPriceBookings) {
                 put("minDeposit", row["min_deposit"])
                 put("bookingDepositMinor", row["staff_booking_deposit_minor"])
+            }
+            if (SEAT_TABLE in allowed && sql.seatingSourcePresent && row["status"] in setOf("BOOKED", "SEATED")) {
+                put("autoSourceAvailable", origins.automatic(row) != null)
             }
             put("source", row["booking_channel"])
             put("promoterId", row["promoter_user_id"])

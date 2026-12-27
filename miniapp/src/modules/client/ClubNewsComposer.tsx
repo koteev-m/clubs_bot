@@ -1,6 +1,7 @@
+import { WorkPage } from './WorkPage';
 import { useEffect, useState } from 'react';
 import './ClubNewsComposer.css';
-import { CommandState, RemoteState, Shell } from './OnboardingShared';
+import { CommandState, RemoteState, } from './OnboardingShared';
 import { onboardingRequest } from './onboarding.api';
 import { useCommand, useRemote } from './onboarding.hooks';
 import { clubNewsTopics, type NewsTopic } from '../../shared/clubNews';
@@ -129,5 +130,5 @@ export function ClubNewsComposer({ credential, club, back, reportPending, music,
       </div>}
     </section>}
   </>;
-  return embedded ? content : <Shell title="Новости клуба" back={back} backDisabled={pending}>{content}</Shell>;
+  return embedded ? content : <WorkPage title="Новости клуба" back={back} backDisabled={pending}>{content}</WorkPage>;
 }

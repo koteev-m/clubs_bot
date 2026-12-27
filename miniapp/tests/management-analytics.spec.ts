@@ -25,6 +25,7 @@ const period = {
 };
 const promoterMetrics = {
   manual: 2, registrations: 1, personal: 1, arrivals: 2,
+  creditedSeatings: { count: 1, partial: false },
   bookings: { BOOKED: 1, CONFIRMED: 0, SEATED: 0, CANCELLED: 0, NO_SHOW: 0 },
 };
 const zero = Object.fromEntries(Object.keys(counters).map((key) => [key, 0]));
@@ -87,7 +88,7 @@ for (const [scheme, width, role] of [
             promoter: {
               subject, outcomes: {
                 from: period.from, to: period.to, partial: true,
-                totals: promoterMetrics,
+                totals: { ...promoterMetrics, creditedSeatings: { count: 1, partial: true } },
                 nights: [
                   { id: '3', date: '2026-12-07', preliminary: true, metrics: promoterMetrics },
                   { id: '2', date: '2026-12-05', preliminary: false, metrics: null },
@@ -137,6 +138,10 @@ for (const [scheme, width, role] of [
     await expect(promoter.getByText('Приходы гостей').first()).toBeVisible();
     await expect(promoter.getByText('Включает предварительные данные.')).toBeVisible();
     await expect(promoter.getByRole('heading', { name: 'Бронирования промоутера' })).toBeVisible();
+    await expect(promoter.locator('.prom-credit dd').first()).toHaveText('1');
+    await expect(promoter.locator('.prom-credit').first()).toContainText('Данные неполные');
+    await expect(promoter.locator('dt').filter({ hasText: 'Брони с посадкой' }).first()
+      .locator('..').locator('dd')).toHaveText('0');
     await panel.getByRole('button', { name: 'Подготовить CSV' }).click();
     if (network) {
       await panel.getByRole('button', { name: 'Сохранить CSV' }).click();
@@ -177,5 +182,7 @@ for (const [scheme, width, role] of [
     }
     await expect(panel.getByText('Результаты выбранного промоутера недоступны.')).toBeVisible();
     await expect(promoter).toHaveCount(0);
+    await expect(panel.locator('.prom-credit')).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: 'Сохранить CSV' })).toHaveCount(0);
   });
 }

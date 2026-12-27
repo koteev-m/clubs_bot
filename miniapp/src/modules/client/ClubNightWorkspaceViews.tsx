@@ -1,4 +1,5 @@
-import { CalendarDays, ChevronRight, Grid2X2, Menu, Moon, Wallet } from 'lucide-react';
+import { needsAttention, waitingExpired } from './ManagerNight';
+import { CalendarDays, ChevronRight, Grid2X2, Menu, Store, Moon, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import { dateFormat, formatTime, tableName } from './clubNightDesk.types';
@@ -8,6 +9,12 @@ export type WorkspaceTab = 'shift' | 'bookings' | 'tables' | 'finance';
 export type WorkspaceLocation = {
   tab: WorkspaceTab;
   night: string;
+  actorId?: string;
+  actualNight?: string;
+  historical?: boolean;
+  scrolls?: Record<string,number>;
+  businessDate?: string;
+  finance?: boolean;
   nights: Partial<Record<WorkspaceTab, string>>;
   search: string;
   filter: string;
@@ -15,6 +22,7 @@ export type WorkspaceLocation = {
   bookingId?: string;
   tableMap: boolean;
   hallId?: string;
+  summaryHallId?: string;
   status?: TableStatus;
 };
 const sections = [
@@ -26,7 +34,7 @@ const sections = [
 const metrics = [
   { status: 'free', label: 'Свободны' },
   { status: 'seated', label: 'Заняты' },
-  { status: 'reserved', label: 'Забронировано' },
+  { status: 'reserved', label: 'В брони' },
 ] as const;
 
 export type GuestMode = { open: () => void; disabled: boolean; tasks: React.ReactNode };
@@ -92,18 +100,23 @@ export function WorkspaceHeader({ name, title, view, timezone, menu, clubs, choo
   );
 }
 
-export function WorkspaceNavigation({ tab, finance, select }: {
-  tab: WorkspaceTab;
+export function WorkspaceNavigation({ tab, finance, select, manage, staff }: {
+  staff?: boolean;
+  tab: WorkspaceTab | 'club';
+  manage?: () => void;
   finance: boolean;
   select: (section: WorkspaceTab) => void;
 }) {
   return (
     <nav className="night-work-nav" aria-label="Разделы рабочей ночи">
-      {sections.filter(({ id }) => id !== 'finance' || finance).map(({ id, label, Icon }) => (
+      {(staff ? [sections[1],sections[2],sections[0],sections[3]] : sections).filter(({ id }) => id !== 'finance' || finance).map(({ id, label, Icon }) => (
         <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => select(id)}>
           <Icon size={19} aria-hidden="true" /><span>{label}</span>
         </button>
       ))}
+      {manage && <button type="button" aria-label="Управление клубом" aria-current={tab==='club'?'page':undefined} onClick={manage}>
+        <Store size={19} aria-hidden="true"/><span>Клуб</span>
+      </button>}
     </nav>
   );
 }
@@ -113,7 +126,7 @@ export function ShiftOverview({ view, timezone, showTables, openBooking, showBoo
   timezone: string;
   showTables: (status: TableStatus) => void;
   openBooking: (id: string) => void;
-  showBookings: () => void;
+  showBookings: (attention?:boolean) => void;
 }) {
   if (view.blocked && view.blocked !== 'no_current_night') {
     return <h3 id="night-work-shift-title">Смена</h3>;
@@ -121,9 +134,7 @@ export function ShiftOverview({ view, timezone, showTables, openBooking, showBoo
   const tables = view.halls.flatMap((hall) => hall.tables);
   const upcoming = view.bookings.filter(({ status }) => status === 'BOOKED' || status === 'CONFIRMED')
     .sort((a, b) => (a.arrivalBy ?? 'z').localeCompare(b.arrivalBy ?? 'z'));
-  const attention = upcoming.filter(({ waitUntil, entryStatus }) =>
-    entryStatus === 'DENIED' || (entryStatus !== 'ARRIVED' && entryStatus !== 'LATE' &&
-      Boolean(waitUntil && Date.parse(waitUntil) <= Date.now())));
+  const attention = view.bookings.filter(needsAttention);
   return (
     <section className="night-work-shift" aria-labelledby="night-work-shift-title">
       <h3 id="night-work-shift-title">Смена</h3>
@@ -138,10 +149,10 @@ export function ShiftOverview({ view, timezone, showTables, openBooking, showBoo
       )}
       <div className="night-work-section-title">
         <h4>Ближайшие брони</h4>
-        <button type="button" className="ob-button" onClick={showBookings}>Все брони</button>
+        <button type="button" className="ob-button" onClick={()=>showBookings()}>Все брони</button>
       </div>
       {attention.length > 0 && <button type="button" className="ob-button night-work-attention"
-        onClick={() => openBooking(attention[0].id)}>Требуют внимания · {attention.length}</button>}
+        onClick={() => showBookings(true)}>Требуют внимания · {attention.length}</button>}
       {upcoming.length ? <ul className="night-desk-booking-list">
         {upcoming.slice(0, 4).map((booking) => {
           const table = tables.find(({ id }) => id === booking.tableId);
@@ -149,8 +160,8 @@ export function ShiftOverview({ view, timezone, showTables, openBooking, showBoo
             onClick={() => openBooking(booking.id)}>
             <strong>{booking.arrivalBy ? formatTime(booking.arrivalBy, timezone) : '—'}</strong>
             <span><b>{booking.guestName ?? 'Гость без имени'}{table && ' · ' + tableName(table)}</b>
-              <small>{booking.guests != null && `Гостей: ${booking.guests} · `}{booking.entryStatus === 'DENIED' ? 'Отказ во входе' :
-                booking.entryStatus === 'ARRIVED' || booking.entryStatus === 'LATE' ? 'Пришли' : 'Ожидаем'}</small>
+              <small>{booking.guests != null && `Гостей: ${booking.guests} · `}{booking.entryStatus === 'DENIED' ? 'Вход запрещён' :
+                booking.entryStatus === 'ARRIVED' || booking.entryStatus === 'LATE' ? 'Пришли' : waitingExpired(booking) ? 'Срок ожидания истёк · бронь действует' : 'Ожидаем'}</small>
             </span><ChevronRight size={16} aria-hidden="true" />
           </button></li>;
         })}
@@ -164,7 +175,7 @@ export function WorkspaceMoney({ view, timezone, amount }: {
   timezone: string;
   amount: (value: string | bigint | undefined) => string;
 }) {
-  if (!view.tableMoney) return <p className="po-muted">Поступления доступны для начавшихся ночей.</p>;
+  if (!view.tableMoney) return <p className="po-muted">{view.future?'Поступления доступны для начавшихся ночей.':'Данные о поступлениях за эту ночь недоступны.'}</p>;
   const rows = view.tableMoney;
   const sum = (values: (string | undefined | null)[]) => values.reduce<bigint>((total, value) =>
     total + (typeof value === 'string' && /^-?\d+$/.test(value) ? BigInt(value) : 0n), 0n);

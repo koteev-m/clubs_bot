@@ -6,10 +6,13 @@ import WorkingModeSwitch from '../../app/WorkingModeSwitch';
 import { useTelegram } from '../../app/providers/TelegramProvider';
 import { useInitData } from '../auth/hooks/useInitData';
 import { telegramPresentationSubject } from '../auth/telegramPresentationSubject';
-import { Checkout, DepositCondition, commandError, loadDraft, saveDraft, WaitingNotice, type CheckoutDetails, type Draft } from './GuestCheckout';
+import {
+  ChangeTable, Checkout, DepositCondition, commandError, holdTime, loadDraft, pendingRelease,
+  releaseReceipts, saveDraft, tableSelection, WaitingNotice, type CheckoutDetails, type Draft,
+} from './GuestCheckout';
 import { dates, distinctDate, money, nightHours, time } from './guest-format';
 import { ClubAddress, ClubNights, GuestCalendar } from './GuestCalendar';
-import { GuestFloor } from './GuestFloor';
+import { GuestFloor, type GuestFloorView } from './GuestFloor';
 import {
   publishedNight, publishedShowcase, ShowcaseClubDescription, ShowcaseClubHeading, ShowcaseNightDetails, ShowcasePhotos, ShowcasePicture,
   type ShowcaseMedia,
@@ -54,7 +57,7 @@ function boundManagedClub(directory?: GuestDirectory): string | undefined {
 }
 const rejectedGuestScope = (error: unknown) => [401, 403, 404].includes(errorStatus(error) ?? 0);
 
-type Destination = { club?: string; network?: string; automatic?: boolean; scroll: number };
+type Destination = { club?: string; network?: string; automatic?: boolean; scroll: number; search?: string };
 const directoryThemeKey = 'clubs.guest.directory';
 
 // ClientAccess keeps the credential-bound workspace mounted while Telegram
@@ -193,7 +196,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, onManage, man
     return () => controller.abort();
   }, [attempt, club, destination, enabled, epoch, request, url, acceptsResult, managed, homeAdmitted, onManage]);
 
-  const changeTrail = useCallback((next?: Destination) => {
+  const changeTrail = useCallback((next?: Destination, search?: string) => {
     const address = new URL(location.href);
     address.searchParams.delete('ticket');
     address.searchParams.delete('guestClub');
@@ -205,7 +208,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, onManage, man
     setSnapshot(undefined);
     setOriginal(false);
     const scroll = window.scrollY;
-    setTrail((previous) => next ? [...previous.slice(0, -1), { ...previous.at(-1)!, scroll }, next] : previous.slice(0, -1));
+    setTrail((previous) => next ? [...previous.slice(0, -1), { ...previous.at(-1)!, scroll, search }, next] : previous.slice(0, -1));
   }, [onManage]);
   const back = !managed && trail.length > 1 ? () => changeTrail() : undefined;
   const openCatalogue = !managed && directory?.epoch === epoch && directory.data.canBrowseCatalogue
@@ -246,7 +249,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, onManage, man
   const failure = managed && directoryError ? directoryError : club ? error : directoryError || (managedEntryDenied ? 'Подключение гостевого кабинета клуба не подтверждено.' : '');
   return <>
     {matchingSnapshot && <div hidden={!ready}>
-      <GuestSession key={matchingSnapshot.home.clubId} credential={credential} request={sessionRequest} home={matchingSnapshot.home}
+      <GuestSession key={matchingSnapshot.home.clubId + ':' + matchingSnapshot.home.guestId} credential={credential} request={sessionRequest} home={matchingSnapshot.home}
         enabled={Boolean(ready)} initialRoute={original && allowedLaunch ? launch.route : undefined}
         explicitRoute={managed || (original && Boolean(start))}
         invitationToken={original && allowedLaunch ? launch.token : undefined}
@@ -270,18 +273,37 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, onManage, man
           directory.data.networkName && <p className="gc-muted">{directory.data.networkName}</p>}
       </header>
       {enabled && failure ? <><p role="alert">{failure}</p><button className="gc-link" onClick={() => retry((value) => value + 1)}>Повторить</button></>
-        : !club && ready && clubs ? (clubs.length ? <section aria-label="Опубликованные клубы" className="gc-directory-list">
-          {clubs.map((item) => <button key={item.id} className="gc-row gc-directory-row"
-            onClick={() => changeTrail({ club: item.id, network, scroll: 0 })}>
-            <Building2 aria-hidden="true" /><span><strong>{item.name}</strong>{item.address && <small>{item.address}</small>}</span>
-            <ChevronRight aria-hidden="true" />
-          </button>)}
-        </section> : <p role="status">Пока нет доступных клубов.</p>) : <p role="status">Загружаем гостевой кабинет…</p>}
+        : !club && ready && clubs ? (clubs.length ? <GuestDirectoryList key={trail.length} clubs={clubs} initial={destination.search}
+          open={(id, search) => changeTrail({ club: id, network, scroll: 0 }, search)} /> : <p role="status">Пока нет доступных клубов.</p>) : <p role="status">Загружаем гостевой кабинет…</p>}
       {enabled && (network || club && failure) && openCatalogue &&
         <button className="gc-link gc-directory-link" onClick={openCatalogue}><Compass aria-hidden="true" />Другие клубы Night Concierge</button>}
       {enabled && owner && onOwner && <WorkingModeSwitch current="guest" change={onOwner} />}
     </main>}
   </>;
+}
+
+function GuestDirectoryList({ clubs, initial, open }: {
+  clubs: GuestDirectory['clubs'];
+  initial?: string;
+  open: (id: string, search: string) => void;
+}) {
+  const [query, search] = useState(initial ?? '');
+  const normalize = (text: string) => text.toLocaleLowerCase('ru').replaceAll('ё', 'е');
+  const terms = normalize(query).trim().split(/\s+/);
+  const matches = clubs.filter(({ name, address }) => {
+    const label = normalize(name + ' ' + (address ?? ''));
+    return terms.every(term => label.includes(term));
+  });
+  return <section aria-label="Опубликованные клубы" className="gc-directory-list">
+    {(clubs.length > 5 || query) && <input type="search" placeholder="Клуб или адрес" aria-label="Клуб или адрес"
+      autoComplete="off" value={query} onChange={e => search(e.target.value)} />}
+    {matches.map(item => <button key={item.id} className="gc-row gc-directory-row" onClick={() => open(item.id, query)}>
+      <Building2 aria-hidden="true" /><span><strong>{item.name}</strong>{item.address && <small>{item.address}</small>}</span>
+      <ChevronRight aria-hidden="true" />
+    </button>)}
+    {!matches.length && <><p role="status">Совпадений нет.</p>
+      <button type="button" className="gc-link" onClick={() => search('')}>Очистить поиск</button></>}
+  </section>;
 }
 
 function initialRoute(value?: string, explicit = false) {
@@ -322,7 +344,11 @@ export function GuestSession({
   const [pendingInvitationToken, setPendingInvitationToken] = useState(invitationToken);
   const [theme, setTheme] = useState<Theme>(() => savedTheme(storageKey) === 'auto' ? savedTheme(directoryThemeKey) : savedTheme(storageKey));
   const [floor, setFloor] = useState<Floor>();
+  const rejectedTable = useRef<{ nightId: string; tableId: string }>();
   const tables = useRef<HTMLDivElement>(null);
+  const [floorView, setFloorView] = useState<GuestFloorView | undefined>(() => draft?.floorView);
+  const floorScroll = useRef<{ nightId: string; top: number }>();
+  const eventOrigin = useRef<{ night: string; page: 'home' | 'calendar'; scroll: number }>();
   const [revision, reloadFloor] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -331,7 +357,10 @@ export function GuestSession({
   const [keyboard, setKeyboard] = useState(false);
   const [cancel, setCancel] = useState(false);
   const [contact, setContact] = useState<{ from: string; context: string }>();
-  const [checkoutDetails, setCheckoutDetails] = useState<{ key: string; value: CheckoutDetails }>();
+  // Session is scoped to bot, club and guest. Contact details never enter the persisted draft.
+  const [checkoutDetails, setCheckoutDetails] = useState<{ nightId: string; value: CheckoutDetails }>();
+  const selection = useRef(draft?.switched && !draft.hold ? tableSelection(draft, now) : undefined);
+  const [changing, setChanging] = useState<string>();
   const reportTrail = useRef<{ route: string; scroll: number }[]>([]);
   const closePhoto = useRef<() => void>();
   const lock = useRef(false);
@@ -345,21 +374,49 @@ export function GuestSession({
   const root = `${guestRoot}/clubs/${home.clubId}`;
   const [page, selected] = route.split('/');
   const media = useMemo(() => showcase ?? publishedShowcase(home, credential), [showcase, home, credential]);
-  const isCheckout = Boolean(draft && page === 'n' && draft.nightId === selected);
+  const remaining = draft?.hold ? Math.max(0, Math.ceil((Date.parse(draft.hold.expiresAt) - now) / 1000)) : null;
+  // Expiration ends an ordinary checkout, but cannot decide an unconfirmed command.
+  // An unavailable night can prevent replay from returning the original id.
+  // Keep the recovery key without trapping the guest in a timeless checkout.
+  const unresolved = draft?.releasing === 'unverified' && !draft.hold ? draft : null;
+  const activeDraft = draft && !unresolved && (remaining == null || remaining > 0 || draft.uncertain) ? draft : null;
+  const isCheckout = Boolean(activeDraft && page === 'n' && activeDraft.nightId === selected);
+  const changingTable = Boolean(enabled && isCheckout && changing === activeDraft?.holdKey && !busy);
   const booking = home.bookings.find((item) => item.id === selected);
+  const hasEvent = !showcase && Boolean(selected && (home.nights.find(n => n.id === selected)?.title?.trim()
+    || media?.nights[selected] || (floor?.night.id === selected && floor.night.title?.trim())));
+
+  useLayoutEffect(() => {
+    if (page !== 'n') return;
+    if (isCheckout) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (floor?.night.id === selected && floorScroll.current?.nightId === selected) {
+      window.scrollTo(0, error ? 0 : floorScroll.current.top);
+      floorScroll.current = undefined;
+    }
+  }, [isCheckout, page, selected, floor, error]);
 
   const save = useCallback((next: Draft | null) => {
     if (!active.current) return;
     saveDraft(draftKey, next);
     setDraft(next);
-    if (!next) setCheckoutDetails(undefined);
+    if (!next && !selection.current) setCheckoutDetails(undefined);
   }, [draftKey]);
+
+  useEffect(() => {
+    if (!isCheckout || !enabled) setChanging(undefined);
+    if (draft && !activeDraft && !unresolved) setCheckoutDetails(undefined);
+  }, [activeDraft, draft, enabled, isCheckout, unresolved]);
 
   const go = useCallback((next: string) => {
     if (!active.current) return;
+    rejectedTable.current = undefined;
     setCancel(false);
     setError('');
     if (next.startsWith('e/')) setFloor(undefined);
+    if (floorScroll.current && !next.endsWith('/' + floorScroll.current.nightId)) floorScroll.current = undefined;
     if (next !== 'q' && !next.startsWith('q/')) setContact(undefined);
     if (next !== 'invitations') setPendingInvitationToken(undefined);
     setRoute(next);
@@ -369,7 +426,8 @@ export function GuestSession({
   }, [onManage]);
 
   const back = useCallback(() => {
-    if (closePhoto.current) closePhoto.current();
+    if (changingTable) setChanging(undefined);
+    else if (closePhoto.current) closePhoto.current();
     else if (page === 'r') {
       const previous = reportTrail.current.pop();
       go(previous?.route ?? 'home');
@@ -378,14 +436,21 @@ export function GuestSession({
     else if (page === 'b' || page === 'confirmed') go('bookings');
     else if (page === 'm' || page === 'playlists') go('music');
     else if (page === 'pl') go('playlists');
-    else if (page === 'n' || page === 'e') go('calendar');
+    else if (page === 'n' && hasEvent) go('e/' + selected);
+    else if (page === 'n' || page === 'e') {
+      const origin = eventOrigin.current;
+      if (origin && origin.night === selected) {
+        go(origin.page);
+        requestAnimationFrame(() => window.scrollTo(0, origin.scroll));
+      } else go('calendar');
+    }
     else if (page === 'loyalty' || page === 'visits' || page === 'news') go('profile');
     else if (page === 'q' && selected) go('q');
     else if (page === 'q' && contact) go(contact.from);
     else if (page === 'home' && changeClub) changeClub();
     else if (page === 'home' && onManage) { if (!lock.current) onManage(); }
     else go('home');
-  }, [changeClub, contact, go, page, selected, onManage]);
+  }, [changeClub, changingTable, contact, go, page, selected, onManage, hasEvent]);
   const openReport = (next: string) => {
     reportTrail.current = page === 'r' ? [...reportTrail.current, { route, scroll: window.scrollY }] :
       [{ route, scroll: window.scrollY }];
@@ -405,6 +470,7 @@ export function GuestSession({
       const fragment = new URLSearchParams(location.hash.slice(1));
       if (fragment.has('tgWebAppStartParam') || fragment.has('tgWebAppData')) return;
       const next = initialRoute(first);
+      rejectedTable.current = undefined;
       if (next.startsWith('e/')) setFloor(undefined);
       setError('');
       setCancel(false);
@@ -429,7 +495,16 @@ export function GuestSession({
     const resize = () => {
       tallest = Math.max(tallest, viewport.height);
       const editable = document.activeElement?.matches('input:not([type="checkbox"]), textarea, select');
-      setKeyboard(Boolean(editable && viewport.scale === 1 && tallest - viewport.height > 120));
+      const typing = Boolean(editable && viewport.scale === 1 && tallest - viewport.height > 120);
+      setKeyboard(typing);
+      if (typing) requestAnimationFrame(() => {
+        const field = document.activeElement;
+        if (!field?.closest('.gc-shell')) return;
+        const rect = field.getBoundingClientRect();
+        if (rect.top < viewport.offsetTop + 12 || rect.bottom > viewport.offsetTop + viewport.height - 12) {
+          field.scrollIntoView({ block: 'center' });
+        }
+      });
     };
     viewport.addEventListener('resize', resize);
     return () => viewport.removeEventListener('resize', resize);
@@ -482,7 +557,19 @@ export function GuestSession({
     const controller = new AbortController();
     setFloor((current) => current?.night.id === selected ? current : undefined);
     void request<Floor>(`${root}/nights/${selected}`, { signal: controller.signal }).then(
-      (value) => { if (!controller.signal.aborted) setFloor(value); },
+      (value) => {
+        if (controller.signal.aborted) return;
+        setFloor(value);
+        const rejected = rejectedTable.current;
+        if (page === 'n' && rejected && rejected.nightId === selected && value.night.id === selected) {
+          rejectedTable.current = undefined;
+          const available = value.halls.flatMap(hall => hall.tables.filter(table => table.available));
+          if (!available.length) setError('На эту ночь сейчас нет доступных столов.');
+          else if (available.some(table => table.id === rejected.tableId)) {
+            setError('Проверьте актуальные условия стола и выберите его заново.');
+          } else setError('Стол больше недоступен. Выберите другой стол.');
+        }
+      },
       (reason) => { if (!controller.signal.aborted) setError(guestError(reason)); },
     );
     return () => controller.abort();
@@ -503,16 +590,45 @@ export function GuestSession({
     }
   }
 
+  function returnToFloor(recovery: Draft | null = null) {
+    setFloor(undefined);
+    save(recovery);
+    reloadFloor(value => value + 1);
+  }
+
   async function hold(next: Draft) {
+    const replay = draft?.holdKey === next.holdKey;
     save(next);
     try {
       const result = await request<Hold>(root + '/holds', {
         method: 'POST', key: next.holdKey, data: { nightId: next.nightId, tableId: next.table.id },
       });
+      selection.current = undefined;
       setNow(Date.now());
-      save({ ...next, hold: result });
+      // The server checks for any other active hold for this guest in the
+      // club under lock. Only a successful receipt supersedes older retries.
+      save({ ...next, hold: result, needsTerms: false, pendingReleases: undefined });
     } catch (reason) {
-      if ([400, 403, 404, 409].includes(errorStatus(reason) ?? 0)) { save(null); reloadFloor((value) => value + 1); }
+      // A failed reprice is not a release. Keep the known hold for retry or
+      // explicit release unless the server has already confirmed expiration.
+      const code = errorCode(reason);
+      const rejected = [400, 403, 404, 409].includes(errorStatus(reason) ?? 0);
+      // On replay, not_found / invalid_transition may only mean that the
+      // server cannot render the receipt for a now unavailable night or table.
+      // Keep the original command and the explicit option to release it.
+      if (code === 'hold_expired' || (!next.hold && ((!replay && rejected) || code === 'active_hold'))) {
+        returnToFloor(pendingRelease(next.pendingReleases));
+        if (code === 'table_not_available') {
+          // The conflict alone cannot tell whether the table is still offered.
+          // Wait for a fresh floor, including a retry after a failed refresh.
+          rejectedTable.current = { nightId: next.nightId, tableId: next.table.id };
+          return;
+        }
+      }
+      if (next.pendingReleases?.length && code === 'active_hold') {
+        setError('У вас уже есть удержание. Оформление другого стола не началось.');
+        return;
+      }
       throw reason;
     }
   }
@@ -525,12 +641,13 @@ export function GuestSession({
       setError('Бронь подтверждена, но список ещё не обновился. Проверьте результат оформления.');
       return;
     }
+    selection.current = undefined;
     save(null);
     go((result.status === 'BOOKED' ? 'confirmed/' : 'b/') + result.id);
   }
 
   async function confirm(arrival: string, phone: string) {
-    if (!draft?.hold?.depositRule) return;
+    if (!draft?.hold?.depositRule || draft.releasing || draft.uncertain || draft.needsTerms) return;
     const current = draft;
     const quote = draft.hold.depositRule;
     await run(async () => {
@@ -548,8 +665,10 @@ export function GuestSession({
         if ((status === 400 || status === 409) && errorCode(reason) !== 'idempotency_conflict') {
           save({ ...current, uncertain: false });
         }
-        if (['deposit_changed', 'capacity_exceeded'].includes(errorCode(reason) ?? '')) {
-          await hold({ ...current, uncertain: false });
+        if (errorCode(reason) === 'hold_expired') {
+          returnToFloor();
+        } else if (['deposit_changed', 'capacity_exceeded'].includes(errorCode(reason) ?? '')) {
+          await hold({ ...current, uncertain: false, needsTerms: true });
         }
         setError(commandError(reason));
       }
@@ -573,35 +692,55 @@ export function GuestSession({
     });
   }
 
-  function release() {
-    if (!draft) return;
+  function release(target: Draft | null) {
+    if (!target || target.uncertain) return;
+    setChanging(undefined);
     void run(async () => {
+      // A lost release response may mean the table has already gone. Only repeat
+      // this release, never confirm the old quote or start a replacement in parallel.
+      save({ ...target, releasing: true });
       // Recover a lost HOLD response using the original key before abandoning it.
-      let current = draft.hold;
+      let current = target.hold;
       if (!current) {
         try {
           current = await request<Hold>(root + '/holds', {
-            method: 'POST', key: draft.holdKey, data: { nightId: draft.nightId, tableId: draft.table.id },
+            method: 'POST', key: target.holdKey, data: { nightId: target.nightId, tableId: target.table.id },
           });
+          save({ ...target, hold: current, releasing: true, pendingReleases: undefined });
         } catch (reason) {
-          if (![400, 404, 409].includes(errorStatus(reason) ?? 0)) throw reason;
+          const code = errorCode(reason);
+          if (code === 'active_hold' && target.pendingReleases?.length) {
+            returnToFloor(pendingRelease(target.pendingReleases));
+            setError('У вас уже есть удержание. Проверьте освобождение предыдущего стола.');
+            return;
+          }
+          if (['not_found', 'invalid_transition', 'operations_table_not_enabled', 'table_not_available', 'active_hold'].includes(code ?? '')) {
+            // These errors can mean either rejection or failure to rebuild a
+            // receipt. Do not infer release or silently select a replacement.
+            // On an explicit selection the server checks active_hold under lock.
+            returnToFloor({ ...target, releasing: 'unverified' });
+            return;
+          }
+          if (code !== 'hold_expired') throw reason;
         }
       }
       if (current) await request(root + '/holds/' + current.id + '/release', { method: 'POST' });
-      save(null);
-      reloadFloor((value) => value + 1);
+      if (!active.current) return;
+      selection.current = tableSelection(target, Date.now());
+      returnToFloor(current ? null : pendingRelease(target.pendingReleases));
     });
   }
 
   const isUpcoming = (item: Booking) => item.upcoming && Date.parse(item.endsAt) > now;
   const upcoming = home.bookings.filter(isUpcoming).sort((a, b) => Date.parse(a.arrivalAt ?? a.startsAt) - Date.parse(b.arrivalAt ?? b.startsAt));
-  const remaining = draft?.hold ? Math.max(0, Math.ceil((Date.parse(draft.hold.expiresAt) - now) / 1000)) : null;
-  const activeDraft = draft && (remaining == null || remaining > 0 || draft.uncertain) ? draft : null;
   const resume = activeDraft && <section className="gc-card gc-resume">
     <h2>Активное оформление</h2>
-    <p>Стол № {activeDraft.table.tableNumber}{remaining != null && remaining > 0
-      && ` · осталось ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`}</p>
-    <button className="gc-primary" onClick={() => go('n/' + activeDraft.nightId)}>Продолжить оформление</button>
+    <p>Стол № {activeDraft.table.tableNumber}{activeDraft.releasing ? ' · проверьте освобождение'
+      : activeDraft.uncertain ? ' · проверьте результат' : remaining != null && remaining > 0 && ` · осталось ${holdTime(remaining)}`}</p>
+    {activeDraft.hold && <p className="gc-muted">{[activeDraft.hold.night.title, nightHours(activeDraft.hold.night)].filter(Boolean).join(' · ')}</p>}
+    <button className="gc-primary" onClick={() => go('n/' + activeDraft.nightId)}>
+      {activeDraft.releasing || activeDraft.uncertain ? 'Проверить результат' : 'Продолжить оформление'}
+    </button>
   </section>;
   const description = home.description?.trim();
   const photos = media?.photos;
@@ -611,13 +750,23 @@ export function GuestSession({
     : publishedNight(floorReady.night, { clubId: home.clubId, credential });
   const poster = nightShowcase?.poster;
   const homeTab = ['home', 'calendar', 'e', 'n', 'q', 'invitations', 'r'].includes(page);
-  const openNight = (nightId: string) => go('n/' + nightId);
+  const rememberEvent = (nightId: string) => {
+    if (page === 'home' || page === 'calendar') eventOrigin.current = { night: nightId, page, scroll: window.scrollY };
+  };
+  const openNight = (nightId: string) => {
+    rememberEvent(nightId);
+    go('n/' + nightId);
+  };
   const openDetails = (nightId: string) => {
+    rememberEvent(nightId);
     const hasTitle = home.nights.find(({ id }) => id === nightId)?.title?.trim();
     if (!showcase && (hasTitle || media?.nights[nightId])) go('e/' + nightId);
     else openNight(nightId);
   };
   const eventDetails = page === 'e' || Boolean(showcase && page === 'n');
+  const eventCheckout = page === 'e' && activeDraft?.nightId === selected ? activeDraft : null;
+  const expired = !activeDraft && draft?.nightId === selected && remaining === 0;
+  const expiration = expired && <p role="status">Время оформления истекло. Проверьте доступные столы.</p>;
   const pageTitles: Record<string, string> = {
     profile: 'Профиль', news: 'Новости клуба', m: 'Музыкальный релиз', bookings: 'Мои брони', calendar: 'Календарь', music: 'Музыка',
     invitations: 'Приглашения', signup: 'Запись на вечеринку', visits: 'Мои ночи', loyalty: 'Лояльность и достижения', r: 'Фотоотчёты',
@@ -658,6 +807,19 @@ export function GuestSession({
       </div>}
     </header>}
     {error && <p role="alert" className="gc-error">{error}</p>}
+    {unresolved && ['home', 'calendar', 'n', 'e'].includes(page) &&
+      releaseReceipts(unresolved).map((receipt, index, receipts) => {
+        const night = home.nights.find(n => n.id === receipt.nightId);
+        return <section className="gc-card" key={receipt.holdKey}>
+          <p role="status">Освобождение стола № {receipt.table.tableNumber} не подтверждено.
+            Повторите запрос или дождитесь окончания удержания.</p>
+          {night && (receipts.length > 1 || night.id !== selected) && <p className="gc-muted">{nightHours(night)}</p>}
+          <button className="gc-link" disabled={busy}
+            onClick={() => release(index === 0 ? unresolved : pendingRelease(receipts, index))}>
+            Повторить освобождение
+          </button>
+        </section>;
+      })}
     {page === 'home' && <>
       {resume}
       {upcoming[0] && <section className="gc-home-booking">
@@ -673,10 +835,21 @@ export function GuestSession({
       request={request} enabled={enabled} open={openReport} back={back} registerViewer={registerPhoto} />}
     {page === 'calendar' && <GuestCalendar nights={home.nights} open={openDetails} back={back} artwork={media?.nights} />}
     {(page === 'n' || page === 'e') && <>
-      {!isCheckout && <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />{showcase ? 'К ночам клуба' : 'К календарю'}</button></div>}
+      {!isCheckout && <div className="gc-event-links">
+        {page === 'n' && hasEvent && <button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />К событию</button>}
+        <button className="gc-back" onClick={() => go('calendar')}><CalendarDays aria-hidden="true" />{showcase ? 'К ночам клуба' : 'К календарю'}</button>
+      </div>}
+      {activeDraft && !isCheckout && (activeDraft.nightId !== selected || !floorReady) && resume}
       {eventDetails && !isCheckout && floorReady && <ShowcaseNightDetails night={floorReady.night}
-        title={floorReady.night.title ?? ''} summary={nightShowcase?.summary} secondary={Boolean(activeDraft)}
-        label={page === 'e' ? 'Выбрать стол' : 'К выбору стола'}
+        title={floorReady.night.title ?? ''} summary={nightShowcase?.summary} secondary={Boolean(activeDraft && !eventCheckout)}
+        checkout={eventCheckout ? <p className="gc-event-hold">
+          <strong>Стол № {eventCheckout.table.tableNumber}</strong>
+          <span>{eventCheckout.releasing ? 'Освобождение не подтверждено' : eventCheckout.uncertain ? 'Проверка брони'
+            : remaining != null ? 'Осталось ' + holdTime(remaining) : 'Проверка удержания'}</span>
+        </p> : page === 'e' && expiration}
+        label={page === 'e' ? eventCheckout
+          ? eventCheckout.releasing || eventCheckout.uncertain ? 'Проверить результат' : 'Продолжить оформление'
+          : 'Выбрать стол' : 'К выбору стола'}
         reserve={() => {
           if (page === 'e') { openNight(floorReady.night.id); return; }
           tables.current?.focus({ preventScroll: true });
@@ -684,24 +857,41 @@ export function GuestSession({
         }}
         poster={poster && <ShowcasePicture key={poster.src} image={poster} className="gs-poster" />}
       />}
+      {page === 'n' && expiration}
+      {changingTable && activeDraft && <ChangeTable draft={activeDraft} onCancel={() => setChanging(undefined)} onRelease={() => release(activeDraft)} />}
       {isCheckout && draft && <Checkout key={draft.holdKey} draft={draft} save={save} now={now} busy={busy} clubName={home.name}
-        details={checkoutDetails?.key === draft.holdKey ? checkoutDetails.value : emptyCheckout}
-        setDetails={(value) => setCheckoutDetails({ key: draft.holdKey, value })}
+        openEvent={hasEvent ? back : undefined}
+        details={checkoutDetails?.nightId === draft.nightId ? checkoutDetails.value : emptyCheckout}
+        setDetails={(value) => setCheckoutDetails({ nightId: draft.nightId, value })}
         onHold={() => void run(() => hold(draft))} onConfirm={(arrival, phone) => void confirm(arrival, phone)}
-        onRecover={recover} onRelease={release} contact={() => contactClub(
+        onRecover={recover} onChangeTable={() => setChanging(draft.holdKey)} retryRelease={() => release(draft)} contact={() => contactClub(
           `Оформление стола № ${draft.table.tableNumber}${draft.hold ? ' · ' + nightHours(draft.hold.night) : ''}${draft.guests > 0 ? ' · гостей: ' + draft.guests : ''}`
         )} />}
       {floorReady && page === 'n'
         ? <div ref={tables} hidden={isCheckout} className={showcase ? 'gs-tables' : undefined} tabIndex={showcase ? -1 : undefined}>
-          <GuestFloor key={selected} floor={floorReady} root={root} credential={credential} busy={busy}
+          <GuestFloor key={selected} floor={floorReady} root={root} credential={credential} busy={busy || Boolean(activeDraft && !isCheckout)}
+            view={floorView} setView={setFloorView}
             showNightHeading={!showcase} onSelect={(table) => {
           if (activeDraft) { go('n/' + activeDraft.nightId); return; }
-          setCheckoutDetails(undefined);
-          const next: Draft = { nightId: floorReady.night.id, table, holdKey: crypto.randomUUID(), confirmKey: crypto.randomUUID(), guests: 0, time: '', instant: '', uncertain: false };
+          floorScroll.current = { nightId: floorReady.night.id, top: window.scrollY };
+          const nightId = floorReady.night.id;
+          if (selection.current?.nightId !== nightId) {
+            selection.current = undefined;
+            setCheckoutDetails(undefined);
+          }
+          const input = selection.current ?? { nightId, guests: 0, time: '', instant: '' };
+          const hall = floorReady.halls.find(h => h.tables.some(t => t.id === table.id));
+          const selectedView = floorView?.nightId === nightId && floorView.hallId === hall?.id
+            ? floorView : hall && { nightId, hallId: hall.id, map: false, availableOnly: false };
+          setFloorView(selectedView);
+          const next: Draft = { ...input, table, holdKey: crypto.randomUUID(), confirmKey: crypto.randomUUID(),
+            floorView: selectedView,
+            pendingReleases: unresolved ? releaseReceipts(unresolved) : undefined,
+            switched: Boolean(selection.current), uncertain: false };
           void run(() => hold(next));
         }} /></div>
         : !floorReady && !isCheckout && (error
-          ? <button onClick={() => { setError(''); reloadFloor((value) => value + 1); }}>Обновить</button>
+          ? <button className="gc-secondary" onClick={() => { setError(''); reloadFloor((value) => value + 1); }}>Обновить</button>
           : <p role="status">Загружаем столы…</p>)}
     </>}
     {page === 'confirmed' && <section className="gc-card gc-confirmation" aria-labelledby="gc-confirmation-title">
@@ -710,6 +900,9 @@ export function GuestSession({
         <h1 id="gc-confirmation-title">Бронь подтверждена</h1>
         <p>{home.name} · стол № {booking.tableNumber}</p>
         <p className="gc-muted">{nightHours(booking)}</p>
+        {booking.arrivalAt && <p><strong>Ваш приезд · {dates(booking.arrivalAt, booking.timezone)}</strong></p>}
+        {booking.agreementMinor != null && <p>Депозит по брони · {money(booking.agreementMinor, true)}</p>}
+        <p>На входе назовите имя в брони или номер стола.</p>
       </> : <h1 id="gc-confirmation-title">Мои брони</h1>}
       <button className="gc-primary" onClick={() => go('bookings')}>К моим броням</button>
     </section>}
@@ -747,7 +940,7 @@ export function GuestSession({
       invitations={() => go('invitations')} />}
     {page === 'invitations' && <>
       <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />На главную</button></div>
-      <GuestInvitations clubId={home.clubId} credential={credential} token={pendingInvitationToken} enabled={enabled} />
+      <GuestInvitations now={now} clubId={home.clubId} credential={credential} token={pendingInvitationToken} enabled={enabled} />
     </>}
     {['visits', 'loyalty'].includes(page) && <>
       <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />К профилю</button></div>
@@ -847,7 +1040,8 @@ function BookingCard({ booking, name, address, now, busy, cancelling, setCancell
       extended={booking.waitExtended} expired={booking.waitingExpired || Date.parse(booking.waitUntil) <= now}
     />}
     {active && <p className="gc-entry-copy">На входе назовите имя в брони или номер стола.</p>}
-    {booking.entryStatus && <p className="gc-entry-copy">{booking.entryStatus === 'DENIED' ? 'Вход не подтверждён' : 'Приход отмечен'}</p>}
+    {booking.entryStatus === 'ARRIVED' && <p className="gc-entry-copy">Приход отмечен</p>}
+    {booking.entryStatus === 'DENIED' && <p className="gc-entry-copy">Вход не подтверждён</p>}
     <div className="gc-booking-actions">
       {address && <a className="gc-secondary"
         href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(address)}

@@ -91,6 +91,7 @@ export type Booking = {
   bookingDepositMinor?: string | null;
   source?: string | null;
   promoterId?: string | null;
+  autoSourceAvailable?: boolean;
   promoterName?: string | null;
   waitUntil?: string | null;
   note?: string | null;
@@ -104,7 +105,9 @@ export type Categories = {
   primary: Category;
   extras: Category[];
 };
-export type SeatingDetails = { guests: number | null; note: string | null; promoterId: string | null };
+export type SourceChoice = { kind: 'AUTO' | 'CLUB' } | { kind: 'PROMOTER'; promoterId: string };
+export type InitialSource = { kind: SourceChoice['kind']; promoterId: string | null };
+export type SeatingDetails = { sourceKind?: 'UNKNOWN' | 'CLUB' | 'PROMOTER'; guests: number | null; note: string | null; promoterId: string | null };
 export type SeatingPayment = Payment & {
   version: string;
   allocations: { code: string; name: string; amountMinor: string }[];
@@ -118,6 +121,7 @@ type Correction = {
   current: Partial<SeatingDetails & SeatingPayment>;
 };
 export type Seating = {
+  initialSource?: InitialSource;
   id: string;
   status: 'OPEN' | 'CLOSED';
   openedAt: string;
@@ -158,12 +162,16 @@ export type Desk = {
   blocked?: string;
   halls: Hall[];
   bookings: Booking[];
-  promoters?: { id: string; name: string | null }[];
+  seatingSourceSupported?: boolean;
+  promoters?: { id: string; name: string | null; username?: string | null }[];
   categories: Categories;
   permissions: string[];
 };
 
 export type Command = {
+  seatingSource?: SourceChoice;
+  sourceAction?: 'CHOOSE';
+  expectedBookingUpdatedAt?: string;
   capacityExceptionConfirmed?: boolean;
   action: Action;
   nightId: string;
@@ -194,6 +202,8 @@ export type Command = {
   waitUntil?: string;
 };
 export type Receipt = {
+  initialSource?: InitialSource;
+  version?: string;
   action: Action;
   nightId: string;
   tableId: string;
@@ -215,6 +225,11 @@ export function isBookingAction(action: Action): action is BookingAction {
 export function permits(view: Desk, permission: string) {
   return view.permissions.includes(permission);
 }
+export function timeInput(value: string) {
+  const digits = value.replace(/\D/g, '').slice(0, 4);
+  return digits.length > 2 ? digits.slice(0, 2) + ':' + digits.slice(2) : digits;
+}
+
 export function tableName(table: Table) {
   return table.label.trim() || 'Стол ' + table.number;
 }

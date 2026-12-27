@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   CalendarDays,
@@ -16,7 +16,7 @@ import { useCommand, useRemote } from './onboarding.hooks';
 import { ClubDateField, DateRule, EditorRule, Regular } from './PromoSettings';
 import { PromoBulk } from './PromoBulk';
 import { PromoShare } from './PromoShare';
-import { Occupancy, Teams } from './PromoTeams';
+import { MemberOverview, Occupancy, Teams } from './PromoTeams';
 import {
   type PromoNight,
   type Desk,
@@ -34,6 +34,8 @@ type Context = { club: string; credential: string };
 type PanelProps = Context & {
   back: () => void;
   initial?: Page;
+  checkingMembership?: boolean;
+  membershipNotice?: ReactNode;
   night?: string;
   personalInvite?: () => void;
   ownLists?: () => void;
@@ -94,9 +96,13 @@ export function PromoLaunch({ credential, club, code }: Context & { code: string
     credential,
     accepted ? null : promoPath(club),
     { action: 'resolve', code },
+    { retainOnForeground: true, retainOnFailure: true },
   );
-  if (accepted || (invitation.data?.joined && !invitation.error && !invitation.stale)) {
-    return <PromoPanel credential={credential} club={club} back={() => window.history.back()} />;
+  if (accepted || invitation.data?.joined) {
+    return <PromoPanel key={club} credential={credential} club={club}
+      checkingMembership={!accepted && (invitation.stale || invitation.loading || invitation.revalidating)}
+      membershipNotice={invitation.error ? <RemoteState {...invitation} /> : undefined}
+      back={() => window.history.back()} />;
   }
   return (
     <Shell title="Промо-команда" compact>
@@ -131,6 +137,8 @@ export function PromoPanel({
   club,
   credential,
   initial = 'home',
+  checkingMembership = false,
+  membershipNotice,
   night: initialNight,
   back,
   personalInvite,
@@ -139,17 +147,22 @@ export function PromoPanel({
 }: PanelProps) {
   const [page, setPage] = useState<Page>(initial);
   const [id, setId] = useState(initialNight);
+  // A direct invitation starts without a selected night. Its default can roll over on resume.
+  const [origin, setOrigin] = useState<{club: string; night: string; label: string}>();
   const [source, setSource] = useState('');
   const [recipient, setRecipient] = useState('');
   const [earlier, setEarlier] = useState('');
   const [saved, setSaved] = useState<Saved>();
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState('');
+  const dirty = Boolean(draft.trim());
   const [consumed, setConsumed] = useState(0);
   const [note, setNote] = useState('');
-  const scroll = useRef(0);
+  const scroll = useRef<number>();
+  const frame = useRef<HTMLDivElement>(null);
   const path = promoPath(club);
   const remote = useRemote<Desk>(credential, path + (id ? '?night=' + id : ''), undefined, {
     retainOnForeground: true,
+    retainOnFailure: true,
     // A successful foreground read already includes the last saved batch.
     onSuccess: (desk) => {
       setConsumed(0);
@@ -158,27 +171,47 @@ export function PromoPanel({
       }
     },
   });
-  const command = useCommand<Saved>(credential);
-  const d = remote.error ? undefined : remote.data;
+  const retryingBatch = useRef(false);
+  const d = remote.data;
   const n = d?.focus;
+  const changedNight = origin && (origin.club !== club || origin.night !== n?.id);
   const sources = d?.teams.filter((t) => t.member && t.enabled && t.open) ?? [];
   const options = [
     ...(d?.personal && n?.open ? [{ id: 'own', name: 'От своего имени' }] : []),
     ...sources.map((t) => ({ id: t.member!, name: t.name })),
   ].filter((it) => page !== 'named' || it.id !== 'own');
-  const chosen = source ? options.find((it) => it.id === source) : options.length === 1 ? options[0] : undefined;
+  const chosen = options.find((it) => it.id === source);
   const team = sources.find((t) => t.member === chosen?.id);
   const selected = team ? { member: team.member } : {};
+  const remaining = !team ? undefined : Math.max(0, Number(team.quota || 0) - team.used - consumed);
   const postNight =
     n && team ? { ...n, cutoff: team.cutoff!, until: team.until!, conditions: team.conditions! } : n;
-  const expired = Boolean(remote.error || remote.stale || remote.loading);
-  const pending = command.blocked;
-  const allowBack = () => !pending && (!dirty || window.confirm('Выйти без сохранения оставшихся строк?'));
+  const expired = Boolean(checkingMembership || remote.error || remote.stale || remote.revalidating || remote.loading);
+  const lostSource = Boolean(origin && source && !chosen);
+  const verified = Boolean(d && !expired && !changedNight && !lostSource);
+  const command = useCommand<Saved>(credential, { canSend: () => verified });
+  const orphaned = command.unknown && ((!expired && (changedNight || lostSource)) || (!d && !!remote.error));
+  const pending = command.blocked && !orphaned;
+  const allowBack = () => {
+    if (pending) return false;
+    if (orphaned) {
+      if (!window.confirm('Выйти без повтора? Результат неизвестен. Перед новой записью проверьте исходный список. Несохранённый ввод будет потерян.')) return false;
+      return command.acknowledgeUnknown();
+    }
+    return dirty ? window.confirm('Выйти без сохранения оставшихся строк?')
+      : saved || (!recipient && !earlier) || window.confirm('Выйти без сохранения приглашения?');
+  };
   const run: Run = (body, success) => {
-    if (expired) return;
+    if (!verified || command.blocked) return;
+    retryingBatch.current = false;
     setNote('');
     command.run(path, body, (result) => {
       success?.(result);
+      // A foreground read may already include an applied batch whose response was lost.
+      if (retryingBatch.current && (body as { action: string }).action === 'manual') {
+        setConsumed(0);
+        remote.revalidate();
+      }
       if (result.kind === 'source') setSaved(result);
       else if (
         (body as { action: string }).action !== 'manual' &&
@@ -190,28 +223,35 @@ export function PromoPanel({
   };
   function go(next: Page) {
     if (pending) return;
-    scroll.current = window.scrollY;
+    const main = frame.current?.closest('main');
+    if(page==='home') scroll.current = main?.scrollTop ?? 0;
     command.reset();
     setPage(next);
+    setOrigin(n && ['manual','share','link','named'].includes(next)
+      ? {club, night: n.id, label: when(n.start, n.timezone)} : undefined);
     setSaved(undefined);
     setNote('');
-    setSource(options.length === 1 && next !== 'named' ? options[0].id : '');
+    const choices=options.filter(it=>next!=='named'||it.id!=='own');
+    setSource(choices.length === 1 ? choices[0].id : '');
     setRecipient('');
     setEarlier('');
     setConsumed(0);
-    setDirty(false);
-    window.scrollTo(0, 0);
+    setDraft('');
+    main?.scrollTo(0,0);
   }
   function leave() {
     if (!allowBack()) return;
     if (page === initial || page === 'home') back();
     else {
-      const top = scroll.current;
       go('home');
       remote.refresh();
-      requestAnimationFrame(() => window.scrollTo(0, top));
     }
   }
+  useEffect(() => {
+    if(page!=='home' || !d || expired || scroll.current===undefined) return;
+    frame.current?.closest('main')?.scrollTo(0,scroll.current);
+    scroll.current=undefined;
+  },[page, d, expired]);
   useEffect(() => {
     if (n) remember?.(n.id);
   }, [n, remember]);
@@ -226,7 +266,7 @@ export function PromoPanel({
     named: 'Именное приглашение',
   }[page];
   const start = (shared = false) => {
-    if (!n || !chosen) return;
+    if (!n || !chosen || remaining === 0) return;
     const until = earlier ? instantValue(earlier, n.timezone) : undefined;
     if (earlier && !until) {
       setNote('Проверьте время входа');
@@ -243,7 +283,7 @@ export function PromoPanel({
   };
   return (
     <Shell compact title={title} subtitle={d?.club} back={leave} backDisabled={pending}>
-      <div className="pc pc-frame">
+      <div className="pc pc-frame" ref={frame}>
         <header className="pc-heading">
           <button type="button" aria-label="Назад" disabled={pending} onClick={leave}>
             <ArrowLeft />
@@ -254,10 +294,27 @@ export function PromoPanel({
           </div>
         </header>
         <RemoteState {...remote} />
-        <CommandState
-          command={saved || page === 'manual' ? { ...command, success: false } : command}
-          refresh={remote.refresh}
-        />
+        {membershipNotice ?? (checkingMembership && <p role="status">Проверяем участие…</p>)}
+        {command.unknown && !verified ? (
+          <div className="pc-notice" role="alert">
+            <strong>Результат операции пока неизвестен</strong>
+            <p>{orphaned ? 'Исходная запись недоступна. Перед новой отправкой сверьте список.'
+              : 'Повтор доступен после проверки участия и рабочей ночи.'}</p>
+            <button type="button" disabled>Повторить ту же операцию</button>
+          </div>
+        ) : (
+          <CommandState
+            command={{
+              ...command,
+              success: command.success && !saved && page !== 'manual',
+              retry: () => {
+                retryingBatch.current = page === 'manual';
+                command.retry();
+              },
+            }}
+            refresh={remote.refresh}
+          />
+        )}
         {note && <p role="status">{note}</p>}
         {d && (
           <fieldset disabled={pending || expired}>
@@ -295,8 +352,9 @@ export function PromoPanel({
               <>
                 {!n && <p>Подготовленных вечеринок для записи пока нет.</p>}
                 {n && d.edit && <ScheduleLine night={n} open={() => go('date')} />}
+                <MemberOverview data={d} />
                 {n && options.length > 0 && (
-                  <section className="pc-card">
+                  <section className="pc-card pc-choices">
                     {options.length > 0 && (
                       <button className="pc-main" onClick={() => go('share')}>
                         <Forward />
@@ -354,14 +412,24 @@ export function PromoPanel({
             {page === 'date' && d.edit && n && (
               <DateRule key={n.id + ':' + d.revision} night={n} data={d} run={run} />
             )}
-            {n && postNight && ['manual', 'share', 'link', 'named'].includes(page) && (
+            {changedNight && (
+              <section className="pc-card">
+                <p role="alert">Рабочая ночь изменилась. Ввод для {origin.label} не перенесён. Вернитесь к выбору даты.</p>
+                {dirty && <label>Неотправленные строки
+                  <textarea rows={5} readOnly value={draft} />
+                  <small>Скопируйте нужные строки перед выходом.</small>
+                </label>}
+                {recipient && <p>Получатель · {recipient}</p>}
+              </section>
+            )}
+            {!changedNight && n && postNight && ['manual', 'share', 'link', 'named'].includes(page) && (
               <>
-                {!saved && options.length > 1 && (
+                {!saved && options.length>0 && (options.length > 1 || !chosen) && (
                   <label>
                     От чьего имени
                     <select
-                      disabled={dirty}
-                      value={source}
+                      disabled={dirty || command.blocked}
+                      value={chosen?.id ?? ''}
                       onChange={(e) => {
                         setSource(e.target.value);
                         setConsumed(0);
@@ -371,18 +439,25 @@ export function PromoPanel({
                       <option value="">Выберите источник</option>
                       {options.map((o) => (
                         <option value={o.id} key={o.id}>
-                          {o.name}
+                          {o.id==='own'?o.name:'Команда · '+o.name}
                         </option>
                       ))}
                     </select>
                   </label>
                 )}
                 {!chosen && (options.length === 0 || source) && (
-                  <p>Сбор недоступен. Вернитесь к выбору команды.</p>
+                  <div className="pc-card">
+                    <p role="status">Выбранный источник недоступен. Отправка остановлена.</p>
+                    {dirty && <label>Неотправленные строки
+                      <textarea rows={5} readOnly value={draft} />
+                      <small>Скопируйте нужные строки перед выходом. Источник автоматически не меняется.</small>
+                    </label>}
+                  </div>
                 )}
                 {chosen && !saved && (
                   <section className="pc-card">
-                    <h2>{chosen.name}</h2>
+                    {options.length===1 && <h2>{team ? 'От команды «'+team.name+'»' : chosen.name}</h2>}
+                    {team && <small>Общая квота команды · {team.lead ? 'вы руководитель' : 'вы участник'}</small>}
                     {team && <Occupancy team={{ ...team, used: team.used + consumed }} />}
                     <small>Запись до {when(postNight.cutoff, n.timezone)}</small>
                     <small>Вход до {when(postNight.until, n.timezone)}</small>
@@ -407,29 +482,32 @@ export function PromoPanel({
                         />
                       </>
                     )}
+                    {remaining===0 && page!=='manual' && <p role="status">Свободных мест в команде нет.</p>}
                     {page !== 'manual' && (
                       <button
                         className="pc-main"
-                        disabled={page === 'named' && !/^[1-9]\d*$/.test(recipient)}
+                        disabled={remaining===0 || (page === 'named' && !/^[1-9]\d*$/.test(recipient))}
                         onClick={() => start()}
                       >
                         {page === 'named' ? 'Зарезервировать место' : 'Подготовить ссылку'}
                       </button>
                     )}
                     {team?.lead && page === 'link' && (
-                      <button onClick={() => start(true)}>Общая ссылка команды</button>
+                      <button disabled={remaining===0} onClick={() => start(true)}>Общая ссылка команды</button>
                     )}
                   </section>
                 )}
                 {chosen && page === 'manual' && (
                   <PromoBulk
-                    key={chosen.id}
+                    key={[club,n.id,chosen.id].join(':')}
                     existingMatch={
                       command.error instanceof OnboardingError &&
                       command.error.code === 'guest_list_duplicate_names'
                     }
-                    dirty={setDirty}
-                    remaining={Math.max(0, (team ? Number(team.quota) - team.used : 1000) - consumed)}
+                    context={(team ? 'Команда «' + team.name + '»' : 'От своего имени')+' · '+when(n.start,n.timezone)}
+                    draft={draft}
+                    setDraft={setDraft}
+                    remaining={remaining}
                     save={(names, allowDuplicates, done) =>
                       run({ action: 'manual', night: n.id, ...selected, names, allowDuplicates }, () => {
                         setConsumed((c) => c + names.length);
@@ -438,7 +516,7 @@ export function PromoPanel({
                     }
                   />
                 )}
-                {saved?.link && chosen && (
+                {saved?.link && chosen && !expired && (
                   <PromoShare
                     name={d.club}
                     credential={credential}
@@ -462,7 +540,9 @@ export function PromoTeaser({
   id,
   select,
   enter,
+  compact,
 }: {
+  compact?:boolean;
   data: Desk;
   id?: string;
   select: (night: string) => void;
@@ -488,6 +568,17 @@ export function PromoTeaser({
             ))}
           </select>
         </label>
+      )}
+      {data.personal && !data.edit && (
+        <details className="pc-personal-deadline" open={!compact}>
+          <summary>Сроки личной записи</summary>
+          <b>{focus.open ? 'Личная запись открыта' : 'Личная запись закрыта'}</b>
+          {focus.enabled && <>
+            <span>Запись до {when(focus.cutoff,focus.timezone)}</span>
+            <span>Вход до {when(focus.until,focus.timezone)}</span>
+            {focus.conditions && <details><summary>Условия</summary><p>{focus.conditions}</p></details>}
+          </>}
+        </details>
       )}
       <button className="pc-main" onClick={() => enter(focus.id)}>
         <Ticket />

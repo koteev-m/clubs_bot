@@ -171,3 +171,25 @@ it('never sends credentials for an image outside the current club and editor sco
   await waitFor(() => expect(screen.getByRole('img', { name: 'Закрытый снимок' })).toBeTruthy());
   expect(request).not.toHaveBeenCalled();
 });
+
+it('dismisses a publication confirmation if another employee replaces the saved version', async () => {
+  let state = { ...initial, version: '3', publishedVersion: '2' };
+  const publish = vi.fn();
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith('/profile')) return json(profile);
+    if (path === root) return json(state);
+    if (path.endsWith('/publish')) publish();
+    return json({}, 404);
+  });
+  management();
+  fireEvent.click(await screen.findByRole('button', { name: /Оформление клуба/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Опубликовать' }));
+  await screen.findByRole('button', { name: 'Подтвердить' });
+  state = { ...state, version: '4' };
+  fireEvent(window, new Event('client-session-resumed'));
+  await screen.findByText(/Версия изменилась/);
+  expect(screen.queryByRole('button', { name: 'Подтвердить' })).toBeNull();
+  expect(screen.getByText(/Для гостей опубликована версия 2/)).toBeTruthy();
+  expect(publish).not.toHaveBeenCalled();
+});

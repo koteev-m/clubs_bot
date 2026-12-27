@@ -229,6 +229,11 @@ export function MusicDraftForm({ workspace, clubId, credential, change, busy, cl
       <h2>{created ? 'Загрузка в черновик' : 'Новый релиз'}</h2>
       <button type="button" aria-label="Закрыть форму" disabled={busy} onClick={cancel}><X size={20} aria-hidden /></button>
     </div>
+    {created && <div className="gc-release-state">
+      <strong>Черновик · версия {created.revision}</strong>
+      <small>{created.hasAudio ? 'Аудио сохранено' : 'Аудио не подтверждено'} · {created.hasCover
+        ? 'Обложка сохранена' : 'Обложка не подтверждена'}</small>
+    </div>}
     {locked ? <div className="gc-draft-summary">
       <strong>{title}</strong><span>{artist} · {type === 'SET' ? 'DJ-сет' : 'Трек'}</span>
       {night && workspace.nights.filter(n => n.id === night).map(n => <small key={n.id}>{nightLabel(n.date)}</small>)}

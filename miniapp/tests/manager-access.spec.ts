@@ -301,6 +301,10 @@ for (const scheme of ['light', 'dark'] as const) {
     });
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await page.goto(entry('club'));
+    await expect(button('Столы')).toHaveAttribute('aria-current','page');
+    await expect(button('Посадить гостей')).toBeVisible();
+    await expect(button('Финансы')).toHaveCount(0);
+    await button('К разделам').click();
     await expect(page.getByText('Координатор зала', { exact: true })).toBeVisible();
     await telegramTheme(page, scheme);
     await expect(button('Финансовая смена')).toHaveCount(0);
@@ -311,7 +315,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.locator('body')).not.toContainText('₽');
     await shot(page, prefix + 'hall');
     await button('Посадить по брони').click();
-    await expect(page.getByText('Депозит уже внесён')).toBeVisible();
+    await expect(page.getByText('Платёж по брони зарегистрирован. При посадке деньги повторно не записываются.')).toBeVisible();
     await expect(page.locator('body')).not.toContainText('₽');
     await page.getByRole('form', {name:'Посадка гостей'}).evaluate(el => el.scrollIntoView({block:'center'}));
     await shot(page, prefix + 'seat');
@@ -466,3 +470,92 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+test('hall overview keeps both alerts visible and corrects the departed party by session ID', async ({ page }) => {
+  const permissions = ['client.club.operations.read', 'client.club.operations.seat'];
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now + minutes * 60000).toISOString();
+  const session = (id: string, promoterId: string, status: string) => ({
+    id, tableId: '5', tableNumber: 5, status, openedAt: at(id === '801' ? -120 : -20),
+    capacity: 6, version: '3', canEdit: true, corrections: [],
+    details: { guests: 4, note: 'Тихий стол', sourceKind: 'PROMOTER', promoterId },
+  });
+  const reserved = [1, 2, 4, 7, 8, 11, 14, 15, 17, 19, 23, 24, 26];
+  const payload = {
+    clientId: '7', clubId: '42', actorId: '212', permissions, canEditSeatings: true, seatingSourceSupported: true,
+    night: { id: '7', businessDate: at(-180).slice(0, 10), opensAt: at(-180), closesAt: at(240) },
+    categories: { version: '1', primary: { id: '1', name: 'Бар' }, extras: [] },
+    halls: ['Основной зал', 'Лаунж', 'Веранда'].map((name, i) => ({
+      name, id: String(i + 1), tables: Array.from({ length: 10 }, (_, j) => {
+        const number = i * 10 + j + 1;
+        return {
+          number, capacity: 6, id: String(number), label: 'Стол ' + number,
+          status: reserved.includes(number) ? 'reserved' : number === 5 ? 'seated' : 'free',
+          bookingId: reserved.includes(number) ? 'b' + number : null, sessionId: number === 5 ? '802' : null,
+        };
+      }),
+    })),
+    bookings: reserved.map(n => ({
+      id: 'b' + n, tableId: String(n), guestName: 'Гость ' + n, status: 'BOOKED', source: 'CLUB',
+      arrivalBy: at(n === 1 ? -30 : 5), waitUntil: at(n === 1 ? -10 : 25),
+      entryStatus: n === 11 ? 'DENIED' : null, updatedAt: at(-50),
+    })),
+    seatings: [session('801', '314', 'CLOSED'), session('802', '322', 'OPEN')],
+    promoters: [{ id: '314', name: 'Анна Орлова' }, { id: '322', name: 'Борис Волков' }, { id: '335', name: 'Лев Петров' }],
+  };
+  const writes: unknown[] = [];
+  await page.route('**/api/**', (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith('/context')) return route.fulfill({ json: { clients: [] } });
+    if (path.endsWith('/profile')) return route.fulfill({ json: {
+      id: '42', clientId: '7', name: 'Полюс', clientName: 'Клубы', version: '1',
+      timezone: 'Europe/Moscow', businessRole: 'FLOOR_MANAGER', managerProfile: true,
+      permissions: ['client.club.read', ...permissions], availableActions: [],
+    } });
+    if (path.endsWith('/operations')) {
+      if (req.method() === 'GET') return route.fulfill({ json: payload });
+      writes.push(req.postDataJSON());
+      return route.fulfill({ status: 409, json: { code: 'version_conflict' } });
+    }
+    return route.fulfill({ status: 404, json: { code: 'not_found' } });
+  });
+  await page.goto(entry('club'));
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+  const tiles = page.locator('.night-grid-tile');
+  await expect(tiles).toHaveCount(30);
+  for (const n of [1, 11]) {
+    await expect(button('Стол ' + n)).toHaveAccessibleDescription(/Требует внимания/);
+    await expect(button('Стол ' + n).locator('.staff-tile-alert')).toBeInViewport({ ratio: 1 });
+  }
+  const area = await page.locator('.night-work-content').boundingBox();
+  const full = await tiles.evaluateAll((nodes, box) => nodes.filter(el => {
+    const rect = el.getBoundingClientRect();
+    return rect.top >= box.y && rect.bottom <= box.y + box.height;
+  }).length, area!);
+  expect(full).toBeGreaterThanOrEqual(18);
+  await button('Стол 11').click();
+  await expect(page.getByText('Вход запрещён', { exact: true })).toBeVisible();
+  await button('К столам').click();
+  await button('Стол 1').click();
+  await expect(page.getByText(/Срок ожидания истёк.*бронь действует/)).toBeVisible();
+  await button('К столам').click();
+  await expect(button('Финансы')).toHaveCount(0);
+  await button('История посадок').click();
+  await button(/№801/).click();
+  await button('Изменить посадку').click();
+  await button(/Чей стол.*Анна/).click();
+  await button(/Лев Петров/).click();
+  const review = page.getByRole('region', { name: 'Проверка исправления' });
+  await expect(review).toContainText(/Стол №5.*\d\d:\d\d.*Посадка №801 · Гости ушли/);
+  await expect(review).toContainText(/Анна Орлова.*Лев Петров.*№802.*Борис Волков.*без изменений/);
+  const submit = button('Исправить посадку №801');
+  await expect(submit).toBeDisabled();
+  await page.getByLabel('Причина исправления').fill('Сверили у компании');
+  await submit.click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toEqual({
+    action: 'correct_seating', tableId: '5', nightId: '7', sessionId: '801', sourceAction: 'CHOOSE',
+    promoterId: '335', guests: 4, note: 'Тихий стол', expectedVersion: '3', reason: 'Сверили у компании',
+  });
+});

@@ -559,3 +559,60 @@ test('iOS WebView invitation uses selected input copy and the Telegram share dia
   expect(share.searchParams.get('url')).toBe(link);
   expect(page.url()).not.toContain('startapp');
 });
+
+test('platform keeps directory filters, page and scroll on return and drops the session on denied access', async ({ page }) => {
+  const directory = Array.from({ length: 50 }, (_, i) => ({
+    id: String(100 + i),
+    name: 'Зал ' + i,
+    clientId: client.id,
+    clientName: client.name,
+    published: i % 2 === 0,
+    clientActive: false,
+    clientArchived: true,
+  }));
+  let allowed = true;
+  await page.route('**/api/**', (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (!allowed) return route.fulfill({ status: 403, json: { code: 'forbidden' } });
+    if (path.endsWith('/access')) return route.fulfill({ json: { platformOwner: true } });
+    if (path.endsWith('/clubs/search')) {
+      const body = request.postDataJSON();
+      expect(body).toEqual(body.cursor ? { limit: 50, cursor: 'next' } : { limit: 50 });
+      return route.fulfill({ json: body.cursor
+        ? { items: directory, nextCursor: null }
+        : { items: [{ ...directory[0], id: '99', name: 'Первая площадка' }], nextCursor: 'next' } });
+    }
+    if (path.endsWith('/clients/' + client.id)) {
+      return route.fulfill({ json: { ...client, active: false, archived: true, availableActions: [] } });
+    }
+    return route.fulfill({ status: 404, json: { code: 'not_found' } });
+  });
+  await page.goto('/app?mode=platform-owner&screen=clubs' + telegramHash);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(page.getByText('Опубликован', { exact: true })).toBeVisible();
+  await expect(page.getByText('Организация в архиве')).toBeVisible();
+  await button('Следующая страница').click();
+  const published = page.getByLabel('Публикация на странице');
+  const search = page.getByLabel('Поиск на странице');
+  await published.selectOption('no');
+  await search.fill('зал');
+  await expect(page.getByRole('status')).toHaveText('Страница 2 · 50 на странице · найдено 25');
+  await expect(page.getByText('Опубликован', { exact: true })).toHaveCount(0);
+  const open = page.getByRole('button', { name: /Клубы организации/ }).nth(19);
+  await open.scrollIntoViewIfNeeded();
+  const offset = () => page.locator('.po-main').evaluate((node) => node.scrollTop);
+  const previous = await offset();
+  expect(previous).toBeGreaterThan(100);
+  await open.click();
+  await expect(page.getByRole('heading', { name: 'Клубы клиента' })).toBeVisible();
+  await telegramEvent(page, 'back_button_pressed');
+  await expect(published).toHaveValue('no');
+  await expect(search).toHaveValue('зал');
+  await expect(page.getByRole('status')).toHaveText('Страница 2 · 50 на странице · найдено 25');
+  await expect.poll(async () => Math.abs((await offset()) - previous)).toBeLessThan(4);
+  allowed = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await expect(page.getByRole('heading', { name: 'Нет доступа к управлению платформой' })).toBeVisible();
+  await expect(page.getByText('Зал 39')).toHaveCount(0);
+});

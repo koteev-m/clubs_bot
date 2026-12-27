@@ -1,3 +1,4 @@
+import { wheelTests, reachByWheel } from './workspace-scroll';
 import { expect, test, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { telegramTheme } from './telegram-theme';
@@ -267,7 +268,7 @@ async function mock(page: Page, role: 'combined' | 'club' | 'simple', fresh = fa
           clubId: '42',
           clientId: '7',
           permissions: ['client.club.operations.read'],
-          halls: [],
+          halls: [], bookings: [],
           night: {
             id: '11',
             businessDate: night.date,
@@ -397,7 +398,7 @@ for (const [width, scheme] of [
         await page.evaluate(() => window.dispatchEvent(new Event('client-session-resumed')));
         await expect(button('Скопировать текст и ссылку')).toHaveCount(0);
       } else {
-        await page.locator('.pc-access').first().click();
+        await page.getByRole('button',{name:'Списки гостей',exact:true}).click();
         await button('Постоянное расписание').click();
         await expect(button('Все рабочие ночи')).toBeVisible();
         await shot('schedule');
@@ -713,7 +714,7 @@ test('regular schedule closes if the club authority ends but team access survive
   const server = await mock(page, 'club');
   await page.goto(root);
   await telegramTheme(page, 'dark');
-  await page.locator('.pc-access').first().click();
+  await page.getByRole('button',{name:'Списки гостей',exact:true}).click();
   await page.getByRole('button', { name: 'Постоянное расписание' }).click();
   await expect(page.getByRole('button', { name: 'Все рабочие ночи' })).toBeVisible();
   server.sections(false, false);
@@ -722,3 +723,274 @@ test('regular schedule closes if the club authority ends but team access survive
   await expect(page.getByRole('button', { name: 'Постоянное расписание' })).toHaveCount(0);
   expect(server.changes).toEqual([]);
 });
+
+wheelTests(() => {
+  for (const roster of [true, false]) {
+    test('reaches ' + (roster ? 'last team member' : 'bulk add with draft intact'), async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 640 });
+      const server = await mock(page, 'combined');
+      await page.goto(root);
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      await button('Приглашения и списки').click();
+      if (roster) {
+        await button('Команды и результаты').click();
+        await page.getByText('Участники и результаты', { exact: true }).click();
+        await reachByWheel(button('Исключить').last());
+      } else {
+        await button('Вставить список').click();
+        await page.getByLabel('От чьего имени').selectOption('55');
+        const input = page.getByLabel('По одному гостю на строку');
+        const names = ['Дарья Жукова', 'Виктор Крылов', 'Лиза Власова', 'Алина Волкова'].join('\n');
+        await input.fill(names);
+        await page.setViewportSize({ width: 390, height: 360 });
+        await expect(input).toBeInViewport({ ratio: 1 });
+        await expect(input).toHaveValue(names);
+        await button('Проверить список').click();
+        await page.setViewportSize({ width: 390, height: 430 });
+        await reachByWheel(button('Добавить выбранных · 4'));
+        await expect(input).toHaveValue(names);
+      }
+      expect(server.changes).toEqual([]);
+    });
+  }
+});
+
+test('a revoked collection source cannot move unfinished names to the remaining team', async ({page})=>{
+  await mock(page,'combined');
+  let removed=false;
+  let sends=0;
+  const team = {enabled:true, sales:'OFF',open:true, lead:false, edit:false, used:4,quota:'15',
+    cutoff:night.cutoff, until:night.until, conditions:night.conditions};
+  await page.route('**/clubs/42/promo*', route=>{
+    if(route.request().method()!=='GET'){ sends++;return route.abort(); }
+    return route.fulfill({json:{club:'Микс',clubId:'42',nights:[night],focus:night,personal:false,
+      teams:[...removed?[]:[{...team,name:'Ритм',id:'3',member:'55'}],{...team,name:'Линия',id:'4',member:'66'}]}});
+  });
+  await page.goto(root);
+  const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  await button('Приглашения и списки').click();
+  await button('Вставить список').click();
+  await page.getByLabel('От чьего имени').selectOption('55');
+  const raw='Сергей Волков\nЗоя Левина';
+  await page.getByLabel('По одному гостю на строку').fill(raw);
+  removed=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event('client-session-resumed')));
+  await expect(page.getByLabel('Неотправленные строки')).toHaveValue(raw);
+  await expect(page.getByLabel('От чьего имени')).toBeDisabled();
+  await expect(button('Проверить список')).toHaveCount(0);
+  expect(sends).toBe(0);
+});
+
+test('a booking never silently switches to the only remaining assignment',async({page})=>{
+  await mock(page,'combined');
+  let removed=false;
+  await page.route(/\/clubs\/42\/promoter(\/nights\/11)?$/,route=>{
+    const n = new URL(route.request().url()).pathname.endsWith('/nights/11');
+    const sources=[...removed?[]:[{name:'Ритм',member:'55'}],{name:'Линия',member:'66'}];
+    return route.fulfill({json:n?{night,personal:false,bookable:true,sources,
+      tables:[{id:'7',hall:'Зал',available:true,number:'2',capacity:4}]}:
+      {canBook:true,timezone:night.timezone,nights:[night],bookings:[]}});
+  });
+  await page.goto(root);
+  await page.getByRole('button',{name:'Календарь ночей'}).click();
+  await page.locator('.promoter-list button').click();
+  await page.getByRole('button',{name:/Стол 2/}).click();
+  const who=page.getByLabel('От чьего имени');
+  await who.selectOption('55');
+  await page.getByLabel('Имя гостя').fill('Иван');
+  removed=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event('client-session-resumed')));
+  await expect(page.getByText(/Прежний источник брони/)).toBeVisible();
+  await expect(who).toHaveValue('');
+  const confirm=page.getByRole('button',{name:'Подтвердить бронирование'});
+  await expect(confirm).toBeDisabled();
+  await who.selectOption('66');
+  await expect(confirm).toBeEnabled();
+  await expect(page.getByText('Команда · Линия')).toBeVisible();
+});
+
+test('external member reopens a confirmed invitation and keeps draft through foreground check', async ({page})=>{
+  await mock(page,'combined');
+  let joined=true;
+  await page.route('**/clubs/42/promo',r=>r.request().method()==='POST' && r.request().postDataJSON().action==='resolve'
+    ? r.fulfill({json:{team:'Ритм',club:'Микс',lead:false,joined}}) :r.fallback());
+  const launch='pm_42_'+'8'.repeat(32);
+  await page.goto(root.replace('mode=client','mode=cabinet&startapp='+launch));
+  await page.getByRole('button',{name:'Вставить список'}).click();
+  await page.getByLabel('От чьего имени').selectOption('55');
+  const raw='Анна Карпова\nНина Волкова';
+  const field=page.getByLabel('По одному гостю на строку');
+  await field.fill(raw);
+  async function resume() {
+    const check=page.waitForResponse(r=>r.url().endsWith('/promo') && r.request().method()==='POST');
+    await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('client-session-resumed'))});
+    await check;
+  }
+  await resume();
+  await expect(field).toHaveValue(raw);
+  await expect(field).toBeEnabled();
+  joined=false;
+  await resume();
+  await expect(page.getByRole('button',{name:'Принять приглашение'})).toBeVisible();
+  await expect(field).toHaveCount(0);
+});
+
+test('a joined team link cannot move reviewed names into the next night on resume', async ({ page }) => {
+  await mock(page, 'combined');
+  let focus = night;
+  const batches: string[] = [];
+  await page.route('**/clubs/42/promo*', (route) => {
+    if (route.request().method() !== 'GET') {
+      const payload = route.request().postDataJSON();
+      if (payload.action === 'resolve') {
+        return route.fulfill({ json: { club:'Микс', team:'Ритм', lead:false, joined:true } });
+      }
+      batches.push(payload.night);
+      return route.fulfill({ json: { kind: 'saved' } });
+    }
+    const team = {
+      id:'3', member:'55', name:'Ритм', enabled:true, sales:'OFF', open:true, lead:false, edit:false,
+      used:4, quota:'15', cutoff:focus.cutoff, until:focus.until, conditions:focus.conditions,
+    };
+    return route.fulfill({json:{
+      club:'Микс', clubId:'42', personal:false, nights:[focus], focus, teams:[team],
+    }});
+  });
+  const launch = 'pm_42_' + '8'.repeat(32);
+  await page.goto(root.replace('mode=client', 'mode=cabinet&startapp=' + launch));
+  const button = (name: string | RegExp) => page.getByRole('button', { name });
+  await button('Вставить список').click();
+  const raw = 'Анна Карпова\nНина Волкова';
+  await page.getByLabel('По одному гостю на строку').fill(raw);
+  await button('Проверить список').click();
+  await expect(button(/Добавить выбранных/)).toBeEnabled();
+  focus = another;
+  await page.evaluate(() => window.dispatchEvent(new Event('client-session-resumed')));
+  await expect(page.getByText(another.title, {exact:true})).toBeVisible();
+  await expect(button(/Добавить выбранных/)).toHaveCount(0);
+  await expect(page.getByText(/Рабочая ночь изменилась/)).toBeVisible();
+  await expect(page.getByLabel('Неотправленные строки')).toHaveValue(raw);
+  expect(batches).toEqual([]);
+});
+
+
+test('a temporary link check failure preserves unsent lines without permitting submission', async ({page}) => {
+  await mock(page,'combined');
+  let failure = 0;
+  let sends = 0;
+  await page.route('**/clubs/42/promo', r => {
+    if (r.request().method() === 'GET') return r.fallback();
+    if (r.request().postDataJSON().action !== 'resolve') {
+      sends++;
+      return r.abort();
+    }
+    return failure
+      ? r.fulfill({status:failure,json:{code:failure === 503 ? 'temporarily_unavailable' : 'not_found'}})
+      : r.fulfill({json:{team:'Ритм',club:'Микс',lead:false,joined:true}});
+  });
+  const launch = 'pm_42_' + '8'.repeat(32);
+  await page.goto(root.replace('mode=client', 'mode=cabinet&startapp=' + launch));
+  const button = (name: string | RegExp) => page.getByRole('button', {name});
+  await button('Вставить список').click();
+  await page.getByLabel('От чьего имени').selectOption('55');
+  const raw = 'Алёна Кравцова\nВиталий Лазарев';
+  const field = page.getByLabel('По одному гостю на строку');
+  await field.fill(raw);
+  await button('Проверить список').click();
+  const submit = button(/Добавить выбранных/);
+  await expect(submit).toBeEnabled();
+  const change = async (status: number) => {
+    failure = status;
+    const done = page.waitForResponse(r => r.url().endsWith('/promo') && r.request().method() === 'POST');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('client-session-resumed'));
+    });
+    await done;
+  };
+  await change(503);
+  await expect(field).toHaveValue(raw);
+  await expect(submit).toBeDisabled();
+  failure = 0;
+  await button('Повторить загрузку').click();
+  await expect(submit).toBeEnabled();
+  await expect(field).toHaveValue(raw);
+  await change(404);
+  await expect(field).toHaveCount(0);
+  await expect(submit).toHaveCount(0);
+  expect(sends).toBe(0);
+});
+
+
+for (const outcome of ['lost-before-write', 'lost-after-write', 'night-changed'] as const) {
+  test('unknown team batch waits for membership verification · ' + outcome, async ({page}) => {
+    await mock(page, 'combined');
+    let stale = false;
+    let focus = night;
+    let used = 4;
+    const submissions: {body: string | null; key: string}[] = [];
+    await page.route('**/clubs/42/promo*', route => {
+      const req = route.request();
+      if (req.method() === 'GET') {
+        return route.fulfill({json:{
+          club:'Микс', clubId:'42', focus, nights:[focus], personal:false,
+          teams:[{id:'3', member:'55', name:'Ритм', enabled:true, sales:'OFF', open:true, used, quota:'15',
+            lead:false, edit:false, cutoff:focus.cutoff, until:focus.until, conditions:focus.conditions}],
+        }});
+      }
+      const payload = req.postDataJSON();
+      if (payload.action === 'resolve') {
+        return stale ? route.fulfill({status:503, json:{code:'temporarily_unavailable'}})
+          : route.fulfill({json:{club:'Микс', team:'Ритм', lead:false, joined:true}});
+      }
+      expect(payload.action).toBe('manual');
+      expect(payload.member).toBe('55');
+      expect(payload.night).toBe('11');
+      submissions.push({body:req.postData(), key:req.headers()['idempotency-key']});
+      if (submissions.length === 1) {
+        if (outcome === 'lost-after-write') used += payload.names.length;
+        return route.abort('connectionreset');
+      }
+      if (outcome === 'lost-before-write') used += payload.names.length;
+      return route.fulfill({json:{kind:'saved'}});
+    });
+    const launch = 'pm_42_' + '8'.repeat(32);
+    await page.goto(root.replace('mode=client', 'mode=cabinet&startapp=' + launch));
+    const button = (name: string | RegExp) => page.getByRole('button', {name});
+    await button('Вставить список').click();
+    const raw = 'Анна Карпова\nНина Волкова';
+    const lines = page.getByLabel('По одному гостю на строку');
+    await lines.fill(raw);
+    await button('Проверить список').click();
+    await button(/Добавить выбранных/).click();
+    const retry = button('Повторить ту же операцию');
+    await expect(retry).toBeEnabled();
+    stale = true;
+    if (outcome === 'night-changed') focus = another;
+    await page.evaluate(() => window.dispatchEvent(new Event('client-session-resumed')));
+    const verify = button('Повторить загрузку');
+    await expect(verify).toBeVisible();
+    await expect(retry).not.toBeEnabled();
+    expect(submissions).toHaveLength(1);
+    stale = false;
+    await verify.click();
+    await expect(verify).toHaveCount(0);
+    if (outcome === 'night-changed') {
+      await expect(page.getByLabel('Неотправленные строки')).toHaveValue(raw);
+      await expect(retry).not.toBeEnabled();
+      page.once('dialog', d => d.accept());
+      await button('Назад').click();
+      await expect(button('Вставить список')).toBeVisible();
+      expect(submissions).toHaveLength(1);
+      return;
+    }
+    await expect(retry).toBeEnabled();
+    await expect(lines).toHaveValue(raw);
+    await retry.click();
+    await expect(lines).toHaveValue('');
+    await expect(page.getByText('Занято 6 из 15')).toBeVisible();
+    await expect(page.getByText('Сохранено 2 · осталось строк 0')).toBeVisible();
+    expect(submissions[0].key).toBeTruthy();
+    expect(submissions).toEqual([submissions[0], submissions[0]]);
+  });
+}

@@ -4,7 +4,8 @@ import { useCommand, useRemote } from './onboarding.hooks';
 
 type Link = { id?: string; link?: string; conditions?: string };
 
-export function GuestListRegistrationLink({ credential, path, editable, onPending }: {
+export function GuestListRegistrationLink({ credential, path, editable, onPending, onDirty }: {
+  onDirty?:(value:boolean)=>void;
   credential: string;
   path: string;
   editable: boolean;
@@ -12,6 +13,7 @@ export function GuestListRegistrationLink({ credential, path, editable, onPendin
 }) {
   const [conditions, setConditions] = useState('');
   const [message, setMessage] = useState('');
+  useEffect(()=>{onDirty?.(Boolean(conditions.trim()));return ()=>onDirty?.(false)},[conditions,onDirty]);
   const outcome = useRef<HTMLDivElement>(null);
   const remote = useRemote<Link>(credential, path);
   const command = useCommand<Link>(credential);
@@ -34,7 +36,7 @@ export function GuestListRegistrationLink({ credential, path, editable, onPendin
     });
   }
 
-  return <section className="po-card ob-card promoter-form">
+  return <section className="po-card ob-card promoter-form" id="promo-register">
     <h2>Самостоятельная запись</h2>
     <RemoteState {...remote} />
     {link?.id && <>

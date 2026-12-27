@@ -99,7 +99,9 @@ export function ManagerFields({ available, value, onChange, disabled }: {
   </fieldset>;
 }
 
-export function ManagerProfileEditor({ options, disabled, apply, positionTitle, onDirty }: {
+export function ManagerProfileEditor({ options, disabled, apply, positionTitle, onDirty, verify, remaining }: {
+  verify?:()=>void;
+  remaining?:React.ReactNode;
   onDirty: (dirty: boolean) => void;
   options: AccessOption[]; disabled: boolean; positionTitle?: string;
   apply: (changes: AccessOption[], title?: string) => void;
@@ -137,12 +139,13 @@ export function ManagerProfileEditor({ options, disabled, apply, positionTitle, 
         <p>Отдельное разрешение будет снято. Для полного отзыва отключите и соответствующую настройку клуба.</p>}
       <IncludedActions actions={value.actions} />
       <EffectiveActions actions={value.actions} />
+      {remaining}
       <button type="button" disabled={disabled} className="ob-button ob-primary" onClick={() => apply(changes, renamed ? value.title.trim() : undefined)}>Подтвердить доступы</button>
       <button type="button" disabled={disabled} className="ob-button" onClick={() => step(false)}>Вернуться к выбору</button>
     </section> : <>
       <ManagerFields available={available} value={value} onChange={setValue} disabled={disabled}/>
       <button type="button" className="ob-button ob-primary" disabled={disabled || !dirty}
-        onClick={() => step(true)}>Проверить изменения</button>
+        onClick={() => {verify?.();step(true)}}>Проверить изменения</button>
     </>}
   </div>;
 }

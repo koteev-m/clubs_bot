@@ -4,56 +4,25 @@ import { isFinancialReportDenial, OnboardingError } from './onboarding.api';
 import { useRemote } from './onboarding.hooks';
 import { RemoteState } from './OnboardingShared';
 import ReportExportButton from './ReportExportButton';
-import InterimFinanceHistory, {
-  type InterimFinanceEntry,
-} from './InterimFinanceHistory';
+import InterimFinanceHistory from './InterimFinanceHistory';
+import { LeaderPeriod, LeaderShift } from './LeaderFinance';
+import { checkFinances } from './leaderData';
+import {
+  validAmounts,
+  validShift,
+  count,
+  minor,
+  date,
+  type ShiftDetail,
+  type Amounts,
+  type Shift,
+  type PeriodReport,
+} from './financialReportValues';
+export type { PeriodReport } from './financialReportValues';
 import './financial-period-reports.css';
 
 type Period = 'week' | 'month' | 'range';
 type Query = { period: Period; from?: string; to?: string };
-type Amounts = {
-  people: number;
-  revenueMinor: string;
-  currentRevenueMinor?: string | null;
-  originalReceiptsMinor: string | null;
-  currentReceiptsMinor: string | null;
-};
-type Shift = Amounts & { id: string; businessDate: string; closedAt: string };
-type PeriodReport = {
-  exportVersion?: string;
-  clubId: string;
-  from: string;
-  to: string;
-  timezone: string;
-  totals: Amounts & {
-    closedCount: number;
-    originalReceiptsKnown: number;
-    currentReceiptsKnown: number;
-  };
-  reports: Shift[];
-  openReports?: {
-    id: string;
-    date: string;
-    interimReports: InterimFinanceEntry[];
-  }[];
-};
-type ShiftDetail = {
-  exportVersion?: string;
-  clubId: string;
-  report: Shift;
-  interimReports?: InterimFinanceEntry[];
-  people: { women: number; men: number; rejected: number };
-  articles: {
-    id: string;
-    name: string;
-    amountMinor: string;
-    reportSource?: string;
-    includeInTotal: boolean;
-    showSeparately: boolean;
-  }[];
-  bracelets: { id: string; name: string | null; count: number }[];
-};
-
 const options: { period: Period; label: string }[] = [
   { period: 'week', label: '7 дней' },
   { period: 'month', label: 'Этот месяц' },
@@ -63,14 +32,6 @@ const money = new Intl.NumberFormat('ru-RU', {
   style: 'currency',
   currency: 'RUB',
 });
-const count = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-const minor = (value: unknown): value is string =>
-  typeof value === 'string' && /^\d+$/.test(value);
-const date = (value: unknown): value is string =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
-const shiftId = (value: unknown) =>
-  typeof value === 'string' && /^[1-9]\d*$/.test(value);
 const displayDate = (value: string) => value.split('-').reverse().join('.');
 
 function formatMinor(value: string | null) {
@@ -84,28 +45,6 @@ function formatMinor(value: string | null) {
         : part.value,
     )
     .join('');
-}
-
-function validAmounts(value: Amounts) {
-  return Boolean(
-    value &&
-      count(value.people) &&
-      minor(value.revenueMinor) &&
-      (value.currentRevenueMinor == null || minor(value.currentRevenueMinor)) &&
-      (value.originalReceiptsMinor === null ||
-        minor(value.originalReceiptsMinor)) &&
-      (value.currentReceiptsMinor === null ||
-        minor(value.currentReceiptsMinor)),
-  );
-}
-
-function validShift(report: Shift) {
-  return (
-    validAmounts(report) &&
-    shiftId(report.id) &&
-    date(report.businessDate) &&
-    Number.isFinite(Date.parse(report.closedAt))
-  );
 }
 
 function ReceiptTotals({ amounts }: { amounts: Amounts }) {
@@ -126,20 +65,49 @@ function ReceiptTotals({ amounts }: { amounts: Amounts }) {
 export default function FinancialPeriodReports({
   credential,
   clubId,
+  initial,
+  openShift,
+  expectedZone,
+  onAvailability,
 }: {
   credential: string;
   clubId: string;
+  initial?: Query;
+  expectedZone?: string;
+  onAvailability?: (allowed: boolean) => void;
+  openShift?: (id: string, timezone: string) => void;
 }) {
-  const [period, setPeriod] = useState<Period>('week');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [query, setQuery] = useState<Query>({ period: 'week' });
+  const [period, setPeriod] = useState<Period>(initial?.period ?? 'week');
+  const [from, setFrom] = useState(initial?.from ?? '');
+  const [to, setTo] = useState(initial?.to ?? '');
+  const [query, setQuery] = useState<Query>(initial ?? { period: 'week' });
   const [selected, setSelected] = useState<Shift>();
   const path = '/api/client/clubs/' + clubId + '/operations/financial-reports';
   const remote = useRemote<PeriodReport>(credential, path, query, {
+    onError: (error) => {
+      if (isFinancialReportDenial(error, path)) onAvailability?.(false);
+    },
     onSuccess: (view) => {
       if (
+        initial &&
+        openShift &&
+        query.period === 'range' &&
+        query.from &&
+        query.to
+      ) {
+        checkFinances(
+          view,
+          clubId,
+          { period: 'range', from: query.from, to: query.to },
+          expectedZone ?? view.timezone,
+        );
+        onAvailability?.(true);
+        return;
+      }
+      if (
         view.clubId !== clubId ||
+        (query.period === 'range' &&
+          (view.from !== query.from || view.to !== query.to)) ||
         !date(view.from) ||
         !date(view.to) ||
         !validAmounts(view.totals) ||
@@ -176,67 +144,95 @@ export default function FinancialPeriodReports({
   }
   const view = remote.data;
   const totals = view?.totals;
+  if (initial && openShift) {
+    return (
+      <section aria-label="Финансовые показатели" className="ledger">
+        <RemoteState {...remote} />
+        {view && !remote.error && !remote.stale && !remote.revalidating && (
+          <LeaderPeriod view={view} openShift={openShift}>
+            <ReportExportButton
+              credential={credential}
+              path={path + '/export'}
+              filters={query}
+              version={view.exportVersion}
+              filename={'finance-period-' + clubId + '.csv'}
+              refresh={remote.refresh}
+              description="В CSV войдут итоги закрытых смен и отдельные промежуточные срезы открытых смен."
+            />
+          </LeaderPeriod>
+        )}
+      </section>
+    );
+  }
   return (
     <section
       className="po-card ob-card period-finance"
       aria-label="Финансовые показатели"
     >
       <h2>Финансовые показатели</h2>
-      <div className="period-finance-options" role="group" aria-label="Период">
-        {options.map(({ period: option, label }) => (
-          <button
-            key={option}
-            type="button"
-            className="ob-button"
-            aria-pressed={period === option}
-            onClick={() => {
-              setSelected(undefined);
-              setPeriod(option);
-              if (option !== 'range') setQuery({ period: option });
-              else if (!from && !to && view) {
-                setFrom(view.from);
-                setTo(view.to);
-              }
-            }}
+      {!initial && (
+        <>
+          <div
+            className="period-finance-options"
+            role="group"
+            aria-label="Период"
           >
-            {label}
-          </button>
-        ))}
-      </div>
-      {period === 'range' && (
-        <form
-          className="period-finance-range"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setSelected(undefined);
-            setQuery({ period, from, to });
-          }}
-        >
-          <label>
-            С даты{' '}
-            <input
-              type="date"
-              required
-              value={from}
-              max={to || undefined}
-              onChange={(event) => setFrom(event.target.value)}
-            />
-          </label>
-          <label>
-            По дату{' '}
-            <input
-              type="date"
-              required
-              value={to}
-              min={from || undefined}
-              onChange={(event) => setTo(event.target.value)}
-            />
-          </label>
-          <p className="po-muted">До 93 дней включительно.</p>
-          <button className="po-primary" type="submit">
-            Показать
-          </button>
-        </form>
+            {options.map(({ period: option, label }) => (
+              <button
+                key={option}
+                type="button"
+                className="ob-button"
+                aria-pressed={period === option}
+                onClick={() => {
+                  setSelected(undefined);
+                  setPeriod(option);
+                  if (option !== 'range') setQuery({ period: option });
+                  else if (!from && !to && view) {
+                    setFrom(view.from);
+                    setTo(view.to);
+                  }
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {period === 'range' && (
+            <form
+              className="period-finance-range"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setSelected(undefined);
+                setQuery({ period, from, to });
+              }}
+            >
+              <label>
+                С даты{' '}
+                <input
+                  type="date"
+                  required
+                  value={from}
+                  max={to || undefined}
+                  onChange={(event) => setFrom(event.target.value)}
+                />
+              </label>
+              <label>
+                По дату{' '}
+                <input
+                  type="date"
+                  required
+                  value={to}
+                  min={from || undefined}
+                  onChange={(event) => setTo(event.target.value)}
+                />
+              </label>
+              <p className="po-muted">До 93 дней включительно.</p>
+              <button className="po-primary" type="submit">
+                Показать
+              </button>
+            </form>
+          )}
+        </>
       )}
       {query.period === period && (
         <>
@@ -246,9 +242,15 @@ export default function FinancialPeriodReports({
               <p className="po-muted">
                 {displayDate(view.from)} – {displayDate(view.to)}
               </p>
-              <ReportExportButton credential={credential} path={path + '/export'} filters={query}
-                version={view.exportVersion} filename={'finance-period-' + clubId + '.csv'} refresh={remote.refresh}
-                description="В CSV войдут итоги закрытых смен и отдельные промежуточные срезы открытых смен." />
+              <ReportExportButton
+                credential={credential}
+                path={path + '/export'}
+                filters={query}
+                version={view.exportVersion}
+                filename={'finance-period-' + clubId + '.csv'}
+                refresh={remote.refresh}
+                description="В CSV войдут итоги закрытых смен и отдельные промежуточные срезы открытых смен."
+              />
               {!!view.openReports?.length && (
                 <div className="period-finance-block">
                   <h3>Открытые смены</h3>
@@ -309,7 +311,11 @@ export default function FinancialPeriodReports({
                           <button
                             type="button"
                             className="ob-button"
-                            onClick={() => setSelected(report)}
+                            onClick={() =>
+                              openShift
+                                ? openShift(report.id, view.timezone)
+                                : setSelected(report)
+                            }
                             aria-label={
                               'Отчёт смены за ' +
                               displayDate(report.businessDate)
@@ -338,6 +344,7 @@ export default function FinancialPeriodReports({
 
 export function ClosedShiftDetail({
   fromNotice,
+  embedded,
   credential,
   clubId,
   path,
@@ -349,6 +356,7 @@ export function ClosedShiftDetail({
   clubId: string;
   path: string;
   fromNotice?: boolean;
+  embedded?: boolean;
   reportId: string;
   timezone: string;
   onBack: () => void;
@@ -378,20 +386,48 @@ export function ClosedShiftDetail({
       }
     },
   });
-  const view = remote.error || remote.stale || remote.revalidating ? undefined : remote.data;
+  const view =
+    remote.error || remote.stale || remote.revalidating
+      ? undefined
+      : remote.data;
+  if (embedded) {
+    return (
+      <section aria-label="Детализация закрытой смены" className="ledger">
+        {isFinancialReportDenial(remote.error, path) ? (
+          <p className="po-notice">Отчёт недоступен для текущего назначения.</p>
+        ) : (
+          <RemoteState {...remote} />
+        )}
+        {view && (
+          <LeaderShift view={view} timezone={timezone}>
+            <ReportExportButton
+              credential={credential}
+              path={path + '/export'}
+              version={view.exportVersion}
+              filename={'finance-shift-' + clubId + '.csv'}
+              refresh={remote.refresh}
+              description="В CSV войдут исходные итоги, актуальные суммы, статьи и накопительные срезы смены."
+            />
+          </LeaderShift>
+        )}
+      </section>
+    );
+  }
   return (
     <section
       className="po-card ob-card period-finance"
       aria-label="Детализация закрытой смены"
     >
-      {!fromNotice && <button
-        ref={back}
-        type="button"
-        className="ob-button period-finance-back"
-        onClick={onBack}
-      >
-        <ArrowLeft size={18} aria-hidden="true" /> К итогам периода
-      </button>}
+      {!fromNotice && (
+        <button
+          ref={back}
+          type="button"
+          className="ob-button period-finance-back"
+          onClick={onBack}
+        >
+          <ArrowLeft size={18} aria-hidden="true" /> К итогам периода
+        </button>
+      )}
       {isFinancialReportDenial(remote.error, path) ? (
         <p className="po-notice">Отчёт недоступен для текущего назначения.</p>
       ) : (
@@ -400,9 +436,14 @@ export function ClosedShiftDetail({
       {view && (
         <>
           <h2>Смена {displayDate(view.report.businessDate)}</h2>
-          <ReportExportButton credential={credential} path={path + '/export'} version={view.exportVersion}
-            filename={'finance-shift-' + clubId + '.csv'} refresh={remote.refresh}
-            description="В CSV войдут исходные итоги, актуальные суммы, статьи и накопительные срезы смены." />
+          <ReportExportButton
+            credential={credential}
+            path={path + '/export'}
+            version={view.exportVersion}
+            filename={'finance-shift-' + clubId + '.csv'}
+            refresh={remote.refresh}
+            description="В CSV войдут исходные итоги, актуальные суммы, статьи и накопительные срезы смены."
+          />
           <p className="po-muted">
             Закрыта{' '}
             {new Intl.DateTimeFormat('ru-RU', {

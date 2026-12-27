@@ -236,6 +236,12 @@ for (const width of [320, 390]) {
       await page.getByRole('button', { name: /У окна/ }).click();
       await expect(page.getByText(/На оформление осталось/)).toBeVisible();
       expect(api.holdCount()).toBe(1);
+      await page.getByLabel('Гостей', { exact: true }).fill('3');
+      await page.getByLabel('Время приезда').fill('00:20');
+      await page.getByRole('button', { name: 'К событию' }).click();
+      await expect(page.getByRole('heading', { name: firstNight.title })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Продолжить оформление' })).toBeVisible();
+      expect(api.holdCount()).toBe(1);
       await page.getByRole('button', { name: 'Главная' }).click();
       await expect(page.locator('.gc-resume h2')).toHaveText('Активное оформление');
       await expect(page.locator('.gc-resume + .gc-home-booking')).toBeVisible();
@@ -261,8 +267,22 @@ for (const width of [320, 390]) {
       await page.getByRole('button', { name: /Частота/ }).click();
       await expect(page.getByRole('heading', { name: firstNight.title })).toBeVisible();
       expect(api.holdCount()).toBe(1);
-      await page.getByRole('button', { name: 'Выбрать стол', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Выбрать стол', exact: true })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Продолжить оформление', exact: true }).click();
       await expect(page.getByText(/На оформление осталось/)).toBeVisible();
+      await expect(page.getByLabel('Гостей', { exact: true })).toHaveValue('3');
+      await expect(page.getByLabel('Время приезда')).toHaveValue('00:20');
+      expect(api.holdCount()).toBe(1);
+      const guidance = page.getByText('При бронировании деньги не списываются.');
+      const submit = page.getByRole('button', { name: 'Подтвердить бронь' });
+      await expect(guidance).toBeVisible();
+      expect((await guidance.boundingBox())!.y).toBeLessThan((await submit.boundingBox())!.y);
+      await page.getByRole('button', { name: 'К событию' }).click();
+      await page.clock.setFixedTime(new Date('2026-12-03T12:05:01Z'));
+      await page.getByRole('button', { name: 'Выбрать стол', exact: true }).click();
+      await expect(page.locator('.gc-checkout')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /У окна/ })).toBeVisible();
+      expect(api.holdCount()).toBe(1);
     });
   }
 }
@@ -298,3 +318,330 @@ test('a published night title opens details from home and calendar without creat
   await expect(page.getByRole('button', { name: /У окна/ })).toBeEnabled();
   expect(api.holdCount()).toBe(0);
 });
+
+async function openTableChoice(page: Page, branded: boolean) {
+  await page.clock.setFixedTime(date);
+  const prefix = branded ? '/api/branded/' + bookedId : '/api';
+  const scope = prefix + '/guest-cabinet';
+  const root = scope + '/clubs/1';
+  const night = { ...firstNight, poster: null };
+  const tables = [12, 14, 16, 18, 20, 22].map(tableNumber => ({
+    id: String(tableNumber), tableNumber, label: 'Балкон', capacity: 7, available: true, minDeposit: '8000',
+  }));
+  // Exercise the packaged entry under the club URL even on the static test server.
+  if (branded) await page.route('**/club-bot/*', async route => route.fulfill({
+    contentType: 'text/html', body: await readFile(new URL('../dist/index.html', import.meta.url)),
+  }));
+  await page.route('**/api/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (branded) expect(path.startsWith(prefix + '/')).toBeTruthy();
+    if (path === scope + '/entry') return route.fulfill({ json: {
+      clubs: [{ id: '1', name: 'Контур' }], canBrowseCatalogue: !branded, managedClubId: branded ? '1' : null,
+    } });
+    if (path === scope) return route.fulfill({ json: {
+      clubId: '1', guestId: '11', name: 'Контур', timezone: night.timezone, nights: [night], bookings: [],
+    } });
+    if (path === root + '/nights/15') return route.fulfill({ json: { night, halls: [
+      { id: '1', name: 'Танцпол', tables: [] }, { id: '2', name: 'Балкон', tables },
+    ] } });
+    return route.fulfill({ status: 404, json: { code: 'not_found' } });
+  });
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+  await page.goto((branded ? '/club-bot/' + bookedId : '/app?mode=guest-cabinet&club=1') + '#' + launch);
+  await page.locator('.gs-night-open').first().click();
+  await button('Выбрать стол').click();
+  await button('Балкон').click();
+  await button('Только свободные').click();
+  return { button, root, night, tables };
+}
+
+for (const branded of [false, true]) {
+  const bot = branded ? 'club bot' : 'shared bot';
+  test(`rejected table follows the refreshed floor, including retry (${bot})`, async ({ page }) => {
+    const { button, root, night, tables } = await openTableChoice(page, branded);
+    let holds = 0;
+    let floors = 0;
+    await page.route('**/api/**', async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path === root + '/holds') {
+        expect(req.postDataJSON()).toEqual({ nightId: night.id, tableId: ['16', '18', '20'][holds++] });
+        return route.fulfill({ status: 409, json: { code: 'table_not_available' } });
+      }
+      if (path === root + '/nights/' + night.id && holds) {
+        if (++floors === 1) return route.fulfill({ status: 503, json: { code: 'unavailable' } });
+        return route.fulfill({ json: { night, halls: [
+          { id: '2', name: 'Балкон', tables: tables.map(t => ({
+            ...t, available: holds < 3 && t.id !== '16', minDeposit: t.id === '18' && holds === 2 ? '12000' : t.minDeposit,
+          })) },
+        ] } });
+      }
+      return route.fallback();
+    });
+    const alert = page.getByRole('alert');
+    await button(/№ 16 ·/).click();
+    await expect(alert).toContainText('Не удалось получить ответ');
+    await expect(alert).not.toContainText('недоступен');
+    await button('Обновить').click();
+    await expect(alert).toHaveText('Стол больше недоступен. Выберите другой стол.');
+    await expect(button('Обновить')).toHaveCount(0);
+    await expect(button('Только свободные')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button(/№ 16 ·/)).toHaveCount(0);
+    await button(/№ 18 ·/).click();
+    await expect(alert).toHaveText('Проверьте актуальные условия стола и выберите его заново.');
+    await expect(button(/№ 18 ·/)).toBeEnabled();
+    await expect(button('Обновить')).toHaveCount(0);
+    expect([holds, floors]).toEqual([2, 3]);
+    // The same conflict can mean the club's online booking cutoff has passed.
+    await button(/№ 20 ·/).click();
+    await expect(alert).toHaveText('На эту ночь сейчас нет доступных столов.');
+    await expect(page.locator('.gc-table-list button:enabled')).toHaveCount(0);
+    await expect(button('Обновить')).toHaveCount(0);
+    expect([holds, floors]).toEqual([3, 4]);
+  });
+
+  test(`unconfirmed first hold cannot trap the guest if the night or table disappears (${bot})`, async ({ page }) => {
+    const { button, root, night } = await openTableChoice(page, branded);
+    let calls = 0;
+    let releases = 0;
+    let original = '';
+    await page.route('**/api/**', async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path === root + '/holds/' + holdId + '/release') {
+        releases++;
+        if (releases === 1) return route.abort();
+        return route.fulfill({ status: 204 });
+      }
+      if (path !== root + '/holds') return route.fallback();
+      const key = req.headers()['idempotency-key'];
+      const { tableId } = req.postDataJSON();
+      if (tableId === '12') {
+        calls++;
+        if (calls === 1) { original = key; return route.abort(); }
+        expect(Boolean(key) && key === original).toBe(true);
+        if (calls === 2) return route.fulfill(branded
+          ? { status: 409, json: { code: 'invalid_transition' } }
+          : { status: 404, json: { code: 'not_found' } });
+      } else {
+        expect(tableId).toBe('16');
+        expect(Boolean(key) && key !== original).toBe(true);
+        if (branded && releases === 0) return route.fulfill({ status: 409, json: { code: 'active_hold' } });
+      }
+      return route.fulfill({ json: {
+        id: tableId === '12' ? holdId : bookedId, tableId, night, expiresAt: '2026-12-03T12:05:00Z',
+        capacity: 7, retentionMinutes: 20, depositRule: {
+          mode: 'FIXED', baseMinor: '1200000', extraMinor: '0', version: 'a'.repeat(64),
+        },
+      } });
+    });
+    await button(/№ 12 ·/).click();
+    await button('Выбрать другой стол').click();
+    await button('Освободить и выбрать другой').click();
+    await expect(page.getByText(/Освобождение стола № 12 не подтверждено/)).toBeVisible();
+    expect([calls, releases]).toEqual([2, 0]);
+    await button(/№ 16 ·/).click();
+    if (branded) {
+      await expect(page.getByRole('alert')).toContainText('уже есть удержание');
+      const retry = button('Повторить освобождение');
+      await retry.click();
+      await expect(retry).toBeEnabled();
+      await expect(page.locator('.gc-table-list button:enabled:visible')).toHaveCount(0);
+      await retry.click();
+      await button(/№ 16 ·/).click();
+      expect([calls, releases]).toEqual([3, 2]);
+    }
+    await expect(page.locator('.gc-table-choice')).toContainText('Стол № 16');
+    await expect(page.getByText(/Освобождение стола/)).toHaveCount(0);
+  });
+
+  test(`unconfirmed first hold survives a second lost reply and reload (${bot})`, async ({ page }) => {
+    const { button, root, night } = await openTableChoice(page, branded);
+    const commands = new Map<string, string>();
+    const previous = crypto.randomUUID();
+    let restored = false;
+    let releases = 0;
+    await page.route('**/api/**', async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path === root + '/holds/' + previous + '/release') return route.fulfill({ status: 204 });
+      if (path.endsWith('/release')) {
+        expect(path).toBe(root + '/holds/' + holdId + '/release');
+        releases++;
+        return route.fulfill({ status: 204 });
+      }
+      if (path !== root + '/holds') return route.fallback();
+      const key = req.headers()['idempotency-key'];
+      const { tableId } = req.postDataJSON();
+      if (tableId === '18' || (tableId === '16' && releases === 1)) {
+        expect(Boolean(key) && ![...commands.values()].includes(key)).toBe(true);
+        return route.fulfill({ json: {
+          id: tableId === '18' ? previous : bookedId, tableId, night, expiresAt: '2026-12-03T12:05:00Z',
+          capacity: 7, retentionMinutes: 20, depositRule: {
+            mode: 'FIXED', baseMinor: tableId === '18' ? '800000' : '1350000',
+            extraMinor: '0', version: 'b'.repeat(64),
+          },
+        } });
+      }
+      expect(['12', '16']).toContain(tableId);
+      if (!commands.has(tableId)) {
+        expect(Boolean(key) && ![...commands.values()].includes(key)).toBe(true);
+        commands.set(tableId, key);
+        if (tableId === '16' && branded) return route.fulfill({ status: 503, json: {} });
+        return route.abort();
+      }
+      expect(commands.get(tableId) === key).toBe(true);
+      if (tableId === '16') return route.fulfill({ status: 409, json: { code: 'active_hold' } });
+      if (!restored) return route.fulfill(branded
+        ? { status: 409, json: { code: 'invalid_transition' } }
+        : { status: 404, json: { code: 'not_found' } });
+      return route.fulfill({ json: { id: holdId, tableId, night, expiresAt: '2026-12-03T12:05:00Z' } });
+    });
+    const change = async () => {
+      await button('Выбрать другой стол').click();
+      await button('Освободить и выбрать другой').click();
+    };
+    // Exercise input already carried from a previous table before both lost replies.
+    await button(/№ 18 ·/).click();
+    const guests = page.getByLabel('Гостей', { exact: true });
+    const arrival = page.getByLabel('Время приезда');
+    await guests.fill('5');
+    await arrival.fill('00:20');
+    await change();
+    await button(/№ 12 ·/).click();
+    await button('Продолжить оформление').click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.locator('.gc-table-choice')).toContainText('Стол № 12');
+    await change();
+    const pending = page.getByText(/Освобождение стола № 12 не подтверждено/);
+    await expect(pending).toBeVisible();
+    await button(/№ 16 ·/).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    if (branded) {
+      // The open tab has a pending release from a build that saved only its identity.
+      await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find(name => name.endsWith('.checkout'))!;
+        const draft = JSON.parse(sessionStorage.getItem(key)!);
+        for (const field of ['guests', 'time', 'instant', 'switched']) delete draft.pendingReleases[0][field];
+        sessionStorage.setItem(key, JSON.stringify(draft));
+      });
+    }
+    // Relaunch in the same tab, as Telegram supplies fresh launch parameters.
+    await page.goto((branded ? '/club-bot/' + bookedId : '/app?mode=guest-cabinet&club=1') + '#' + launch);
+    await page.reload();
+    await button('Продолжить оформление').click();
+    await expect(page.locator('.gc-table-choice')).toContainText('Стол № 16');
+    if (branded) await change();
+    else await button('Продолжить оформление').click();
+    await expect(pending).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('уже есть удержание');
+    expect(releases).toBe(0);
+    restored = true;
+    await button('Повторить освобождение').click();
+    await expect(button(/№ 16 ·/)).toBeVisible();
+    await expect(button('Балкон')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button('Только свободные')).toHaveAttribute('aria-pressed', 'true');
+    await expect(pending).toHaveCount(0);
+    expect([commands.size, releases]).toEqual([2, 1]);
+    await button(/№ 16 ·/).click();
+    await expect(guests).toHaveValue('5');
+    await expect(arrival).toHaveValue('00:20');
+    await expect(button(/Подтвердить бронь · 13/)).toBeEnabled();
+  });
+
+  test(`change table only after release, reprice and confirm explicitly (${bot})`, async ({ page }) => {
+    const { button, root, night } = await openTableChoice(page, branded);
+    const keys = new Set<string>();
+    let releases = 0;
+    let bookings = 0;
+    let held: string | undefined;
+    let lost = true;
+    await page.route('**/api/**', async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path === root + '/holds') {
+        expect(held).toBeUndefined();
+        const { tableId, nightId } = req.postDataJSON();
+        expect(nightId).toBe(night.id);
+        const key = req.headers()['idempotency-key'];
+        expect(Boolean(key) && !keys.has(key)).toBe(true);
+        keys.add(key);
+        if (tableId === '18') return route.fulfill({ status: 409, json: { code: 'table_not_available' } });
+        held = tableId;
+        const next = held === '16';
+        return route.fulfill({ json: {
+          tableId, id: next ? bookedId : holdId,
+          night: held === '20' ? { ...night, startsAt: '2026-12-04T22:00:00Z' } : night,
+          expiresAt: '2026-12-03T12:05:00Z',
+          capacity: held === '14' ? 4 : 7, retentionMinutes: 20,
+          depositRule: { mode: 'PER_GUEST', baseMinor: next ? '1200000' : '800000', includedGuests: 4,
+            extraMinor: next ? '150000' : '200000', version: (next ? 'b' : 'a').repeat(64) },
+        } });
+      }
+      if (path === root + '/holds/' + holdId + '/release') {
+        releases++;
+        held = undefined;
+        if (lost) { lost = false; return route.abort(); }
+        return route.fulfill({ status: 204 });
+      }
+      if (path === root + '/bookings') {
+        bookings++;
+        const b = req.postDataJSON();
+        expect([b.guests, b.holdId, b.arrivalAt, b.depositVersion, b.expectedDepositMinor])
+          .toEqual([5, bookedId, '2026-12-04T21:20:00.000Z', 'b'.repeat(64), '1350000']);
+        expect(keys.has(req.headers()['idempotency-key'])).toBe(false);
+        return route.abort();
+      }
+      return route.fallback();
+    });
+    await button(/№ 12 ·/).click();
+    const guests = page.getByLabel('Гостей', { exact: true });
+    const arrival = page.getByLabel('Время приезда');
+    await guests.fill('5');
+    await arrival.fill('00:20');
+    await expect(page.locator('.gc-deposit-total')).toContainText(/10\s000/);
+    const change = button('Выбрать другой стол');
+    const release = button('Освободить и выбрать другой');
+    const keep = button('Продолжить оформление');
+    await change.click();
+    await expect(page.getByRole('dialog')).toContainText('другие гости');
+    await keep.click();
+    await button('К событию').click();
+    await expect(page.locator('.gc-event-hold')).toContainText(/Стол № 12.*5:00/);
+    await keep.click();
+    expect(releases).toBe(0);
+    await change.click();
+    await release.click();
+    await expect(button('Повторить освобождение')).toBeVisible();
+    await expect(button(/Подтвердить бронь/)).toHaveCount(0);
+    await expect(page.locator('.gc-table-list button:enabled:visible')).toHaveCount(0);
+    await button('Повторить освобождение').click();
+    await expect(button('Балкон')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button('Только свободные')).toHaveAttribute('aria-pressed', 'true');
+    await button(/№ 18 ·/).click();
+    await expect(page.getByRole('alert')).toHaveText('Проверьте актуальные условия стола и выберите его заново.');
+    await button(/№ 14 ·/).click();
+    await expect(guests).toHaveValue('5');
+    await expect(page.locator('.gc-individual')).toContainText('до 4 мест');
+    await expect(button(/Подтвердить бронь/)).toBeDisabled();
+    await change.click();
+    await release.click();
+    await button(/№ 20 ·/).click();
+    await expect(arrival).toHaveValue('00:20');
+    await expect(page.getByText(/Это время недоступно/)).toBeVisible();
+    await expect(button(/Подтвердить бронь/)).toBeDisabled();
+    await change.click();
+    await release.click();
+    await button(/№ 16 ·/).click();
+    await expect(guests).toHaveValue('5');
+    await expect(arrival).toHaveValue('00:20');
+    await expect(page.locator('.gc-deposit-total')).toContainText(/13\s500/);
+    expect([keys.size, releases, bookings]).toEqual([5, 4, 0]);
+    await button(/Подтвердить бронь · 13/).click();
+    await expect(button('Проверить результат')).toBeEnabled();
+    await expect(page.getByRole('alert')).toContainText('Результат пока неизвестен');
+    await expect(change).toHaveCount(0);
+    expect(bookings).toBe(1);
+  });
+}

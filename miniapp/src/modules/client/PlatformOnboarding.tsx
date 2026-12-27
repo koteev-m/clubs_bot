@@ -2,7 +2,9 @@ import InvitationDelivery, { invitationScope, invitationRole } from './Invitatio
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Building2, ClipboardList, LayoutGrid, Users } from 'lucide-react';
-import { ApplicationList } from './ClientAccess';
+import {
+  organizationLabel, OwnerApplications, OwnerClients, OwnerClubs, useDirectory,
+} from './PlatformLists';
 import { useCommand, useRemote } from './onboarding.hooks';
 import {
   ApplicationSummary,
@@ -15,16 +17,14 @@ import {
 import {
   Club,
   ClientDetail,
-  ClientSummary,
   ClubApplication,
   Invitation,
   invitationLabels,
   Membership,
-  Page,
-  PlatformClub,
 } from './onboarding.types';
 import { authorityLost, errorMessage } from './onboarding.api';
 import { InvitationDraft, useInvitationDraft } from './useInvitationDraft';
+import { useMemberRevocation } from './MemberRevocation';
 
 const platformSections = [
   { type: 'overview', label: 'Обзор', Icon: LayoutGrid },
@@ -141,6 +141,9 @@ function PlatformNavigation({
   invite: ReturnType<typeof useInvitationDraft>;
 }) {
   const [screen, setScreen] = useState<OwnerScreen>(currentScreen);
+  const clients = useDirectory('active');
+  const clubs = useDirectory();
+  const applications = useDirectory();
   const limitDraft = useClientLimitDraft(credential);
   const lifecycle = useClientLifecycle(credential);
   const returning = useRef(false);
@@ -319,20 +322,21 @@ function PlatformNavigation({
       {screen.type === 'clubs' && (
         <OwnerClubs
           credential={credential}
-          open={(id) => navigate({ type: 'client', id, section: 'clubs' })}
+          state={clubs}
+          open={(club) => navigate({ type: 'client', id: club.clientId, section: 'clubs' })}
         />
       )}
       {screen.type === 'clients' && (
         <OwnerClients
           credential={credential}
+          state={clients}
           open={(client) => navigate({ type: 'client', id: client.id })}
         />
       )}
       {screen.type === 'applications' && (
-        <ApplicationList
+        <OwnerApplications
           credential={credential}
-          path="/api/platform/onboarding/applications/search"
-          owner
+          state={applications}
           open={openApplication}
         />
       )}
@@ -697,145 +701,10 @@ function OwnerOverview({ credential, inviteClient }: { credential: string; invit
           ))}
         </dl>
       )}
-    </section>
-  );
-}
-
-function OwnerClubs({
-  credential,
-  open,
-}: {
-  credential: string;
-  open: (id: string) => void;
-}) {
-  const [cursor, setCursor] = useState<string>();
-  const remote = useRemote<Page<PlatformClub>>(
-    credential,
-    '/api/platform/onboarding/clubs/search',
-    {
-      limit: 50,
-      ...(cursor ? { cursor } : {}),
-    },
-  );
-  return (
-    <section aria-label="Заведения платформы">
-      <p className="po-muted">
-        Здесь показана публикация для гостей. Готовность внутренних операций проверяется в рабочем кабинете клуба.
-      </p>
-      <RemoteState {...remote} />
-      {remote.data?.items.length === 0 && (
-        <p className="po-card ob-card">Заведений клиентов пока нет.</p>
-      )}
-      {remote.data?.items.map((club) => (
-        <section className="po-card ob-card" key={club.id}>
-          <h2>{club.name}</h2>
-          <p>{club.clientName}</p>
-          <div className="po-club-guest-status">
-            <span className="po-muted">Для гостей</span>
-            <strong>{club.published ? 'Опубликован' : 'Не опубликован'}</strong>
-          </div>
-          <p>
-            Организация:{' '}
-            {club.clientArchived
-              ? 'В архиве'
-              : club.clientActive
-                ? 'Активна'
-                : 'Ожидает подтверждения'}
-          </p>
-          <button className="ob-button" onClick={() => open(club.clientId)}>
-            Клубы организации «{club.clientName}»
-          </button>
-        </section>
-      ))}
-      {cursor && (
-        <button className="ob-button" onClick={() => setCursor(undefined)}>
-          В начало списка
-        </button>
-      )}
-      {remote.data?.nextCursor && (
-        <button
-          className="ob-button"
-          onClick={() => setCursor(remote.data?.nextCursor ?? undefined)}
-        >
-          Следующая страница
-        </button>
+      {remote.data?.archivedClients !== undefined && (
+        <p className="po-archive-count">В архиве организаций · {remote.data.archivedClients}</p>
       )}
     </section>
-  );
-}
-
-function organizationLabel(client: ClientSummary) {
-  return client.archived
-    ? 'Организация в архиве'
-    : client.active
-      ? 'Организация активна'
-      : 'Организация ожидает подтверждения';
-}
-
-function OwnerClients({
-  credential,
-  open,
-}: {
-  credential: string;
-  open: (client: ClientSummary) => void;
-}) {
-  const [cursor, setCursor] = useState<string>();
-  const [status, setStatus] = useState('active');
-  const remote = useRemote<Page<ClientSummary>>(
-    credential,
-    '/api/platform/onboarding/clients/search',
-    { limit: 50, status, ...(cursor ? { cursor } : {}) },
-  );
-  return (
-    <>
-      <Field label="Список организаций">
-        <select
-          value={status}
-          onChange={(event) => {
-            setStatus(event.target.value);
-            setCursor(undefined);
-          }}
-        >
-          <option value="active">Вне архива</option>
-          <option value="archived">В архиве</option>
-          <option value="all">Все организации</option>
-        </select>
-      </Field>
-      <p className="po-muted">
-        Статус организации не означает доступ пользователя. Отзыв полномочий
-        сохраняет организацию и её данные.
-      </p>
-      <RemoteState {...remote} />
-      {remote.data?.items.length === 0 && (
-        <p className="po-card ob-card">В этом списке организаций пока нет.</p>
-      )}
-      {remote.data?.items.map((client) => (
-        <button
-          key={client.id}
-          className="po-card ob-card ob-row"
-          onClick={() => open(client)}
-        >
-          <strong>{client.name}</strong>
-          <small>{organizationLabel(client)}</small>
-          {client.activeMembers !== undefined && (
-            <small>Активных пользователей: {client.activeMembers}</small>
-          )}
-        </button>
-      ))}
-      {cursor && (
-        <button className="ob-button" onClick={() => setCursor(undefined)}>
-          В начало списка
-        </button>
-      )}
-      {remote.data?.nextCursor && (
-        <button
-          className="ob-button"
-          onClick={() => setCursor(remote.data?.nextCursor ?? undefined)}
-        >
-          Следующая страница
-        </button>
-      )}
-    </>
   );
 }
 
@@ -865,13 +734,17 @@ function OwnerClient({
     '/api/platform/onboarding/clients/' + id,
   );
   const client = remote.data;
+  const revokeCommand = useDetailCommand<Membership>(credential);
+  const revocation = useMemberRevocation(credential, id, revokeCommand, remote.refresh,
+    clubPermissionLabels, section === 'people' && Boolean(client && !client.archived));
   const sectionNavigation = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     sectionNavigation.current?.closest('main')?.scrollTo?.(0, 0);
   }, [section]);
   return (
-    <Shell title={client?.name ?? 'Клиент'} owner back={back} navigation={navigation}>
+    <Shell title={client?.name ?? 'Клиент'} owner back={revocation.back ?? back} navigation={navigation}>
       <RemoteState {...remote} />
+      {revocation.dialog}
       {client && (
         <>
           <nav ref={sectionNavigation} className="po-client-nav" aria-label="Разделы карточки клиента">
@@ -906,6 +779,23 @@ function OwnerClient({
                 Отзыв доступа отключает пользователя. Организация, заведения и история сохраняются.
               </p>
               {client.members.length === 0 && <p>Доступы ещё не выданы</p>}
+              {client.members.length > 1 && (
+                <Field label="Перейти к сотруднику">
+                  <select aria-label="Перейти к сотруднику" value="" onChange={(event) => {
+                    const card = document.getElementById('po-member-' + event.target.value);
+                    card?.focus({ preventScroll: true });
+                    card?.scrollIntoView?.({ block: 'start' });
+                  }}>
+                    <option value="">Выберите пользователя</option>
+                    {client.members.map((member) => (
+                      <option key={member.userId} value={member.userId}>
+                        {member.displayName || member.username || 'Telegram'} · {member.telegramUserId}
+                        {member.active ? '' : ' · отозван'}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
               {client.members.map((member) => (
                 <MemberAccess
                   key={member.userId + ':' + member.version}
@@ -914,6 +804,7 @@ function OwnerClient({
                   clientId={id}
                   credential={credential}
                   updated={remote.refresh}
+                  revoke={revocation.open}
                   readOnly={client.archived}
                 />
               ))}
@@ -1048,6 +939,7 @@ function MemberAccess({
   member,
   clubs,
   updated,
+  revoke,
   readOnly = false,
 }: {
   readOnly?: boolean;
@@ -1056,6 +948,7 @@ function MemberAccess({
   member: Membership;
   clubs: Club[];
   updated: () => void;
+  revoke: (member: Membership) => void;
 }) {
   const command = useDetailCommand<Membership>(credential);
   const restorableClubGrants = member.clubGrants.filter(
@@ -1097,7 +990,7 @@ function MemberAccess({
       </section>
     );
   return (
-    <section className="po-card ob-card">
+    <section className="po-card ob-card po-member" id={'po-member-' + member.userId} tabIndex={-1}>
       <h3>
         {member.displayName || member.username || 'Telegram-пользователь'}
       </h3>
@@ -1250,25 +1143,7 @@ function MemberAccess({
               <button
                 className="ob-button ob-danger"
                 disabled={command.blocked}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      'Отозвать доступ к этому пространству, заявкам и клубам? Данные сохранятся.',
-                    )
-                  )
-                    command.run(
-                      '/api/platform/onboarding/clients/' +
-                        clientId +
-                        '/members/' +
-                        member.userId +
-                        '/revoke',
-                      {
-                        userId: member.userId,
-                        expectedVersion: member.version,
-                      },
-                      updated,
-                    );
-                }}
+                onClick={() => revoke(member)}
               >
                 Отозвать доступ
               </button>

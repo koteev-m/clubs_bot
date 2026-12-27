@@ -44,7 +44,9 @@ export function invitationError(reason: unknown, link = false) {
   return guestError(reason);
 }
 
-export function InvitationDetails({ invite, guest = false }: { invite: GuestInvitationCard; guest?: boolean }) {
+export function InvitationDetails({ invite, guest = false, checkExpiry = false }: {
+  invite: GuestInvitationCard; guest?: boolean; checkExpiry?: boolean;
+}) {
   return <>
     <h2>{invite.night.title || 'Клубная ночь'}</h2>
     <p className="gc-muted">{invite.club} · {nightHours(invite.night)}</p>
@@ -52,15 +54,19 @@ export function InvitationDetails({ invite, guest = false }: { invite: GuestInvi
     {invite.conditions && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{invite.conditions}</p>}
     {(invite.status === 'ACCEPTED' || invite.status === 'ISSUED') &&
       <p className="gc-muted">До {dates(invite.expiresAt, invite.night.timezone)}</p>}
-    {guest && invite.status === 'ACCEPTED' && <p className="gc-muted">На входе покажите QR-код или назовите имя из приглашения.</p>}
+    {guest && invite.status === 'ACCEPTED' && (checkExpiry
+      ? <p role="status">Проверьте срок приглашения. Обновите статус или уточните у сотрудника по имени.</p>
+      : <p className="gc-muted">{invite.qr ? 'На входе покажите QR-код или назовите имя из приглашения.'
+        : 'На входе назовите имя из приглашения.'}</p>)}
   </>;
 }
 
-export function GuestInvitations({ clubId, credential, token, enabled = true }: {
+export function GuestInvitations({ clubId, credential, token, enabled = true, now }: {
   clubId: string;
   credential: string;
   token?: string;
   enabled?: boolean;
+  now: number;
 }) {
   const request = useMemo(() => guestApi(credential), [credential]);
   const path = guestInvitationRoot + '/clubs/' + clubId;
@@ -75,9 +81,15 @@ export function GuestInvitations({ clubId, credential, token, enabled = true }: 
     if (!enabled) return;
     const controller = new AbortController();
     setError('');
+    setItems(undefined);
+    setShownQr('');
     void request<{ invitations: GuestInvitationCard[] }>(path, { signal: controller.signal }).then(
       (result) => { if (!controller.signal.aborted) setItems(result.invitations); },
-      (reason) => { if (!controller.signal.aborted) setError(invitationError(reason)); },
+      (reason) => {
+        if (controller.signal.aborted) return;
+        setItems(undefined);
+        setError(invitationError(reason));
+      },
     );
     return () => controller.abort();
   }, [enabled, request, path, refresh]);
@@ -127,17 +139,24 @@ export function GuestInvitations({ clubId, credential, token, enabled = true }: 
     </section>}
     {Boolean(items?.length) && <button className="gc-back"
       onClick={() => { setShownQr(''); setRefresh((value) => value + 1); }}>Обновить статус</button>}
-    {items?.map((invite) => <section className="gc-card" key={invite.id}>
-      <InvitationDetails invite={invite} guest />
-      {invite.qr && <>
+    {items?.map(invite => {
+      const verify = !(Date.parse(invite.expiresAt) > now);
+      return <section className="gc-card gc-invitation" key={invite.id}>
+      <InvitationDetails invite={invite} guest checkExpiry={verify} />
+      {invite.status === 'ACCEPTED' && enabled && !verify && invite.qr && <>
         <button className="gc-secondary" aria-expanded={shownQr === invite.id}
-          onClick={() => setShownQr((id) => id === invite.id ? '' : invite.id)}>
+          onClick={e => {
+            const card = e.currentTarget.closest('section');
+            if (invite.id !== shownQr) requestAnimationFrame(() => card?.querySelector('canvas')?.scrollIntoView({ block: 'center' }));
+            setShownQr(id => id === invite.id ? '' : invite.id);
+          }}>
           {shownQr === invite.id ? 'Скрыть QR' : 'Показать QR для входа'}
         </button>
-        {shownQr === invite.id && <p style={{ display: 'flex', justifyContent: 'center' }}>
+        {shownQr === invite.id && <p className="gc-invite-qr">
           <QRCodeCanvas value={invite.qr} size={176} includeMargin title="QR персонального приглашения" />
         </p>}
       </>}
-    </section>)}
+    </section>;
+    })}
   </>;
 }

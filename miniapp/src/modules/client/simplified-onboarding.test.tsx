@@ -256,6 +256,7 @@ describe('simplified onboarding', () => {
     act(() => history.back());
     await screen.findByText('Можно добавить: 1');
     act(() => history.forward());
+    await screen.findByRole('heading', { name: 'Клуб' });
     await screen.findByText('Владелец бизнеса', { exact: true });
     expect(screen.queryByLabelText('Название заведения')).toBeNull();
   });

@@ -3,20 +3,27 @@ import { previewGuestNames } from './promoterGuestListNames';
 
 export function PromoBulk({
   remaining,
+  draft,
+  context,
+  setDraft,
   save,
   existing = [],
   existingMatch = false,
   dirty,
   finished,
 }: {
-  remaining: number;
+  remaining?: number;
+  draft?: string;
+  context?: string;
+  setDraft?: (raw:string)=>void;
   finished?: () => void;
   existing?: string[];
   existingMatch?: boolean;
   dirty?: (value: boolean) => void;
   save: (names: string[], duplicates: boolean, done: () => void) => void;
 }) {
-  const [raw, setRaw] = useState('');
+  const [value, setValue] = useState('');
+  const raw = draft ?? value;
   const [sent, setSent] = useState<string[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
   const [checked, setChecked] = useState(false);
@@ -37,7 +44,7 @@ export function PromoBulk({
   }, [raw, existing, sent]);
   const rows = review.rows.filter((row) => selected.includes(row.line));
   const duplicates = existingMatch || rows.some((r) => r.duplicate);
-  const page = Math.min(50, remaining);
+  const page = Math.max(0, Math.min(50, remaining ?? 50));
   const ready =
     !review.tooLong &&
     rows.length > 0 &&
@@ -46,7 +53,8 @@ export function PromoBulk({
     (!duplicates || confirm);
   const overflow = review.rows.length > page;
   function change(value: string) {
-    setRaw(value);
+    if (setDraft) setDraft(value);
+    else setValue(value);
     dirty?.(Boolean(value.trim()));
     setChecked(false);
     setConfirm(false);
@@ -65,6 +73,9 @@ export function PromoBulk({
         <textarea value={raw} rows={5} onChange={(e) => change(e.target.value)} placeholder="Имя и фамилия" />
       </label>
       <small>За один раз до 50 имён. Отправки приглашений не будет.</small>
+      {!checked && remaining===0 && <p className="pc-notice" role="status">
+        Мест не осталось. Неотправленные строки остаются в поле. Скопируйте их перед выходом.
+      </p>}
       {!checked && (
         <button
           disabled={!raw.trim()}
@@ -79,7 +90,8 @@ export function PromoBulk({
       {checked && (
         <>
           <p>
-            Выбрано {selected.length} из {review.rows.length} · доступно {remaining}
+            Выбрано {selected.length} из {review.rows.length}
+            {remaining == null ? ' · до 50 за раз' : ' · доступно ' + remaining}
           </p>
           {review.tooLong && <p role="alert">Текст слишком длинный. Разделите длинную строку на части.</p>}
           {overflow && (
@@ -136,6 +148,10 @@ export function PromoBulk({
               Сохранить совпадающие имена отдельно
             </label>
           )}
+          {context && <div className="pc-notice">
+            <strong>{context}</strong>
+            <small>Выбрано {selected.length} из {review.rows.length}. Остальные строки останутся в поле.</small>
+          </div>}
           <button
             className="pc-main"
             disabled={!ready}
@@ -145,9 +161,8 @@ export function PromoBulk({
                 if (rows.length === review.rows.length) finished?.();
                 setSent((prev) => [...prev, ...names]);
                 change(
-                  review.rows
-                    .filter((r) => !selected.includes(r.line))
-                    .map((r) => r.name)
+                  raw.split(/\r\n|\n|\r/)
+                    .filter((_line,index) => !selected.includes(index+1))
                     .join('\n'),
                 );
               });

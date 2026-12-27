@@ -11,6 +11,7 @@ type ExportProps = {
   filename: string;
   description: string;
   refresh: () => void;
+  onInvalidated?: () => void;
 };
 
 export default function ReportExportButton(props: ExportProps) {
@@ -18,7 +19,7 @@ export default function ReportExportButton(props: ExportProps) {
   return <ReportExport key={props.path + ':' + props.version} {...props} />;
 }
 
-function ReportExport({ credential, path, filters, version, filename, description, refresh }: ExportProps) {
+function ReportExport({ credential, path, filters, version, filename, description, refresh, onInvalidated }: ExportProps) {
   const scope = useClubRequestScope();
   const active = useRef<AbortController>();
   const [pending, setPending] = useState(false);
@@ -59,6 +60,7 @@ function ReportExport({ credential, path, filters, version, filename, descriptio
       if (current()) {
         const status = failure instanceof OnboardingError ? failure.status : 0;
         setError(status === 409 ? 'changed' : [401, 403, 404].includes(status) ? 'access' : 'request');
+        if ([401, 403, 404, 409].includes(status)) onInvalidated?.();
       }
     } finally {
       if (active.current === controller) active.current = undefined;

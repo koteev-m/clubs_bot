@@ -1,12 +1,14 @@
+import { BookingRow, entryDenied, needsAttention, waitingExpired, paymentNotice, seatCandidate } from './ManagerNight';
 import MoneyInput from '../../shared/MoneyInput';
 import { minorToRubles, rublesToMinor } from '../../shared/depositMoney';
-import { depositMoney, depositTotal } from '../../shared/bookingDeposit';
+import { depositExtra, depositMoney, depositTotal } from '../../shared/bookingDeposit';
 import { useState } from 'react';
 import { wallTimeOptions } from './calendar';
 import { arrivalOptions, clubLocalTime } from '../../shared/booking-time';
 import {
   dateFormat,
   formatTime,
+  timeInput,
   permissions,
   permits,
   seatingAvailable,
@@ -38,11 +40,10 @@ function BookingStatus({ status }: { status: Booking['status'] }) {
   );
 }
 
-const entryStatuses: Record<string, string> = {
+export const entryStatuses: Record<string, string> = {
   ARRIVED: 'Вход зарегистрирован',
   LATE: 'Вход зарегистрирован с опозданием',
   DENIED: 'Вход запрещён',
-  REFUSED: 'Вход запрещён',
 };
 const bookingSources: Record<string, string> = {
   CLUB: 'Клуб', PHONE: 'Телефон', WEBSITE: 'Сайт', PROMOTER: 'Промоутер', MINI_APP: 'Mini App',
@@ -59,11 +60,6 @@ const titles: Record<BookingAction, string> = {
   stop_sales: 'Остановить продажи',
   resume_sales: 'Возобновить продажи',
 };
-
-function timeInput(value: string) {
-  const digits = value.replace(/\D/g, '').slice(0, 4);
-  return digits.length > 2 ? digits.slice(0, 2) + ':' + digits.slice(2) : digits;
-}
 
 export type BookingDraft = {
   capacityConfirmed?: boolean;
@@ -144,7 +140,7 @@ const isActive = (booking: Booking) =>
   ['BOOKED', 'CONFIRMED'].includes(booking.status);
 
 export function BookingsList({
-  view,
+  manager, paid, view, back, movedBooking,
   timezone,
   disabled,
   selected,
@@ -154,6 +150,10 @@ export function BookingsList({
   search, setSearch, filter, setFilter,
 }: {
   view: Desk;
+  manager?: boolean;
+  movedBooking?: string;
+  back?:()=>void;
+  paid?: (table:Table)=>boolean;
   search: string; setSearch: (value: string) => void;
   filter: string; setFilter: (value: string) => void;
   timezone: string;
@@ -169,8 +169,8 @@ export function BookingsList({
   const shownBookings = view.bookings.filter((booking) => {
     const table = tables.find(({ id }) => id === booking.tableId);
     return (
-      (!filter || filter === booking.status) &&
-      (!term ||
+      (!filter || filter === booking.status || (manager && filter==='attention' && needsAttention(booking))) &&
+      (filter==='attention' || !term ||
         [
           booking.guestName,
           booking.username,
@@ -184,13 +184,17 @@ export function BookingsList({
   });
   return (
     <section className="night-desk-bookings" aria-label="Бронирования">
-      <div className="night-work-booking-controls" hidden={Boolean(selectedBooking)}>
+      {manager && filter==='attention' && !selectedBooking && <div className="mn-line mn-filter">
+        <button type="button" onClick={back??(()=>{setFilter('');setSearch('')})}>← {back?'Назад':'Все брони'}</button>
+        <strong>Внимание · {view.bookings.filter(needsAttention).length}</strong>
+      </div>}
+      <div className="night-work-booking-controls" hidden={Boolean(selectedBooking) || Boolean(manager && filter==='attention')}>
         <label className="ob-field">
           <span className="sr-only">Поиск брони</span>
           <input
             type="search"
             value={search}
-            placeholder="Гость / стол"
+            placeholder="Имя, тел., стол"
             onChange={(event) => setSearch(event.target.value)}
           />
         </label>
@@ -201,6 +205,7 @@ export function BookingsList({
             onChange={(event) => setFilter(event.target.value)}
           >
             <option value="">Все статусы</option>
+            {manager && <option value="attention">Внимание</option>}
             {Array.from(new Set(view.bookings.map(({ status }) => status))).map(
               (status) => (
                 <option key={status} value={status}>
@@ -213,7 +218,9 @@ export function BookingsList({
       </div>
       {selectedBooking && (
         <BookingCard
+          manager={manager} paid={paid}
           booking={selectedBooking}
+          moved={selectedBooking.id===movedBooking}
           view={view}
           timezone={timezone}
           close={() => select(undefined)}
@@ -222,8 +229,12 @@ export function BookingsList({
           disabled={disabled}
         />
       )}
-      {!selectedBooking && shownBookings.length === 0 && <p>По этим условиям брони не найдены.</p>}
-      <ul className="night-desk-booking-list" hidden={Boolean(selectedBooking)}>
+      {!selectedBooking && shownBookings.length === 0 && <p>{manager && view.bookings.length===0?'Броней пока нет.':'По этим условиям брони не найдены.'}</p>}
+      {manager ? !selectedBooking && shownBookings.length>0 && <>
+        <ul className="mn-list">{shownBookings.map(b=><BookingRow key={b.id} booking={b} table={tables.find(t=>t.id===b.tableId)}
+          timezone={timezone} businessDate={view.night?.businessDate} status={bookingStatuses[b.status]} onClick={()=>select(b.id)}/>)}</ul>
+        {filter==='attention' && <p className="mn-hint">Проверьте текущий статус брони и стола. По одному сроку ожидания нельзя определить, свободен ли стол.</p>}
+      </> : <ul className="night-desk-booking-list" hidden={Boolean(selectedBooking)}>
         {shownBookings.map((booking) => (
           <li key={booking.id}>
             <button
@@ -242,13 +253,13 @@ export function BookingsList({
             </button>
           </li>
         ))}
-      </ul>
+      </ul>}
     </section>
   );
 }
 
 function BookingCard({
-  booking,
+  manager,paid,booking,moved,
   view,
   timezone,
   close,
@@ -256,6 +267,9 @@ function BookingCard({
   open,
   disabled,
 }: {
+  manager?:boolean;
+  moved:boolean;
+  paid?:(table:Table)=>boolean;
   booking: Booking;
   view: Desk;
   timezone: string;
@@ -272,7 +286,7 @@ function BookingCard({
     hall &&
     table &&
     isActive(booking) &&
-    seatingAvailable(table) &&
+    (manager?seatCandidate(view,table):seatingAvailable(table)) &&
     table.bookingId === booking.id &&
     permits(view, permissions.seat) &&
     entryStatuses[booking.entryStatus ?? ''] !== entryStatuses.DENIED;
@@ -302,7 +316,7 @@ function BookingCard({
   const secondary: Array<[string, string | number]> = [];
   if (user) secondary.push(['Telegram', '@' + user]);
   if (booking.phone) secondary.push(['Телефон', booking.phone]);
-  if (booking.minDeposit != null) secondary.push(['Минимум за стол', booking.minDeposit]);
+  if (booking.minDeposit != null) secondary.push(['Минимум за стол', manager?Number(booking.minDeposit).toLocaleString('ru-RU')+' ₽':booking.minDeposit]);
   if (table?.bookingId === booking.id && table.seatedGuests !== undefined)
     secondary.push(['Фактически сели', table.seatedGuests]);
   if (booking.conditions) secondary.push(['Условия брони', booking.conditions]);
@@ -312,6 +326,12 @@ function BookingCard({
     <dl className={className}>
       {values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>;
+  const arrivalActions=<>
+    {canCheckIn && <button type="button" className="ob-button"
+      onClick={() => open('mark_arrived', table, booking)} disabled={disabled}>Отметить приход</button>}
+    {canSeat && <button type="button" className="ob-button po-primary" onClick={() => seat(hall, table)}
+      disabled={disabled}>Посадить по брони{moved && ' · №' + table.number}</button>}
+  </>;
   return (
     <section className="night-desk-form night-work-booking-card" aria-label="Карточка брони">
       <button type="button" className="po-back" onClick={close}>Назад</button>
@@ -321,12 +341,17 @@ function BookingCard({
       </div>
       <p className="night-work-booking-location">
         {table ? [hall?.name, tableName(table)].filter(Boolean).join(' · ') : 'Стол не найден'}
-        {entry && entryStatuses[entry] ? ' · ' + entryStatuses[entry] : ''}
+        {entry && entryStatuses[entry] && !(manager && entryDenied(booking)) ? ' · ' + entryStatuses[entry] : manager && !entry ? ' · Приход не отмечен' : ''}
       </p>
-      {(booking.source || booking.promoterName) && <p className="night-work-booking-location">
-        {[booking.source && bookingSources[booking.source], booking.promoterName].filter(Boolean).join(' · ')}
+      {((booking.source && bookingSources[booking.source]) || booking.promoterName) && <p className="night-work-booking-location">
+        {manager && 'Источник · '}{[booking.source && bookingSources[booking.source], booking.promoterName].filter(Boolean).join(' · ')}
       </p>}
+      {manager && entryDenied(booking) && <p className="mn-denied">Вход запрещён. Посадка недоступна.</p>}
+      {manager && booking.status==='NO_SHOW' && <p className="mn-hint">Неявка по данным клуба. {table?.status==='free' && !table.salesStopped?'Сейчас стол свободен.':'Проверьте текущий статус брони и стола.'}</p>}
       {fields(details, 'night-work-booking-summary')}
+      {manager && isActive(booking) && (waitingExpired(booking)||table?.bookingId===booking.id && paid?.(table)) &&
+        <p className="mn-hint">{waitingExpired(booking) && 'Срок ожидания истёк. Бронь пока действует. '}
+          {table?.bookingId===booking.id && paid?.(table) && paymentNotice}</p>}
       <div className="night-work-booking-actions">
         {canChange && (['move_booking','cancel_booking'] as const).map((action) => (
           <button key={action} type="button"
@@ -334,10 +359,7 @@ function BookingCard({
             onClick={() => open(action, table, booking)} disabled={disabled}
             aria-label={titles[action]}>{action === 'move_booking' ? 'Перенести' : titles[action]}</button>
         ))}
-        {canCheckIn && <button type="button" className="ob-button"
-          onClick={() => open('mark_arrived', table, booking)} disabled={disabled}>Отметить приход</button>}
-        {canSeat && <button type="button" className="ob-button po-primary" onClick={() => seat(hall, table)}
-          disabled={disabled}>Посадить по брони</button>}
+        {!manager && arrivalActions}
       </div>
       {canChange && <div className="night-work-booking-actions">
         <button type="button" className="ob-button" onClick={() => open('update_booking', table, booking)}
@@ -345,10 +367,11 @@ function BookingCard({
         {canExtend && <button type="button" className="ob-button" onClick={() => open('extend_wait', table, booking)}
           disabled={disabled}>{titles.extend_wait}</button>}
       </div>}
-      {secondary.length > 0 && <details className="night-work-booking-more">
+      {secondary.length > 0 && <details open={manager || undefined} className="night-work-booking-more">
         <summary>Детали брони</summary>
         {fields(secondary, 'po-details')}
       </details>}
+      {manager && (canCheckIn||canSeat) && <div className="mn-arrival">{arrivalActions}</div>}
     </section>
   );
 }
@@ -443,13 +466,15 @@ export function BookingForm({
   const aboveGuestMaximum = optionalTime
     ? count > liveTable.capacity && (plannedChanged || depositChanged)
     : movingException;
-  const destinationMinimum = movingException && destination
+  const destinationMinimum = destination && (destination.depositRule || destination.minDeposit != null)
     ? destination.depositRule
       ? depositTotal(destination.depositRule, booking?.guests ?? undefined)
       : rublesToMinor(destination.minDeposit ?? '0') ?? 0n
     : null;
   const savedAgreement = booking?.bookingDepositMinor ?? '';
-  const moveDepositInsufficient = destinationMinimum != null &&
+  const agreementKnown = /^\d{1,15}$/.test(savedAgreement);
+  const gap = agreementKnown && destinationMinimum != null ? destinationMinimum - BigInt(savedAgreement) : null;
+  const moveDepositInsufficient = movingException && destinationMinimum != null &&
     (!/^\d{1,12}$/.test(savedAgreement) || BigInt(savedAgreement) < destinationMinimum);
   const update = (values: Partial<BookingDraft>) => {
     setValidation('');
@@ -560,13 +585,13 @@ export function BookingForm({
   return (
     <form
       aria-label={titles[action]}
-      className={optionalTime ? 'night-desk-form night-work-booking-form' : 'night-desk-form'}
+      className={optionalTime ? 'night-desk-form night-work-booking-form' : moving ? 'night-desk-form staff-move' : 'night-desk-form'}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      {optionalTime ? (
+      {optionalTime || moving ? (
         <div className="night-work-form-heading">
           <h3>{titles[action]}</h3>
           <button type="button" className="ob-button" aria-label="Закрыть форму" disabled={blocked} onClick={close}>
@@ -574,7 +599,13 @@ export function BookingForm({
           </button>
         </div>
       ) : <h3>{titles[action]}</h3>}
-      {optionalTime ? (
+      {moving ? (
+        <div className="staff-move-current">
+          <strong>{booking?.guestName || 'Гость'} · {booking?.guests ?? '—'} чел.</strong>
+          <div>{draft.hallName && draft.hallName + ' · '}{tableName(table)} · {booking?.arrivalBy ? arrivalLabel(booking.arrivalBy, timezone) : 'Без времени'}</div>
+          {booking?.waitUntil && <div>Сейчас ждём до {arrivalLabel(booking.waitUntil, timezone)}</div>}
+        </div>
+      ) : optionalTime ? (
         <p className="night-booking-context">
           <span>{clubName} · Ночь {dateFormat(night.businessDate)}</span>
           <strong>{draft.hallName ? draft.hallName + ' · ' : ''}{tableName(table)}</strong>
@@ -612,8 +643,8 @@ export function BookingForm({
           </label>
         </>}
         {asksTime && (
-          <label className="ob-field">
-            {extending ? 'Ожидать до' : 'Ожидаемый приход'} · время клуба
+          <label className={moving?'ob-field staff-move-time':'ob-field'}>
+            {moving ? <span>Ожидаемый приход<br />{arrival ? clubLocalTime(arrival, timezone).split('T')[0].split('-').reverse().join('.') : 'Время клуба'}</span> : (extending ? 'Ожидать до' : 'Ожидаемый приход') + ' · время клуба'}
             <input
               type={extending ? 'datetime-local' : 'text'}
               inputMode={extending ? undefined : 'numeric'}
@@ -627,7 +658,7 @@ export function BookingForm({
             />
           </label>
         )}
-        {asksTime && !extending && draft.localTime && (
+        {asksTime && !extending && draft.localTime && !(moving && arrival) && (
           <small className="po-muted">{arrival ? 'Приход: ' + arrivalLabel(arrival, timezone) :
             times.length ? 'Выберите точное время прихода.' : 'Время вне интервала ночи или не существует в часовом поясе клуба.'}</small>
         )}
@@ -667,8 +698,16 @@ export function BookingForm({
                 ))}
               </select>
             </label>
-            <p>После переноса: {moveOptions.find(({ option }) => option.id === draft.destination)?.label ?? tableName(table)}
-              {' · '}{arrival ? arrivalLabel(arrival, timezone) : 'время не задано'}</p>
+            <div className="staff-review">
+            {destination && <p>Комфорт · {destination.recommendedCapacity ?? destination.capacity}, самостоятельно до {destination.capacity}, по договорённости до {destination.staffCapacity ?? destination.capacity}</p>}
+            {booking?.bookingDepositMinor !== undefined && <>
+              <p>Согласовано · {agreementKnown ? depositMoney(savedAgreement) : 'Нет суммы'}</p>
+              {destinationMinimum != null && <p>Минимум · {depositMoney(destinationMinimum)}
+                {destination?.depositRule?.includedGuests != null && <><br />Включено · {depositMoney(destination.depositRule.baseMinor)} + {depositExtra(destination.depositRule,booking.guests??undefined)} × {depositMoney(destination.depositRule.extraMinor)}</>}</p>}
+              {gap != null && gap>0n && <p className="mn-hint">Ниже минимума на {depositMoney(gap)}. {movingException ? 'Сначала согласуйте депозит.' : 'В лимите гостей. Перенос разрешён.'}</p>}
+              {!moveDepositInsufficient && agreementKnown && <b>Сохранится {depositMoney(savedAgreement)}</b>}
+            </>}
+            </div>
           </>
         )}
         {optionalTime && draft.source !== 'MINI_APP' && <>
@@ -737,13 +776,13 @@ export function BookingForm({
             )}
           </>
         )}
-        {aboveGuestMaximum && <label className="ob-check">
+        {aboveGuestMaximum && !moveDepositInsufficient && <label className="ob-check">
           <input type="checkbox" checked={Boolean(draft.capacityConfirmed)}
             onChange={(event) => update({ capacityConfirmed: event.target.checked })} />
           Подтверждаю индивидуальное размещение сверх гостевого максимума
           {' (до ' + (destination?.staffCapacity ?? staffMaximum) + ' гостей).'}
         </label>}
-        {moveDepositInsufficient && destinationMinimum != null && <p className="po-muted">
+        {moveDepositInsufficient && gap == null && destinationMinimum != null && <p className="po-muted">
           Для этого стола согласуйте депозит от {formatBookingDeposit(String(destinationMinimum))}.
         </p>}
       </fieldset>
@@ -752,11 +791,11 @@ export function BookingForm({
         <button
           type="submit"
           className="ob-button po-primary"
-          disabled={disabled}
+          disabled={disabled || moveDepositInsufficient}
         >
-          {titles[action]}
+          {moveDepositInsufficient ? "Перенос недоступен" : titles[action]}
         </button>
-        {!optionalTime && (
+        {!optionalTime && !moving && (
           <button
             type="button"
             className="ob-button"

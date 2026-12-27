@@ -69,3 +69,25 @@
   .gc-music-staff label.gc-file-choice { gap: 7px; padding: 10px 8px; }
   .gc-music-staff .gc-draft { gap: 8px; }
 }
+
+.gc-library-label, .gc-release-state {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 8px;
+}
+.gc-library-label span, .gc-release-state span { font-size: .88rem; color: var(--nc-muted); }
+.gc-release-state {
+  padding: 10px;
+  border-radius: var(--nc-control-radius);
+  background: var(--nc-tint);
+}
+.gc-release-state small { flex-basis: 100%; }
+.gc-release-state[data-live="true"] strong { color: var(--nc-accent); }
+.gc-music-staff .gc-music-rights input { flex: none; min-height: 0; }
+.gc-music-staff .gc-music-rights { min-height: 44px; }
+.gc-music-staff .gc-card { margin-block: 12px; }
+.gc-staff-program .gc-music-staff .gc-card { padding: 12px; }
+.gc-staff-program .gc-music-head { grid-template-columns: 60px minmax(0, 1fr); gap: 10px; }
+.gc-staff-program .gc-music-cover { width: 60px; height: 60px; }

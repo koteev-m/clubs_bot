@@ -253,6 +253,7 @@ test('MIX manager can leave a slow section and recover the visible editor and re
   });
   await page.goto('/app?mode=cabinet&screen=management&resource=9#' + launch);
   const management = page.getByRole('navigation', { name: 'Управление клубом' });
+  await management.getByText('Оформление и контент', { exact: true }).click();
   await management.getByRole('button', { name: /Оформление клуба/ }).click();
   const mode = page.getByLabel('Отображение логотипа');
   await mode.selectOption('WORDMARK');
@@ -285,6 +286,7 @@ test('MIX manager can leave a slow section and recover the visible editor and re
   await expect(page.getByText(/Старый ответ календаря/)).toHaveCount(0);
   expect(calendarReads).toBe(3);
   await back.click();
+  await page.getByText('Настройки заведения', { exact: true }).click();
   await page.getByRole('button', { name: 'Залы и схемы' }).click();
   await expect(page.getByText('Залов нет')).toBeVisible();
   expect(layoutReads).toBe(2);
@@ -298,6 +300,7 @@ test('MIX manager can leave a slow section and recover the visible editor and re
   if (proof && test.info().project.name === 'chromium')
     await page.screenshot({ path: join(proof, '10-mix-report-back.png'), fullPage: true, animations: 'disabled' });
   await page.getByRole('button', { name: 'Назад к клубу', exact: true }).click();
+  await management.getByText('Оформление и контент', { exact: true }).click();
   await management.getByRole('button', { name: /Оформление клуба/ }).click();
   await expect(mode).toHaveValue('WORDMARK');
   expect(writes).toHaveLength(1);

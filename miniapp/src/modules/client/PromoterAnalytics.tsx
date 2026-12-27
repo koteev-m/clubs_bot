@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { nightHours } from '../guest-cabinet/guest-format';
-import { RemoteState, Shell } from './OnboardingShared';
+import { WorkPage } from './WorkPage';
+import { RemoteState } from './OnboardingShared';
 import { useRemote } from './onboarding.hooks';
+import './promoter-cabinet.css';
 
 const periods = [
   ['current', 'Текущая ночь'],
@@ -25,6 +27,7 @@ type Metrics = {
   registrations?: number;
   personal: number;
   arrivals: number;
+  creditedSeatings?: { count: number; partial: boolean } | null;
   bookings?: Record<typeof bookingStatuses[number][0], number>;
 };
 export type PromoterOutcomeReport = {
@@ -46,10 +49,10 @@ export function PromoterAnalytics({ credential, club, clubName, leave }: {
   const request = period === 'range' ? { period, ...range } : { period };
   const remote = useRemote<PromoterOutcomeReport>(credential, period !== 'range' || range
     ? '/api/client/clubs/' + club + '/promoter/analytics' : null,
-  request, { retainOnFailure: true, retainOnForeground: true });
+  request);
   const data = remote.data;
 
-  return <Shell title="Моя статистика" subtitle={clubName} back={leave}>
+  return <WorkPage title="Моя статистика" subtitle={clubName} back={leave}>
     <div className="promoter-workspace">
       <section className="po-card ob-card promoter-form">
         <label className="ob-field"><span>Период</span>
@@ -82,6 +85,14 @@ export function PromoterAnalytics({ credential, club, clubName, leave }: {
         {data.nights.length === 0 && <p className="po-notice">За выбранный период нет операционных ночей.</p>}
         {data.partial && <p className="po-notice">{data.totals
           ? 'Для части ночей нет подтверждённых данных.' : 'Данные по выбранным ночам недоступны.'}</p>}
+        <details className="po-card prom-method">
+          <summary>Как считаем</summary>
+          <p>Самостоятельные записи и принятые персональные приглашения — разные способы записи.
+            Первое подтверждение учитывается один раз за операционную ночь.</p>
+          <p>Приходы считаются по действующим отметкам для ваших записей и приглашений в пределах доступных прав.
+            Отсутствие отметки не означает отказ во входе.</p>
+          <CreditMethod />
+        </details>
         {data.nights.length > 0 && <section className="po-card ob-card">
           <h2>По операционным ночам</h2>
           {data.nights.map((night) => <details className="promoter-analytics-night" key={night.id}>
@@ -93,21 +104,36 @@ export function PromoterAnalytics({ credential, club, clubName, leave }: {
             {night.metrics ? <PromoterOutcomeMetrics metrics={night.metrics} /> : <p>Данные недоступны.</p>}
           </details>)}
         </section>}
-        <section className="po-card ob-card">
-          <h2>Как считаем</h2>
-          <p>Самостоятельные записи и принятые персональные приглашения — разные способы записи.
-            Первое подтверждение учитывается один раз за операционную ночь.</p>
-          <p>Приходы считаются по действующим отметкам для ваших записей и приглашений в пределах доступных прав.
-            Отсутствие отметки не означает отказ во входе.</p>
-          <p>Бронирования учитываются отдельно по текущему статусу.</p>
-        </section>
       </>}
     </div>
-  </Shell>;
+  </WorkPage>;
+}
+
+export function CreditMethod() {
+  return <>
+    <p><strong>Брони с посадкой</strong> — личные брони промоутера, по которым зарегистрирована посадка.</p>
+    <p><strong>Зачтённые посадки</strong> — компании, записанные на этого промоутера, в том числе без брони.
+      Каждая посадка учитывается один раз в своей рабочей ночи с учётом исправлений.</p>
+    <p>Показатели могут пересекаться. Складывать их не нужно. Командные брони учитываются отдельно.</p>
+  </>;
+}
+
+function SeatingCredit({ credit }: { credit: Metrics['creditedSeatings'] }) {
+  if (credit === undefined) return <p className="po-muted">Зачтённые посадки · нет данных</p>;
+  if (!credit || !Number.isSafeInteger(credit.count) || credit.count < 0 || typeof credit.partial !== 'boolean') {
+    return <p className="po-muted">Зачтённые посадки · недоступно</p>;
+  }
+  return <div className="prom-credit">
+    <dl><Metric label="Зачтённые посадки" value={credit.count} /></dl>
+    <p>{credit.partial
+      ? 'Данные неполные. Учтены только подтверждённые источники за доступные ночи.'
+      : 'Включая компании без брони'}</p>
+  </div>;
 }
 
 export function PromoterOutcomeMetrics({ metrics, bookingTitle = 'Мои бронирования' }: { metrics: Metrics; bookingTitle?: string }) {
   return <>
+    <SeatingCredit credit={metrics.creditedSeatings} />
     <dl className="promoter-analytics-metrics">
       {metrics.manual !== undefined && <Metric label="Добавлено вручную" value={metrics.manual} />}
       {metrics.registrations !== undefined && <Metric label="Записались по ссылке" value={metrics.registrations} />}
@@ -117,7 +143,7 @@ export function PromoterOutcomeMetrics({ metrics, bookingTitle = 'Мои бро�
     {metrics.bookings && <>
       <h3>{bookingTitle}</h3>
       <dl className="promoter-analytics-metrics">
-        <Metric label="Всего" value={Object.values(metrics.bookings).reduce((total, count) => total + count, 0)} />
+        <Metric label="Всего" value={bookingStatuses.reduce((total, [key]) => total + metrics.bookings![key], 0)} />
         {bookingStatuses.map(([status, label]) => <Metric key={status} label={label} value={metrics.bookings![status]} />)}
       </dl>
     </>}
