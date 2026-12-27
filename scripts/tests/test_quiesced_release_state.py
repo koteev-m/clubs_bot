@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import ast
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 import json
+import multiprocessing
 import shlex
 import hashlib
 import os
@@ -4022,31 +4026,87 @@ STRICT_CI_ARGUMENT = "--strict-ci"
 EXPECTED_TEST_COUNT = 73
 
 
+def case_id(test):
+    # Spawn imports the script as __mp_main__. Compare IDs within this module.
+    return test.id().removeprefix(__name__ + ".")
+
+
+def suite_ids(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from suite_ids(item)
+        else:
+            yield case_id(item)
+
+
+def strict_groups():
+    source = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    declared = [f"{cls.name}.{method.name}" for cls in source.body if isinstance(cls, ast.ClassDef)
+                for method in cls.body if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and method.name.startswith("test_")]
+    loader = unittest.TestLoader()
+    ids = list(suite_ids(loader.loadTestsFromModule(sys.modules[__name__])))
+    if (loader.errors or len(ids) != EXPECTED_TEST_COUNT or len(set(ids)) != len(ids)
+            or Counter(ids) != Counter(declared)):
+        raise ValueError("release-state: source/discovery mismatch")
+    # Balance whole classes by measured runtime. Keep class fixtures, discovery
+    # order and all subTests together. Every other class goes to the second worker.
+    first = {"AbortAndResumeTest", "ActiveCandidateAnchorTest",
+             "PowerLossExactlyOnceTest", "RunnerClassificationTest"}
+    groups = ([], [])
+    for name in ids:
+        groups[0 if name.split(".")[0] in first else 1].append(name)
+    if not all(groups):
+        raise ValueError("release-state: empty group")
+    return groups
+
+
+class StrictResult(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.started = []
+        self.passed = []
+
+    def startTest(self, test):
+        self.started.append(case_id(test))
+        self.start_time = time.monotonic()
+        super().startTest(test)
+
+    def addSuccess(self, test):
+        self.passed.append(case_id(test))
+        self.stream.writeln(f"{case_id(test)} ... ok ({time.monotonic() - self.start_time:.3f}s)")
+        super().addSuccess(test)
+
+
+def run_group(names):
+    loader = unittest.TestLoader()
+    suite = loader.loadTestsFromNames(names, sys.modules[__name__])
+    if loader.errors or list(suite_ids(suite)) != names:
+        raise ValueError("release-state: worker discovery mismatch")
+    result = unittest.TextTestRunner(verbosity=0, resultclass=StrictResult).run(suite)
+    ok = (result.wasSuccessful() and not result.skipped and not result.expectedFailures
+          and not result.unexpectedSuccesses and result.testsRun == len(names))
+    return ok, result.started, result.passed
+
+
+def complete(groups, results):
+    expected = [name for group in groups for name in group]
+    return (len(groups) == len(results) == 2 and all(groups)
+            and len(expected) == len(set(expected)) == EXPECTED_TEST_COUNT
+            and all(ok and started == passed == group
+                    for group, (ok, started, passed) in zip(groups, results)))
+
+
 def run_strict_ci_suite() -> int:
-    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-    outcome_counts = {
-        "testsRun": result.testsRun,
-        "failures": len(result.failures),
-        "errors": len(result.errors),
-        "skipped": len(result.skipped),
-        "expectedFailures": len(result.expectedFailures),
-        "unexpectedSuccesses": len(result.unexpectedSuccesses),
-    }
-    perfect = outcome_counts == {
-        "testsRun": EXPECTED_TEST_COUNT,
-        "failures": 0,
-        "errors": 0,
-        "skipped": 0,
-        "expectedFailures": 0,
-        "unexpectedSuccesses": 0,
-    }
-    if not perfect:
-        print(
-            "release-state-suite: strict result rejected "
-            + " ".join(f"{key}={value}" for key, value in outcome_counts.items()),
-            file=sys.stderr,
-        )
+    try:
+        groups = strict_groups()
+        with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as pool:
+            results = list(pool.map(run_group, groups))
+    except SystemExit as error:
+        # A fixture can raise SystemExit(0) through a Future before accounting.
+        raise RuntimeError("release-state: premature exit") from error
+    if not complete(groups, results):
+        print("release-state-suite: strict result rejected", file=sys.stderr)
         return 1
     print(
         "release-state-suite: 73/73 passed; failures=0 errors=0 skipped=0 "

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Executable contracts for full corrected-stage coverage and the required lint gate."""
+"""Coverage and gate contracts for corrected-stage, release-state and lint."""
 
 from collections import Counter
 import copy
@@ -14,12 +14,14 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/lint.yml"
 VALIDATOR = ROOT / "scripts/validate-lint-workflow.rb"
 SELFCHECK = ROOT / "scripts/selfcheck-quality-gates.sh"
+RELEASE = ROOT / "scripts/tests/test_quiesced_release_state.py"
 spec = importlib.util.spec_from_file_location("sharding", ROOT / "scripts/run-corrected-stage-shard.py")
 sharding = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sharding)
@@ -44,11 +46,33 @@ class ShardCoverageTest(unittest.TestCase):
         expected = Counter(test.id() for test in self.tests)
         self.assertTrue(expected)
         self.assertEqual(expected, Counter(test.id() for group in groups.values() for test in group))
+        destinations = {name: shard for shard, entries in self.mapping.items() for name in entries}
         for shard, group in groups.items():
-            self.assertEqual(
-                [test.id() for test in self.tests if type(test).__name__ in self.mapping[shard]],
-                [test.id() for test in group],
-            )
+            self.assertEqual(group, [test for test in self.tests if test in group])
+            for test in group:
+                name = test.id().removeprefix("corrected_stage_suite.")
+                self.assertEqual(shard, destinations.get(name, destinations[name.split(".")[0]]))
+
+    def test_invalid_stale_duplicate_and_redundant_method_moves_fail_closed(self):
+        moved = next(name for name in self.mapping["support"] if name.startswith("AuthorityRegressionTest."))
+        for entry in ("Missing.test_one", "AuthorityRegressionTest.test_stale", "Wrong.test_one.more",
+                      "Wrong.*", "Wrong.setUp", None, moved):
+            mapping = copy.deepcopy(self.mapping)
+            mapping["executor"].append(entry)
+            with self.subTest(entry=entry), self.assertRaises(sharding.ContractError):
+                sharding.partition(self.tests, mapping)
+        mapping = copy.deepcopy(self.mapping)
+        mapping["support"].remove(moved)
+        mapping["authority"].append(moved)
+        with self.assertRaises(sharding.ContractError):
+            sharding.partition(self.tests, mapping)
+
+    def test_moving_all_methods_out_of_a_worker_is_rejected(self):
+        mapping = copy.deepcopy(self.mapping)
+        for test in sharding.partition(self.tests, mapping)["authority"]:
+            mapping["support"].append(test.id().removeprefix("corrected_stage_suite."))
+        with self.assertRaises(sharding.ContractError):
+            sharding.partition(self.tests, mapping)
 
     def test_missing_unknown_empty_and_duplicate_shards_fail_closed(self):
         missing = copy.deepcopy(self.mapping)
@@ -164,6 +188,12 @@ class ShardCoverageTest(unittest.TestCase):
                 self.assertEqual(2, result.returncode)
                 self.assertNotIn("corrected-executor-snapshot:", result.stdout)
 
+    def test_premature_clean_exit_is_not_a_successful_shard(self):
+        with patch.object(sys, "argv", ["runner", "support"]), \
+                patch.object(sharding, "discover", side_effect=SystemExit(0)), \
+                self.assertRaisesRegex(sharding.ContractError, "premature exit"):
+            sharding.main()
+
     def test_expected_failure_unexpected_success_and_suppressed_execution_are_rejected(self):
         def fail(case):
             case.fail("synthetic expected failure")
@@ -183,6 +213,62 @@ class ShardCoverageTest(unittest.TestCase):
             unittest.TestSuite([case])
         )
         self.assertFalse(sharding.accepted(result, [case.id()]))
+
+
+class ReleaseStateCoverageTest(unittest.TestCase):
+    def test_real_inventory_and_worker_receipts(self):
+        spec = importlib.util.spec_from_file_location("strict_release_probe", RELEASE)
+        state = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = state
+        self.addCleanup(sys.modules.pop, spec.name)
+        spec.loader.exec_module(state)
+        groups = state.strict_groups()
+        self.assertEqual(state.EXPECTED_TEST_COUNT, len(set(groups[0] + groups[1])))
+        left, right = groups
+        a, b = (True, left, left), (True, right, right)
+        self.assertTrue(state.complete(groups, [a, b]))
+        duplicate = [left[1], *left[1:]]
+        for bad in ([a], [a, b, b], [b, a], [a, a], [(False, left, left), b],
+                    [(True, left, left[:-1]), b], [(True, duplicate, duplicate), b],
+                    [(True, left[:-1], left), b]):
+            with self.subTest(count=len(bad)):
+                self.assertFalse(state.complete(groups, bad))
+        with self.assertRaises(ValueError):
+            state.run_group(["UnknownTest.test_missing"])
+
+    def test_strict_command_accepts_only_complete_success_from_both_processes(self):
+        source = RELEASE.read_text()
+        # Keep the actual command, process boundary, counters and gate. Substitute
+        # tiny disposable tests so failure probes never invoke the release harness.
+        fixture = source[:source.index("REPOSITORY_ROOT =")] + textwrap.dedent("""\
+            class AbortAndResumeTest(unittest.TestCase):
+                def test_one(self):
+                    with self.subTest(part=1):
+                        PROBE
+            class OtherTest(unittest.TestCase):
+            """)
+        fixture += "".join(f"    def test_{i}(self): pass\n" for i in range(72))
+        fixture += source[source.index("STRICT_CI_ARGUMENT ="):]
+        for probe in ("pass", "self.skipTest('skip')", "self.fail('failure')",
+                      "raise RuntimeError('error')", "os._exit(3)"):
+            with self.subTest(probe=probe), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "strict.py"
+                path.write_text(fixture.replace("PROBE", probe))
+                result = subprocess.run([sys.executable, "-B", str(path), "--strict-ci"],
+                                        text=True, capture_output=True, timeout=30)
+                self.assertEqual(probe == "pass", result.returncode == 0, result.stderr)
+                self.assertEqual(probe == "pass", "73/73 passed" in result.stdout)
+        clean_exit = "    @classmethod\n    def setUpClass(cls): raise SystemExit(0)"
+        for extra in ("del OtherTest.test_0", "    def test_0(self): pass", "    def test_extra(self): pass",
+                      clean_exit):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "strict.py"
+                path.write_text(fixture.replace("PROBE", "pass").replace(
+                    "STRICT_CI_ARGUMENT =", extra + "\nSTRICT_CI_ARGUMENT ="))
+                result = subprocess.run([sys.executable, "-B", str(path), "--strict-ci"],
+                                        text=True, capture_output=True, timeout=30)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("premature exit" if extra == clean_exit else "source/discovery mismatch", result.stderr)
 
 
 class LintScopeTests(unittest.TestCase):

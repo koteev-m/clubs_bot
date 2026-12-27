@@ -3,6 +3,13 @@
   "executor": ["CorrectedExecutorTest"],
   "import-root": ["ImportRootRegressionTest"],
   "support": [
+    "AuthorityRegressionTest.test_f2_late_competing_claim_blocks_resume_without_retry",
+    "AuthorityRegressionTest.test_f2_success_preserves_helper_records_health_and_blocks_restart",
+    "CorrectedExecutorTest.test_unknown_no_submission_evidence_and_partial_start_fail_closed",
+    "CorrectedExecutorTest.test_untrusted_root_wrong_owner_and_malformed_records",
+    "ImportRootRegressionTest.test_nested_directories_and_lock_substitution_after_context_open",
+    "ImportRootRegressionTest.test_root_and_parent_substitution_must_not_authorize_two_resumes",
+    "ImportRootRegressionTest.test_wrong_missing_and_foreign_claim_token_block_resume",
     "CaptureCancellationOwnershipTest",
     "CaptureGroupCleanupTest",
     "FixtureBootstrapTest",
