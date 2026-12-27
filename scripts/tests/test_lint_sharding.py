@@ -413,9 +413,10 @@ class LintTopologyTest(unittest.TestCase):
         for index, key, value in (
             (0, "with", {"fetch-depth": 1, "persist-credentials": True}),
             (2, "with", {"cache-disabled": True}),
-            (3, "run", "echo payment check omitted"),
-            (4, "if", "false"),
-            (5, "run", "echo selfcheck omitted"),
+            (3, "env", {}),
+            (4, "run", "echo payment check omitted"),
+            (5, "if", "false"),
+            (6, "run", "echo selfcheck omitted"),
         ):
             model = copy.deepcopy(self.workflow)
             model["jobs"]["lint-core"]["steps"][index][key] = value

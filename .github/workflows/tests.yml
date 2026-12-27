@@ -175,6 +175,8 @@ jobs:
 
       - &guard-no-project-repositories
         name: "Guard: no project-level repositories"
+        env:
+          CLB_MAVEN_HANDOFF: job
         run: |
           ./scripts/retry-command.sh --maven-429 ./gradlew help \
             --dependency-verification=strict \

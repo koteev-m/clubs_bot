@@ -80,6 +80,11 @@ jobs:
           cache-provider: basic
           cache-read-only: true
 
+      - name: Resolve Gradle configuration
+        env:
+          CLB_MAVEN_HANDOFF: job
+        run: ./scripts/retry-command.sh --maven-429 ./gradlew help --dependency-verification=strict --no-configuration-cache --no-build-cache --console=plain
+
       - name: Validate payment hardening structure
         if: needs.lint-scope.outputs.quality_controls == 'false'
         run: python3 -B scripts/validate-payment-hardening.py .

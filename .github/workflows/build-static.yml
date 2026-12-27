@@ -33,7 +33,7 @@ jobs:
           cache-read-only: true
 
       - name: Static check + build
-        run: ./gradlew staticCheck build --console=plain
+        run: ./scripts/retry-command.sh --maven-429 ./gradlew staticCheck build --dependency-verification=strict --no-configuration-cache --console=plain
 
       - name: Upload detekt reports
         if: always()

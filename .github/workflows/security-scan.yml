@@ -50,6 +50,7 @@ jobs:
       - name: Build resolved JVM runtime dependencies (blocking)
         if: needs.changes.outputs.mode != 'docs' && needs.changes.outputs.mode != 'ui'
         run: >-
+          ./scripts/retry-command.sh --maven-429
           ./gradlew :app-bot:installDist verifyResolvedProductionDependencyGraph
           --dependency-verification=strict
           --no-configuration-cache

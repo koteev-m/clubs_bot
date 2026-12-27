@@ -1353,7 +1353,7 @@ validate_detekt_static_workflow() {
     "detekt" \
     "Prepare Detekt SARIF" \
     "run" \
-    "        run: ./gradlew prepareDetektSarif --no-configuration-cache --console=plain"
+    "        run: ./scripts/retry-command.sh --maven-429 ./gradlew prepareDetektSarif --dependency-verification=strict --no-configuration-cache --console=plain"
   assert_step_has_no_direct_key "$file" "detekt" "Prepare Detekt SARIF" "if"
   assert_step_has_no_direct_key \
     "$file" \
@@ -2265,7 +2265,7 @@ expect(
         "dependency-check", "Verify resolved production dependency graph (blocking)", "run"
     ),
     (
-        "./gradlew verifyResolvedProductionDependencyGraph "
+        "./scripts/retry-command.sh --maven-429 ./gradlew verifyResolvedProductionDependencyGraph "
         "--dependency-verification=strict --no-configuration-cache --console=plain"
     ),
     "SCA resolved graph verifier invocation",
@@ -2309,7 +2309,7 @@ expect(
         "trivy", "Build resolved JVM runtime dependencies (blocking)", "run"
     ),
     (
-        "./gradlew :app-bot:installDist verifyResolvedProductionDependencyGraph "
+        "./scripts/retry-command.sh --maven-429 ./gradlew :app-bot:installDist verifyResolvedProductionDependencyGraph "
         "--dependency-verification=strict --no-configuration-cache --console=plain"
     ),
     "Trivy resolved JVM artifact build",
@@ -3945,7 +3945,13 @@ assert_exact_line_count "$root_settings_file" "        mavenCentral()" "2"
 assert_exact_line_count \
   "$root_settings_file" \
   '        maven("https://maven-central.storage-download.googleapis.com/maven2") {' \
-  "4"
+  "2"
+for settings_file in "$root_settings_file" "$buildsrc_settings_file"; do
+  assert_exact_line_count "$settings_file" \
+    '        if (providers.environmentVariable("CLB_KOTLIN_MIRROR").orNull == "1") {' "2"
+  assert_exact_line_count "$settings_file" \
+    '            maven("https://maven-central.storage-download.googleapis.com/maven2") {' "2"
+done
 if grep -Eq 'mavenLocal\(|http://|credentials[[:space:]]*\{' "$root_settings_file"; then
   fail "root settings contain an unapproved repository contract"
 fi
@@ -3963,7 +3969,7 @@ assert_exact_line "$buildsrc_settings_file" "        gradlePluginPortal()"
 assert_exact_line "$buildsrc_settings_file" "        mavenCentral()"
 buildsrc_build_contract="$(cat "$buildsrc_build_file")"
 assert_eq "$buildsrc_build_contract" $'plugins {\n    `kotlin-dsl`\n}'
-if grep -Fxv '        maven("https://maven-central.storage-download.googleapis.com/maven2") {' "$buildsrc_settings_file" |
+if grep -Fxv '            maven("https://maven-central.storage-download.googleapis.com/maven2") {' "$buildsrc_settings_file" |
     grep -Eq 'https?://|mavenLocal\(|credentials[[:space:]]*\{'; then
   fail "buildSrc settings contain an unapproved repository URL"
 fi

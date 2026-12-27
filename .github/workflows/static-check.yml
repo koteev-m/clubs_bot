@@ -30,7 +30,9 @@ jobs:
           gradle-version: wrapper
           cache-read-only: true
       - name: Prepare Detekt SARIF
-        run: ./gradlew prepareDetektSarif --no-configuration-cache --console=plain
+        env:
+          CLB_MAVEN_HANDOFF: job
+        run: ./scripts/retry-command.sh --maven-429 ./gradlew prepareDetektSarif --dependency-verification=strict --no-configuration-cache --console=plain
       - name: Run detekt
         run: ./gradlew detekt --continue --no-configuration-cache --console=plain
       - name: Finalize Detekt SARIF manifest

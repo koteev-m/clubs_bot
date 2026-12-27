@@ -4,10 +4,12 @@ rootProject.name = "bot_for_add_prod"
 
 pluginManagement {
     repositories {
-        // Match buildSrc for Kotlin only. Keep the existing order for other coordinates.
-        maven("https://maven-central.storage-download.googleapis.com/maven2") {
-            content {
-                includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")
+        // Match the temporary buildSrc fallback. Normally use the portal first.
+        if (providers.environmentVariable("CLB_KOTLIN_MIRROR").orNull == "1") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2") {
+                content {
+                    includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")
+                }
             }
         }
         gradlePluginPortal()
@@ -25,9 +27,11 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven("https://maven-central.storage-download.googleapis.com/maven2") {
-            content {
-                includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")
+        if (providers.environmentVariable("CLB_KOTLIN_MIRROR").orNull == "1") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2") {
+                content {
+                    includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")
+                }
             }
         }
         mavenCentral()

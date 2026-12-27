@@ -33,7 +33,7 @@ jobs:
 
       - name: Generate dependency drift report
         continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
-        run: ./gradlew dependencyUpdates --no-parallel --console=plain
+        run: ./scripts/retry-command.sh --maven-429 ./gradlew dependencyUpdates --no-parallel --dependency-verification=strict --no-configuration-cache --console=plain
 
       - name: Upload dependency drift report
         if: always()
