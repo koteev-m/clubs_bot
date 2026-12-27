@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -37,7 +38,59 @@ BUILD FAILED in 39s
 """
 
 
+MIRROR = 'maven("https://maven-central.storage-download.googleapis.com/maven2") {'
+KOTLIN = r'includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")'
+
+
+def check_settings(source, build_src):
+    # Compare complete declarations, including their order. Counting known lines
+    # would also accept an extra repository, a second URL or a broader filter.
+    lines = [line.strip() for line in source.splitlines() if line.strip() and not line.strip().startswith("//")]
+    primary = [MIRROR, "content {", KOTLIN, "}", "}"]
+    fallback = [] if build_src else [
+        MIRROR, "content {", r'includeGroupByRegex("org\\.jetbrains(\\..+)?")', 'includeGroup("io.ktor")', "}", "}"]
+    plugins = ["gradlePluginPortal()"] if build_src else ["gradlePluginPortal()", "mavenCentral()"]
+    expected = [
+        "import org.gradle.api.initialization.resolve.RepositoriesMode",
+        'rootProject.name = "buildSrc"' if build_src else 'rootProject.name = "bot_for_add_prod"',
+        "pluginManagement {", "repositories {", *primary, *plugins, *fallback, "}", "}",
+        "dependencyResolutionManagement {", "repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)",
+        "repositories {", *primary, "mavenCentral()", *fallback, "}", "}",
+    ]
+    if not build_src:
+        expected.append('enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")')
+        # Leave the module inventory independent of repository policy.
+        if not re.fullmatch(r'include\(\s*(?:"[\w:-]+"\s*,\s*)*"[\w:-]+"\s*,?\s*\)',
+                            "\n".join(lines[len(expected):])):
+            raise ValueError("unexpected statements after repository declarations")
+    if lines[:len(expected)] != expected or (build_src and len(lines) != len(expected)):
+        raise ValueError("unexpected Gradle repository contract")
+
+
 class GradleCacheTest(unittest.TestCase):
+    def test_kotlin_resolution_policy(self):
+        self.assertIn("kotlinVersion=2.2.20", (ROOT / "gradle.properties").read_text().splitlines())
+        for build_src in (True, False):
+            path = (ROOT / "buildSrc" if build_src else ROOT) / "settings.gradle.kts"
+            source = path.read_text()
+            check_settings(source, build_src)
+            portal_first = source.replace("gradlePluginPortal()", "", 1).replace(
+                MIRROR, "gradlePluginPortal()\n" + MIRROR, 1)
+            mutations = {
+                "http": source.replace("https://", "http://", 1),
+                "origin": source.replace("storage-download.googleapis.com", "example.invalid", 1),
+                "credentials": source.replace(MIRROR, MIRROR + "\ncredentials {}", 1),
+                "version": source.replace(KOTLIN, 'includeGroup("org.jetbrains.kotlin")', 1),
+                "group": source.replace(KOTLIN, KOTLIN + '\nincludeGroup("other")'),
+                "order": portal_first,
+                "local": source.replace("mavenCentral()", "mavenLocal()"),
+                "project": source.replace("FAIL_ON_PROJECT_REPOS", "PREFER_SETTINGS"),
+                "extra": source + '\nrepositories { maven("https://example.invalid") }\n',
+            }
+            for label, mutation in mutations.items():
+                with self.subTest(file=path, mutation=label), self.assertRaises(ValueError):
+                    check_settings(mutation, build_src)
+
     def test_live_setup_uses_pinned_basic_cache_and_supported_inputs(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))
         # Check the live workflow steps, including aliases in the JVM workflow.
@@ -156,6 +209,7 @@ class GradleCacheTest(unittest.TestCase):
             FAILURE + "unrelated fatal error\n",
             FAILURE.replace("3 more failures with identical causes.", "mixed failures"),
             FAILURE.replace("repo.maven.apache.org/", "other.example/"),
+            FAILURE.replace("repo.maven.apache.org/", "maven-central.storage-download.googleapis.com/"),
             FAILURE.replace("429 from server", "403 from server"),
             FAILURE.replace("* Try:", "> Dependency verification failed for configuration 'classpath'.\n\n* Try:"),
             FAILURE.replace("* Try:", "> Could not resolve other:missing:1.\n\n* Try:"),

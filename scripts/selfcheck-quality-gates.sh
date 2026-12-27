@@ -95,6 +95,7 @@ assert_not_contains() {
   fi
 }
 
+# Includes the exact settings repository order, HTTPS origin and content filters.
 python3 -B "$ROOT_DIR/scripts/tests/test_gradle_ci_cache.py"
 
 (
@@ -3944,7 +3945,7 @@ assert_exact_line_count "$root_settings_file" "        mavenCentral()" "2"
 assert_exact_line_count \
   "$root_settings_file" \
   '        maven("https://maven-central.storage-download.googleapis.com/maven2") {' \
-  "2"
+  "4"
 if grep -Eq 'mavenLocal\(|http://|credentials[[:space:]]*\{' "$root_settings_file"; then
   fail "root settings contain an unapproved repository contract"
 fi
@@ -3962,7 +3963,8 @@ assert_exact_line "$buildsrc_settings_file" "        gradlePluginPortal()"
 assert_exact_line "$buildsrc_settings_file" "        mavenCentral()"
 buildsrc_build_contract="$(cat "$buildsrc_build_file")"
 assert_eq "$buildsrc_build_contract" $'plugins {\n    `kotlin-dsl`\n}'
-if grep -Eq 'https?://|mavenLocal\(|credentials[[:space:]]*\{' "$buildsrc_settings_file"; then
+if grep -Fxv '        maven("https://maven-central.storage-download.googleapis.com/maven2") {' "$buildsrc_settings_file" |
+    grep -Eq 'https?://|mavenLocal\(|credentials[[:space:]]*\{'; then
   fail "buildSrc settings contain an unapproved repository URL"
 fi
 echo "quality-gate: root and buildSrc settings-level repository contracts verified"

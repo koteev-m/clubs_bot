@@ -4,14 +4,18 @@ rootProject.name = "bot_for_add_prod"
 
 pluginManagement {
     repositories {
-        gradlePluginPortal()
-        mavenCentral()
-        // Fallback на mirror Google, если repo.maven.apache.org даёт 5xx
+        // Match buildSrc for Kotlin only. Keep the existing order for other coordinates.
         maven("https://maven-central.storage-download.googleapis.com/maven2") {
             content {
-                // Kotlin Gradle Plugin и родственные артефакты
+                includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")
+            }
+        }
+        gradlePluginPortal()
+        mavenCentral()
+        // Retain the existing fallback scope for other JetBrains and Ktor modules.
+        maven("https://maven-central.storage-download.googleapis.com/maven2") {
+            content {
                 includeGroupByRegex("org\\.jetbrains(\\..+)?")
-                // Если потребуется, сюда можно добавить другие используемые плагины
                 includeGroup("io.ktor")
             }
         }
@@ -21,11 +25,15 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        mavenCentral()
-        // Тот же fallback на mirror Google — ограничиваем контентом, чтобы не «ловить» чужие группы
         maven("https://maven-central.storage-download.googleapis.com/maven2") {
             content {
-                includeGroupByRegex("org\\.jetbrains(\\..+)?") // Kotlin, kotlinx, compose и т.д.
+                includeVersionByRegex("org\\.jetbrains\\.kotlin", ".+", "2\\.2\\.20")
+            }
+        }
+        mavenCentral()
+        maven("https://maven-central.storage-download.googleapis.com/maven2") {
+            content {
+                includeGroupByRegex("org\\.jetbrains(\\..+)?")
                 includeGroup("io.ktor")
             }
         }
@@ -41,5 +49,5 @@ include(
     "core-telemetry",
     "core-security",
     "core-testing",
-    "tools:perf"
+    "tools:perf",
 )
