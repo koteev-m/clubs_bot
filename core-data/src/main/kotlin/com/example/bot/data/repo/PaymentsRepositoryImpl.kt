@@ -1,10 +1,15 @@
 package com.example.bot.data.repo
 
-import com.example.bot.data.booking.BookingsTable
+import com.example.bot.audit.bookingActionEvent
+import com.example.bot.data.audit.AuditLogRepositoryImpl
 import com.example.bot.data.booking.BookingStatus
+import com.example.bot.data.booking.BookingsTable
+import com.example.bot.data.booking.core.OutboxRepository
 import com.example.bot.data.db.DbErrorReason
 import com.example.bot.data.db.isUniqueViolation
 import com.example.bot.data.db.withRetriedTx
+import com.example.bot.payments.PaymentFinalizationStore
+import com.example.bot.payments.PaymentFinalizationStore.Outcome
 import com.example.bot.payments.PaymentsRepository
 import com.example.bot.payments.PaymentsRepository.Action
 import com.example.bot.payments.PaymentsRepository.CancelExecution
@@ -17,15 +22,18 @@ import com.example.bot.payments.PaymentsRepository.Result
 import com.example.bot.payments.PaymentsRepository.Result.Status
 import com.example.bot.payments.PaymentsRepository.SavedAction
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.neq
-import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.Table
+import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.insertIgnore
 import org.jetbrains.exposed.sql.javatime.CurrentTimestamp
@@ -130,20 +138,140 @@ class PaymentsRepositoryImpl(
         idempotencyKey: String,
     ): PaymentRecord =
         newSuspendedTransaction(context = Dispatchers.IO, db = db) {
-            val row =
-                PaymentsTable
-                    .insert {
-                        it[PaymentsTable.bookingId] = bookingId
-                        it[PaymentsTable.provider] = provider
-                        it[PaymentsTable.currency] = currency
-                        it[PaymentsTable.amountMinor] = amountMinor
-                        it[PaymentsTable.status] = "INITIATED"
-                        it[PaymentsTable.payload] = payload
-                        it[PaymentsTable.idempotencyKey] = idempotencyKey
-                    }.resultedValues!!
-                    .first()
-            row.toRecord()
+            val paymentId = UUID.randomUUID()
+            PaymentsTable.insert {
+                it[id] = paymentId
+                it[PaymentsTable.bookingId] = bookingId
+                it[PaymentsTable.provider] = provider
+                it[PaymentsTable.currency] = currency
+                it[PaymentsTable.amountMinor] = amountMinor
+                it[PaymentsTable.status] = "INITIATED"
+                it[PaymentsTable.payload] = payload
+                it[PaymentsTable.idempotencyKey] = idempotencyKey
+            }
+            // Database defaults (including both timestamps) are absent from Exposed's insert projection.
+            PaymentsTable
+                .selectAll()
+                .where { PaymentsTable.id eq paymentId }
+                .single()
+                .toRecord()
         }
+
+    val finalization: PaymentFinalizationStore = Finalization()
+
+    private inner class Finalization(
+        private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : PaymentFinalizationStore {
+        override suspend fun finalizeBooking(
+            clubId: Long,
+            bookingId: UUID,
+            idempotencyKey: String,
+            tokenDigest: String?,
+        ): Outcome {
+            require(idempotencyKey.isNotBlank()) { "finalize idempotency key must not be blank" }
+            val callerContext = currentCoroutineContext()
+            return withAtomicPaymentRetry("payment-finalize-atomic") {
+                newSuspendedTransaction(
+                    context = dispatcher,
+                    db = db,
+                    transactionIsolation = Connection.TRANSACTION_READ_COMMITTED,
+                ) {
+                    repetitionAttempts = 1
+                    val result = finalizeTransaction(clubId, bookingId, idempotencyKey, tokenDigest)
+                    callerContext.ensureActive()
+                    result
+                }
+            }
+        }
+
+        private fun finalizeTransaction(
+            clubId: Long,
+            bookingId: UUID,
+            key: String,
+            tokenDigest: String?,
+        ): Outcome {
+            // Use the same lock order as cancel/refund. The unique key arbitrates across different bookings.
+            val booking = lockBookingForPaymentOperation(clubId, bookingId)
+            val audit = AuditLogRepositoryImpl(db, clock)
+            if (booking == null) {
+                val metadata = buildJsonObject { put("result", "not_found") }
+                audit.appendInTransaction(bookingActionEvent("booking.finalize", null, bookingId.toString(), metadata))
+                return Outcome.BookingNotFound
+            }
+            return claimAndConfirm(booking, key, tokenDigest, audit)
+        }
+
+        private fun claimAndConfirm(
+            booking: ResultRow,
+            key: String,
+            tokenDigest: String?,
+            audit: AuditLogRepositoryImpl,
+        ): Outcome {
+            val bookingId = booking[BookingsTable.id]
+            val clubId = booking[BookingsTable.clubId]
+            val paymentId = UUID.randomUUID()
+            // Neither outcome moves funds. Even a token digest is not evidence of a provider charge.
+            // V4 / H2 V055 have only one terminal status outside both refund and booking-obligation
+            // queries. Use it for an explicitly marked receipt, never for determining its API outcome.
+            val inserted =
+                PaymentsTable
+                    .insertIgnore {
+                        it[id] = paymentId
+                        it[PaymentsTable.bookingId] = bookingId
+                        it[provider] = MINIAPP_PROVIDER
+                        it[currency] = NO_CURRENCY
+                        it[amountMinor] = 0L
+                        it[status] = RECEIPT_STATUS
+                        it[payload] = "$RECEIPT_PREFIX$paymentId"
+                        it[externalId] = tokenDigest
+                        it[idempotencyKey] = key
+                    }.insertedCount
+            // Read the committed winner after ON CONFLICT, never recover an unrelated insert failure as success.
+            val record =
+                PaymentsTable
+                    .selectAll()
+                    .where { PaymentsTable.idempotencyKey eq key }
+                    .single()
+                    .toRecord()
+            if (inserted == 0) {
+                return record.replayFinalization(bookingId, tokenDigest)
+            }
+            if (record.id != paymentId) error("unexpected payment finalization row")
+            val payload =
+                buildJsonObject {
+                    put("bookingId", bookingId.toString())
+                    put("tableId", booking[BookingsTable.tableId])
+                    put("clubId", clubId)
+                }
+            OutboxRepository(db, clock).enqueueInTransaction("booking.confirmed", payload)
+            val metadata =
+                buildJsonObject {
+                    put("result", "sent")
+                    payload.forEach { (name, value) -> put(name, value) }
+                }
+            audit.appendInTransaction(bookingActionEvent("booking.finalize", clubId, bookingId.toString(), metadata))
+            return Outcome.Stored(record.status, created = true)
+        }
+
+        private fun PaymentRecord.replayFinalization(
+            expectedBooking: UUID,
+            tokenDigest: String?,
+        ): Outcome {
+            val receipt =
+                provider == MINIAPP_PROVIDER &&
+                    currency == NO_CURRENCY &&
+                    amountMinor == 0L &&
+                    telegramPaymentChargeId == null &&
+                    providerPaymentChargeId == null &&
+                    (payload == "$RECEIPT_PREFIX$id" || LEGACY_PAYLOAD.matches(payload))
+            return when {
+                !receipt || bookingId != expectedBooking -> Outcome.Conflict
+                status != (if (externalId == null) NO_PAYMENT_STATUS else CAPTURED_STATUS) -> Outcome.Conflict
+                externalId != tokenDigest -> Outcome.TokenMismatch
+                else -> Outcome.Stored(status, created = false)
+            }
+        }
+    }
 
     override suspend fun markPending(id: UUID) = updateStatus(id, "PENDING", null)
 
@@ -171,6 +299,9 @@ class PaymentsRepositoryImpl(
                         .firstOrNull()
                         ?: return@newSuspendedTransaction PaymentsRepository.CaptureResult.PAYMENT_NOT_FOUND
 
+                if (paymentRow.isFinalizationReceipt()) {
+                    return@newSuspendedTransaction PaymentsRepository.CaptureResult.PAYMENT_NOT_FOUND
+                }
                 if (paymentRow[PaymentsTable.status] == CAPTURED_STATUS) {
                     return@newSuspendedTransaction PaymentsRepository.CaptureResult.ALREADY_CAPTURED
                 }
@@ -343,6 +474,13 @@ class PaymentsRepositoryImpl(
             return
         }
         newSuspendedTransaction(context = Dispatchers.IO, db = db) {
+            val target =
+                PaymentsTable
+                    .selectAll()
+                    .where { PaymentsTable.id eq id }
+                    .forUpdate()
+                    .singleOrNull()
+            check(target?.isFinalizationReceipt() != true) { "cannot update a finalization receipt" }
             PaymentsTable.update({ PaymentsTable.id eq id }) {
                 it[PaymentsTable.status] = status
                 it[PaymentsTable.externalId] = externalId
@@ -368,6 +506,7 @@ class PaymentsRepositoryImpl(
                     .limit(1)
                     .firstOrNull()
                     ?: return@newSuspendedTransaction
+            check(!payment.isFinalizationReceipt()) { "cannot refund a finalization receipt" }
             val bookingId = payment[PaymentsTable.bookingId]
             val amountMinor = payment[PaymentsTable.amountMinor]
 
@@ -923,6 +1062,23 @@ class PaymentsRepositoryImpl(
     private inline fun Iterable<ResultRow>.sumExact(amount: (ResultRow) -> Long): Long =
         fold(0L) { total, row -> Math.addExact(total, amount(row)) }
 
+    private fun ResultRow.isFinalizationReceipt(): Boolean =
+        this[PaymentsTable.status] == RECEIPT_STATUS &&
+            this[PaymentsTable.provider] == MINIAPP_PROVIDER &&
+            this[PaymentsTable.currency] == NO_CURRENCY &&
+            this[PaymentsTable.amountMinor] == 0L &&
+            this[PaymentsTable.bookingId] != null &&
+            this[PaymentsTable.telegramPaymentChargeId] == null &&
+            this[PaymentsTable.providerPaymentChargeId] == null &&
+            this[PaymentsTable.payload] == "$RECEIPT_PREFIX${this[PaymentsTable.id]}"
+
+    private fun ResultRow.recordStatus(): String =
+        when {
+            !isFinalizationReceipt() -> this[PaymentsTable.status]
+            this[PaymentsTable.externalId] == null -> NO_PAYMENT_STATUS
+            else -> CAPTURED_STATUS
+        }
+
     private fun ResultRow.toRecord(): PaymentRecord =
         PaymentRecord(
             id = this[PaymentsTable.id],
@@ -930,7 +1086,7 @@ class PaymentsRepositoryImpl(
             provider = this[PaymentsTable.provider],
             currency = this[PaymentsTable.currency],
             amountMinor = this[PaymentsTable.amountMinor],
-            status = this[PaymentsTable.status],
+            status = recordStatus(),
             payload = this[PaymentsTable.payload],
             externalId = this[PaymentsTable.externalId],
             telegramPaymentChargeId = this[PaymentsTable.telegramPaymentChargeId],
@@ -985,6 +1141,12 @@ class PaymentsRepositoryImpl(
                 DbErrorReason.DEADLOCK,
                 DbErrorReason.SERIALIZATION,
             )
+        private const val MINIAPP_PROVIDER = "MINIAPP"
+        private const val NO_CURRENCY = "N/A"
+        private const val RECEIPT_PREFIX = "miniapp-finalize:receipt:"
+        private val LEGACY_PAYLOAD = Regex("miniapp-finalize:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+        private const val NO_PAYMENT_STATUS = "NO_PAYMENT"
+        private const val RECEIPT_STATUS = "DECLINED"
         private const val CAPTURED_STATUS = "CAPTURED"
         private const val REFUNDED_STATUS = "REFUNDED"
         private const val PROCESSING_STATUS = "PROCESSING"
