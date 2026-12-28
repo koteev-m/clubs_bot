@@ -513,21 +513,7 @@ class AuditLogger(
         entityId: String?,
         metadata: JsonObject?,
     ) {
-        val outcome = metadata?.get("result")?.jsonPrimitive?.contentOrNull ?: "unknown"
-        val entityIdOrRandom = entityId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-        append(
-            clubId = clubId,
-            entityType = StandardAuditEntityType.BOOKING,
-            action = CustomAuditAction(action),
-            fingerprint =
-                fingerprint(
-                    StandardAuditEntityType.BOOKING.value,
-                    action.uppercase(),
-                    "$entityIdOrRandom:$outcome",
-                ),
-            entityId = null,
-            metadata = metadata,
-        )
+        repository.append(bookingActionEvent(action, clubId, entityId, metadata))
     }
 
     private suspend fun append(
@@ -557,10 +543,37 @@ class AuditLogger(
             ),
         )
     }
-
-    private fun fingerprint(
-        entity: String,
-        action: String,
-        id: String,
-    ): String = "$entity:$action:$id:v1"
 }
+
+fun bookingActionEvent(
+    action: String,
+    clubId: Long?,
+    entityId: String?,
+    metadata: JsonObject?,
+): AuditLogEvent {
+    val outcome = metadata?.get("result")?.jsonPrimitive?.contentOrNull ?: "unknown"
+    val entityIdOrRandom = entityId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+    return AuditLogEvent(
+        nightId = null,
+        actorUserId = null,
+        actorRole = null,
+        subjectUserId = null,
+        clubId = clubId,
+        entityType = StandardAuditEntityType.BOOKING,
+        action = CustomAuditAction(action),
+        fingerprint =
+            fingerprint(
+                StandardAuditEntityType.BOOKING.value,
+                action.uppercase(),
+                "$entityIdOrRandom:$outcome",
+            ),
+        entityId = null,
+        metadata = metadata,
+    )
+}
+
+private fun fingerprint(
+    entity: String,
+    action: String,
+    id: String,
+): String = "$entity:$action:$id:v1"

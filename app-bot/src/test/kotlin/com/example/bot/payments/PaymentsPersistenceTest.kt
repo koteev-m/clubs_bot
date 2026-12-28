@@ -5,10 +5,12 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.read.ListAppender
 import com.example.bot.data.audit.AuditLogRepositoryImpl
+import com.example.bot.data.audit.AuditLogTable
 import com.example.bot.data.booking.BookingStatus
 import com.example.bot.data.booking.BookingsTable
 import com.example.bot.data.booking.EventsTable
 import com.example.bot.data.booking.TablesTable
+import com.example.bot.data.booking.core.BookingOutboxTable
 import com.example.bot.data.booking.core.BookingRepository
 import com.example.bot.data.booking.core.PaymentsBookingRepository
 import com.example.bot.data.db.Clubs
@@ -23,6 +25,7 @@ import com.example.bot.di.DefaultPaymentsService
 import com.example.bot.di.PaymentsService
 import com.example.bot.http.ApiError
 import com.example.bot.http.ErrorCodes
+import com.example.bot.payments.finalize.DefaultPaymentsFinalizeService
 import com.example.bot.payments.finalize.PaymentsFinalizeService
 import com.example.bot.plugins.MiniAppUserKey
 import com.example.bot.plugins.TelegramMiniUser
@@ -30,6 +33,7 @@ import com.example.bot.plugins.configureLoggingAndRequestId
 import com.example.bot.plugins.installJsonErrorPages
 import com.example.bot.plugins.overrideMiniAppValidatorForTesting
 import com.example.bot.plugins.resetMiniAppValidator
+import com.example.bot.promo.PromoAttributionCoordinator
 import com.example.bot.routes.RefundResponse
 import com.example.bot.routes.paymentsCancelRefundRoutes
 import com.example.bot.security.auth.TelegramPrincipal
@@ -37,6 +41,7 @@ import com.example.bot.security.rbac.RbacPlugin
 import com.example.bot.testing.PostgresAppTest
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
+import io.kotest.assertions.throwables.shouldThrow
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -49,12 +54,16 @@ import io.ktor.server.application.install
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.testing.testApplication
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -64,9 +73,11 @@ import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.andWhere
 import org.jetbrains.exposed.sql.count
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -81,6 +92,7 @@ import org.slf4j.LoggerFactory
 import testing.RequiresDocker
 import java.math.BigDecimal
 import java.sql.DriverManager
+import java.sql.SQLException
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -1458,6 +1470,250 @@ class PaymentsPersistenceTest : PostgresAppTest() {
             assertTrue(result.idempotent)
             assertEquals(BookingStatus.CANCELLED, currentBookingStatus(booking.id))
         }
+
+    @Test
+    fun `finalize binds the booking club and token and replays only a completed payment`() =
+        runBlocking {
+            val booking = seedBooking(BookingStatus.BOOKED, 1L, "book")
+            val other = seedBooking(BookingStatus.BOOKED, 2L, "other")
+            val repo = PaymentsRepositoryImpl(database)
+            val service = DefaultPaymentsFinalizeService(PromoAttributionCoordinator.Noop, repo.finalization)
+            val key = "finalize-bound"
+            val token = "synthetic-token"
+            val first = service.finalize(booking.clubId, booking.id, token, key, 42L)
+            assertEquals("CAPTURED", first.paymentStatus)
+            val saved = checkNotNull(repo.findByIdempotencyKey(key))
+            assertEquals(booking.id, saved.bookingId)
+            assertEquals("CAPTURED", saved.status)
+            assertEquals(0L, saved.amountMinor)
+            assertEquals("f06e194de9d2ad49576b401e6890ab835f65e522c25aaabb8a48e95a0186cfea", saved.externalId)
+            assertEquals(saved, repo.findByPayload(saved.payload))
+            assertEquals(first, service.finalize(booking.clubId, booking.id, " $token ", key, 42L))
+            val tokenConflict =
+                shouldThrow<PaymentsFinalizeService.ConflictException> {
+                    service.finalize(booking.clubId, booking.id, "other-token", key, 42L)
+                }
+            assertEquals("idempotency token mismatch", tokenConflict.message)
+            val keyConflict =
+                shouldThrow<PaymentsFinalizeService.ConflictException> {
+                    service.finalize(other.clubId, other.id, token, key, 42L)
+                }
+            assertEquals("idempotency key mismatch", keyConflict.message)
+            shouldThrow<PaymentsFinalizeService.ValidationException> {
+                service.finalize(other.clubId, booking.id, token, key, 42L)
+            }
+            assertEquals(saved, repo.findByIdempotencyKey(key))
+            assertFinalizationCounts(1)
+            assertEquals(BookingStatus.BOOKED, currentBookingStatus(booking.id))
+        }
+
+    @Test
+    fun `finalize receipt is outside payment obligations and permits a linked RUB refund`() =
+        runBlocking {
+            val booking = seedBooking(BookingStatus.BOOKED, 1L, "book")
+            val repo = PaymentsRepositoryImpl(database)
+            val service = DefaultPaymentsFinalizeService(PromoAttributionCoordinator.Noop, repo.finalization)
+            val result = service.finalize(booking.clubId, booking.id, "test-token", "receipt", 42L)
+            assertEquals("CAPTURED", result.paymentStatus)
+            val stored = checkNotNull(repo.findByIdempotencyKey("receipt"))
+            val rawStatus =
+                transaction(database) {
+                    PaymentsTable.selectAll().where { PaymentsTable.id eq stored.id }.single()[PaymentsTable.status]
+                }
+            shouldThrow<IllegalStateException> { repo.markPending(stored.id) }
+            shouldThrow<IllegalStateException> { repo.markRefunded(stored.id, "synthetic") }
+            val linked = repo.createInitiated(booking.id, "TEST", "RUB", 500, "invoice", "linked")
+            assertEquals(booking.id, linked.bookingId)
+            assertEquals(linked, repo.findByIdempotencyKey("linked"))
+            assertEquals(
+                PaymentsRepository.CaptureResult.CAPTURED,
+                repo.markCapturedByChargeIds(linked.id, "provider", "telegram", "provider"),
+            )
+            val refund = createService().service.refund(booking.clubId, booking.id, 300, "rub-refund", 42L)
+            assertEquals(300L, refund.refundAmountMinor)
+            assertEquals(200L, remainingAmount(booking.id))
+            assertFalse(rawStatus in setOf("INITIATED", "PENDING", "CAPTURED", "REFUNDED"))
+            assertEquals(stored, repo.findByIdempotencyKey("receipt"))
+        }
+
+    @Test
+    fun `finalize survives a promo outage after commit and propagates cancellation`() =
+        runBlocking {
+            val booking = seedBooking(BookingStatus.BOOKED, 1L, "book")
+            val other = seedBooking(BookingStatus.BOOKED, 2L, "second")
+            val promo = mockk<PromoAttributionCoordinator>()
+            coEvery { promo.attachPending(booking.id, 42L) } throws IllegalStateException("promo unavailable")
+            coEvery { promo.attachPending(other.id, 43L) } throws CancellationException("cancelled")
+            val service = DefaultPaymentsFinalizeService(promo, PaymentsRepositoryImpl(database).finalization)
+            repeat(2) {
+                val result = service.finalize(booking.clubId, booking.id, null, "first", 42L)
+                assertEquals("NO_PAYMENT", result.paymentStatus)
+            }
+            shouldThrow<CancellationException> {
+                service.finalize(other.clubId, other.id, null, "second", 43L)
+            }
+            val replay = service.finalize(other.clubId, other.id, null, "second", 43L)
+            assertEquals("NO_PAYMENT", replay.paymentStatus)
+            coVerify(exactly = 1) { promo.attachPending(booking.id, 42L) }
+            coVerify(exactly = 1) { promo.attachPending(other.id, 43L) }
+            assertFinalizationCounts(2)
+        }
+
+    @Test
+    fun `finalize without payment replays a noncharge receipt and refuses partial or unrelated records`() =
+        runBlocking {
+            val booking = seedBooking(BookingStatus.BOOKED, 1L, "book")
+            val repo = PaymentsRepositoryImpl(database)
+            val service = DefaultPaymentsFinalizeService(PromoAttributionCoordinator.Noop, repo.finalization)
+            val first = service.finalize(booking.clubId, booking.id, null, "no-charge", 42L)
+            assertEquals("NO_PAYMENT", first.paymentStatus)
+            assertEquals(first, service.finalize(booking.clubId, booking.id, " ", "no-charge", 42L))
+            val receipt = checkNotNull(repo.findByIdempotencyKey("no-charge"))
+            assertEquals(first.paymentStatus, receipt.status)
+            assertNull(receipt.externalId)
+            assertEquals(0L, capturedTotal(booking.id))
+            assertEquals(
+                PaymentsRepository.CaptureResult.PAYMENT_NOT_FOUND,
+                repo.markCapturedByChargeIds(receipt.id, "external", "telegram", "provider"),
+            )
+            assertEquals(receipt, repo.findByPayload(receipt.payload))
+            shouldThrow<PaymentsFinalizeService.ConflictException> {
+                service.finalize(booking.clubId, booking.id, "unexpected", "no-charge", 42L)
+            }
+            assertFinalizationCounts(1)
+            val legacy = "miniapp-finalize:${UUID.randomUUID()}"
+            val partial = repo.createInitiated(booking.id, "MINIAPP", "N/A", 0, legacy, "old")
+            shouldThrow<PaymentsFinalizeService.ConflictException> {
+                service.finalize(booking.clubId, booking.id, null, "old", 42L)
+            }
+            assertEquals(partial, repo.findByIdempotencyKey("old"))
+            repo.markDeclined(partial.id, "declined")
+            shouldThrow<PaymentsFinalizeService.ConflictException> {
+                service.finalize(booking.clubId, booking.id, null, "old", 42L)
+            }
+            assertFinalizationCounts(1, payments = 2)
+        }
+
+    @Test
+    fun `concurrent finalize on separate connections commits one confirmation and consumes promo once`() =
+        runBlocking {
+            val booking = seedBooking(BookingStatus.BOOKED, 1L, "book")
+            val attempts = AtomicInteger()
+            val promo =
+                object : PromoAttributionCoordinator {
+                    override suspend fun attachPending(
+                        bookingId: UUID,
+                        telegramUserId: Long?,
+                    ) {
+                        assertEquals(booking.id, bookingId)
+                        assertEquals(42L, telegramUserId)
+                        attempts.incrementAndGet()
+                    }
+                }
+            val connections = List(2) { connectToPostgres("finalize-race") }
+            try {
+                DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { gate ->
+                    gate.autoCommit = false
+                    gate.createStatement().use { statement ->
+                        statement.execute("SELECT id FROM bookings WHERE id = '${booking.id}' FOR UPDATE")
+                        val calls =
+                            connections.map { db ->
+                                async {
+                                    val repository = PaymentsRepositoryImpl(db)
+                                    val service = DefaultPaymentsFinalizeService(promo, repository.finalization)
+                                    service.finalize(booking.clubId, booking.id, "race-token", "same-key", 42L)
+                                }
+                            }
+                        try {
+                            withTimeout(10_000L) {
+                                while (true) {
+                                    statement.execute("SELECT pg_stat_clear_snapshot()")
+                                    val waiting =
+                                        statement
+                                            .executeQuery(
+                                                "SELECT count(*) FROM pg_stat_activity " +
+                                                    "WHERE application_name = 'finalize-race' AND wait_event_type = 'Lock'",
+                                            ).use {
+                                                check(it.next())
+                                                it.getInt(1)
+                                            }
+                                    if (waiting == calls.size) break
+                                    delay(20)
+                                }
+                            }
+                        } finally {
+                            gate.rollback()
+                        }
+                        assertEquals(listOf("CAPTURED", "CAPTURED"), calls.awaitAll().map { it.paymentStatus })
+                    }
+                }
+            } finally {
+                connections.forEach { TransactionManager.closeAndUnregister(it) }
+            }
+            assertEquals(1, attempts.get())
+            assertFinalizationCounts(1)
+        }
+
+    @Test
+    fun `finalize rolls back payment event and audit at commit and same key recovers`() =
+        runBlocking {
+            val booking = seedBooking(BookingStatus.BOOKED, 1L, "book")
+            val repo = PaymentsRepositoryImpl(database)
+            val promo = mockk<PromoAttributionCoordinator>(relaxUnitFun = true)
+            val service = DefaultPaymentsFinalizeService(promo, repo.finalization)
+            transaction(database) {
+                exec(
+                    """
+                    CREATE FUNCTION fail_finalize() RETURNS trigger LANGUAGE plpgsql AS ${'$'}${'$'}
+                    BEGIN
+                        IF EXISTS (SELECT 1 FROM booking_outbox WHERE topic = 'booking.confirmed')
+                            AND EXISTS (SELECT 1 FROM audit_log WHERE action = 'booking.finalize') THEN
+                            RAISE EXCEPTION 'controlled failure at commit' USING ERRCODE = 'P0099';
+                        END IF;
+                        RAISE EXCEPTION 'expected both effects before commit';
+                    END
+                    ${'$'}${'$'}
+                    """.trimIndent(),
+                )
+                exec(
+                    "CREATE CONSTRAINT TRIGGER fail_finalize AFTER INSERT ON payments " +
+                        "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_finalize()",
+                )
+            }
+            try {
+                val failure =
+                    shouldThrow<SQLException> {
+                        service.finalize(booking.clubId, booking.id, "test-token", "retry", 42L)
+                    }
+                assertEquals("P0099", failure.sqlState)
+            } finally {
+                transaction(database) {
+                    exec("DROP TRIGGER fail_finalize ON payments")
+                    exec("DROP FUNCTION fail_finalize()")
+                }
+            }
+            assertFinalizationCounts(0)
+            coVerify(exactly = 0) { promo.attachPending(any(), any()) }
+            repeat(2) {
+                val result = service.finalize(booking.clubId, booking.id, "test-token", "retry", 42L)
+                assertEquals("CAPTURED", result.paymentStatus)
+            }
+            assertFinalizationCounts(1)
+            coVerify(exactly = 1) { promo.attachPending(booking.id, 42L) }
+        }
+
+    private fun assertFinalizationCounts(
+        expected: Int,
+        payments: Int = expected,
+    ) {
+        transaction(database) {
+            assertEquals(payments.toLong(), PaymentsTable.selectAll().count())
+            val events = BookingOutboxTable.selectAll().where { BookingOutboxTable.topic eq "booking.confirmed" }
+            assertEquals(expected.toLong(), events.count())
+            val audits = AuditLogTable.selectAll().where { AuditLogTable.action eq "booking.finalize" }
+            assertEquals(expected.toLong(), audits.andWhere { AuditLogTable.clubId.isNotNull() }.count())
+        }
+    }
 
     private fun currentBookingStatus(id: UUID): BookingStatus =
         transaction(database) {

@@ -1114,22 +1114,28 @@ class OutboxRepository(
     suspend fun enqueue(
         topic: String,
         payload: JsonObject,
-    ): Long {
-        val now = Instant.now(clock).toOffsetDateTime()
-        return withTxRetry {
+    ): Long =
+        withTxRetry {
             newSuspendedTransaction(context = Dispatchers.IO, db = db) {
-                BookingOutboxTable.insert {
-                    it[BookingOutboxTable.topic] = topic
-                    it[BookingOutboxTable.payload] = payload
-                    it[BookingOutboxTable.status] = OutboxMessageStatus.NEW.name
-                    it[BookingOutboxTable.attempts] = 0
-                    it[BookingOutboxTable.nextAttemptAt] = now
-                    it[BookingOutboxTable.lastError] = null
-                    it[BookingOutboxTable.createdAt] = now
-                    it[BookingOutboxTable.updatedAt] = now
-                }[BookingOutboxTable.id]
+                enqueueInTransaction(topic, payload)
             }
         }
+
+    internal fun enqueueInTransaction(
+        topic: String,
+        payload: JsonObject,
+    ): Long {
+        val now = Instant.now(clock).toOffsetDateTime()
+        return BookingOutboxTable.insert {
+            it[BookingOutboxTable.topic] = topic
+            it[BookingOutboxTable.payload] = payload
+            it[BookingOutboxTable.status] = OutboxMessageStatus.NEW.name
+            it[BookingOutboxTable.attempts] = 0
+            it[BookingOutboxTable.nextAttemptAt] = now
+            it[BookingOutboxTable.lastError] = null
+            it[BookingOutboxTable.createdAt] = now
+            it[BookingOutboxTable.updatedAt] = now
+        }[BookingOutboxTable.id]
     }
 
     suspend fun pickBatchForSend(limit: Int): List<OutboxMessage> =

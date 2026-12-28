@@ -20,11 +20,12 @@ import com.example.bot.data.security.UserRoleRepository
 import com.example.bot.data.security.webhook.DedupResult
 import com.example.bot.data.security.webhook.SuspiciousIpRepository
 import com.example.bot.data.security.webhook.WebhookUpdateDedupRepository
-import com.example.bot.payments.PaymentsRepository
+import com.example.bot.payments.PaymentFinalizationStore
 import com.example.bot.payments.finalize.DefaultPaymentsFinalizeService
 import com.example.bot.promo.BookingTemplate
 import com.example.bot.promo.BookingTemplateRepository
 import com.example.bot.promo.BookingTemplateService
+import com.example.bot.promo.PromoAttributionCoordinator
 import com.example.bot.promo.TemplateActor
 import com.example.bot.promo.TemplateBookingRequest
 import com.example.bot.promo.templateIdempotencyKey
@@ -284,28 +285,26 @@ class SensitiveIdempotencyLoggingTest {
     fun `payments finalize logs presence only for long and short keys`() =
         runBlocking {
             val bookingId = UUID.randomUUID()
-            val longRecord = paymentRecord(bookingId, SECRET_KEY, "CAPTURED")
-            val shortRecord = paymentRecord(bookingId, SHORT_SECRET_KEY, "CAPTURED")
-            val repository = mockk<PaymentsRepository>(relaxed = true)
-            val bookingService = mockk<BookingService>()
-            coEvery { repository.findByIdempotencyKey(SECRET_KEY) } returnsMany listOf(null, longRecord)
-            coEvery { repository.findByIdempotencyKey(SHORT_SECRET_KEY) } returns shortRecord
-            coEvery { repository.createInitiated(any(), any(), any(), any(), any(), SECRET_KEY) } returns longRecord
-            coEvery { bookingService.finalize(bookingId, 42L) } returns BookingCmdResult.Booked(bookingId)
-            val service = DefaultPaymentsFinalizeService(bookingService, repository)
+            val repository = mockk<PaymentFinalizationStore>()
+            val promo = mockk<PromoAttributionCoordinator>(relaxUnitFun = true)
+            coEvery { repository.finalizeBooking(7L, bookingId, SECRET_KEY, any()) } returns
+                PaymentFinalizationStore.Outcome.Stored("CAPTURED", created = true)
+            coEvery { repository.finalizeBooking(7L, bookingId, SHORT_SECRET_KEY, any()) } returns
+                PaymentFinalizationStore.Outcome.Stored("CAPTURED", created = false)
+            val service = DefaultPaymentsFinalizeService(promo, repository)
 
             JsonLogCapture("PaymentsFinalizeService").use { capture ->
                 assertEquals(
                     "CAPTURED",
-                    service.finalize(7L, bookingId, null, SECRET_KEY, 42L).paymentStatus,
+                    service.finalize(7L, bookingId, "test-payment-token", SECRET_KEY, 42L).paymentStatus,
                 )
                 assertEquals(
                     "CAPTURED",
-                    service.finalize(7L, bookingId, null, SHORT_SECRET_KEY, 42L).paymentStatus,
+                    service.finalize(7L, bookingId, "test-payment-token", SHORT_SECRET_KEY, 42L).paymentStatus,
                 )
                 capture.assertClean(SECRET_KEY, SHORT_SECRET_KEY)
             }
-            coVerify(exactly = 1) { bookingService.finalize(bookingId, 42L) }
+            coVerify(exactly = 1) { promo.attachPending(bookingId, 42L) }
         }
 
     @Test
@@ -330,29 +329,6 @@ class SensitiveIdempotencyLoggingTest {
                 capture.assertClean(SECRET_KEY)
             }
         }
-
-    private fun paymentRecord(
-        bookingId: UUID,
-        key: String,
-        status: String,
-    ): PaymentsRepository.PaymentRecord {
-        val now = Instant.parse("2026-08-05T12:00:00Z")
-        return PaymentsRepository.PaymentRecord(
-            id = UUID.randomUUID(),
-            bookingId = bookingId,
-            provider = "test",
-            currency = "RUB",
-            amountMinor = 0L,
-            status = status,
-            payload = "logging-test",
-            externalId = null,
-            telegramPaymentChargeId = null,
-            providerPaymentChargeId = null,
-            idempotencyKey = key,
-            createdAt = now,
-            updatedAt = now,
-        )
-    }
 }
 
 private class JsonLogCapture(

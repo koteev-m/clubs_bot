@@ -1,12 +1,12 @@
 package com.example.bot.di
 
-import com.example.bot.booking.BookingService
 import com.example.bot.data.booking.core.PaymentsBookingRepository
 import com.example.bot.data.repo.PaymentsPreCheckoutRepositoryImpl
 import com.example.bot.data.repo.PaymentsRepositoryImpl
 import com.example.bot.observability.MetricsProvider
 import com.example.bot.opschat.OpsNotificationPublisher
 import com.example.bot.payments.PaymentConfig
+import com.example.bot.payments.PaymentFinalizationStore
 import com.example.bot.payments.PaymentsPreCheckoutRepository
 import com.example.bot.payments.PaymentsRepository
 import com.example.bot.payments.finalize.DefaultPaymentsFinalizeService
@@ -18,7 +18,9 @@ import org.koin.dsl.module
 
 val paymentsModule =
     module {
-        single<PaymentsRepository> { PaymentsRepositoryImpl(get()) }
+        single { PaymentsRepositoryImpl(get()) }
+        single<PaymentsRepository> { get<PaymentsRepositoryImpl>() }
+        single<PaymentFinalizationStore> { get<PaymentsRepositoryImpl>().finalization }
         single<PaymentsPreCheckoutRepository> { PaymentsPreCheckoutRepositoryImpl(get()) }
         single {
             PaymentConfig(
@@ -41,7 +43,7 @@ val paymentsModule =
         }
         single<PaymentsFinalizeService> {
             DefaultPaymentsFinalizeService(
-                bookingService = get<BookingService>(),
+                promoAttribution = get(),
                 paymentsRepository = get(),
             )
         }

@@ -6,9 +6,6 @@ import com.example.bot.audit.AuditLogEvent
 import com.example.bot.audit.AuditLogRecord
 import com.example.bot.audit.AuditLogRepository
 import com.example.bot.data.db.withTxRetry
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -22,42 +19,52 @@ import org.jetbrains.exposed.sql.insertIgnore
 import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.select
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 class AuditLogRepositoryImpl(
     private val db: Database,
     private val clock: Clock = Clock.systemUTC(),
 ) : AuditLogRepository {
-    private val canonJson = Json { encodeDefaults = true; explicitNulls = false }
+    private val canonJson =
+        Json {
+            encodeDefaults = true
+            explicitNulls = false
+        }
 
-    override suspend fun append(event: AuditLogEvent): Long {
+    override suspend fun append(event: AuditLogEvent): Long =
+        withTxRetry {
+            newSuspendedTransaction(context = Dispatchers.IO, db = db) {
+                appendInTransaction(event)
+            }
+        }
+
+    internal fun appendInTransaction(event: AuditLogEvent): Long {
         val now = Instant.now(clock)
         val sanitized = sanitizeMetadata(event.metadata)
         val metadataJson = canonJson.encodeToString(JsonElement.serializer(), sanitized)
-        return withTxRetry {
-            newSuspendedTransaction(context = Dispatchers.IO, db = db) {
-                val insertStatement =
-                    AuditLogTable.insertIgnore {
-                        it[createdAt] = now.atOffset(ZoneOffset.UTC)
-                        it[clubId] = event.clubId
-                        it[nightId] = event.nightId
-                        it[actorUserId] = event.actorUserId
-                        it[actorRole] = event.actorRole
-                        it[subjectUserId] = event.subjectUserId
-                        it[entityType] = event.entityType.value
-                        it[entityId] = event.entityId
-                        it[action] = event.action.value
-                        it[fingerprint] = event.fingerprint
-                        it[this.metadataJson] = metadataJson
-                    }
-                if (insertStatement.insertedCount == 0) {
-                    AuditLogTable
-                        .select { AuditLogTable.fingerprint eq event.fingerprint }
-                        .limit(1)
-                        .first()[AuditLogTable.id]
-                } else {
-                    insertStatement[AuditLogTable.id]
-                }
+        val insertStatement =
+            AuditLogTable.insertIgnore {
+                it[createdAt] = now.atOffset(ZoneOffset.UTC)
+                it[clubId] = event.clubId
+                it[nightId] = event.nightId
+                it[actorUserId] = event.actorUserId
+                it[actorRole] = event.actorRole
+                it[subjectUserId] = event.subjectUserId
+                it[entityType] = event.entityType.value
+                it[entityId] = event.entityId
+                it[action] = event.action.value
+                it[fingerprint] = event.fingerprint
+                it[this.metadataJson] = metadataJson
             }
+        return if (insertStatement.insertedCount == 0) {
+            AuditLogTable
+                .select { AuditLogTable.fingerprint eq event.fingerprint }
+                .limit(1)
+                .first()[AuditLogTable.id]
+        } else {
+            insertStatement[AuditLogTable.id]
         }
     }
 
@@ -87,8 +94,7 @@ class AuditLogRepositoryImpl(
                     .select {
                         (AuditLogTable.actorUserId eq userId) or
                             (AuditLogTable.subjectUserId eq userId)
-                    }
-                    .orderBy(AuditLogTable.createdAt to SortOrder.DESC, AuditLogTable.id to SortOrder.DESC)
+                    }.orderBy(AuditLogTable.createdAt to SortOrder.DESC, AuditLogTable.id to SortOrder.DESC)
                     .limit(limit, offset.toLong())
                     .map { it.toAuditLogRecord(canonJson) }
             }
@@ -139,9 +145,7 @@ class AuditLogRepositoryImpl(
     }
 }
 
-private fun org.jetbrains.exposed.sql.ResultRow.toAuditLogRecord(
-    canonJson: Json,
-): AuditLogRecord {
+private fun org.jetbrains.exposed.sql.ResultRow.toAuditLogRecord(canonJson: Json): AuditLogRecord {
     val metadata =
         runCatching {
             canonJson.parseToJsonElement(this[AuditLogTable.metadataJson])
