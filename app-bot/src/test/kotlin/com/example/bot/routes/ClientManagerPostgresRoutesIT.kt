@@ -26,6 +26,14 @@ internal fun withClientManagerPostgres(
         localDatabase(local, target, block)
         return
     }
+    withFreshRoutePostgresDatabase(target, block)
+}
+
+/** Tests that change roles or other cluster settings must use a separate container. */
+internal fun withFreshRoutePostgresDatabase(
+    target: String?,
+    block: (DataSource) -> Unit,
+) {
     // Only the disposable server is shared. Never create or drop databases on a supplied URL.
     val postgres = routePostgres
     val database = "route_" + UUID.randomUUID().toString().replace("-", "")
