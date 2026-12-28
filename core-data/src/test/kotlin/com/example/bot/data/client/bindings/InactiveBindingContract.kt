@@ -171,7 +171,7 @@ internal abstract class InactiveBindingContract {
         }
 
     @Test fun `reference retirement fences aliases and new incarnation does not select old material`() =
-        runBlocking {
+        runBlocking<Unit> {
             val f = fixture
             val first = f.issue()
             val attach = f.attach(first)

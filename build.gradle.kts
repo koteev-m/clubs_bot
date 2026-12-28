@@ -1279,6 +1279,25 @@ subprojects {
     }
 
     pluginManager.withPlugin("java") {
+        // The H2 build runs check on all compiled tests, independent of tags and PostgreSQL shards.
+        val tests = the<SourceSetContainer>()["test"]
+        val signatureCheck =
+            tasks.register<JavaExec>("checkTestSignatures") {
+                group = "verification"
+                description = "Reject JUnit return types that silently prevent test discovery"
+                val checker = rootProject.file("gradle/CheckTestSignatures.java")
+                inputs.file(checker)
+                inputs.files(tests.output.classesDirs).skipWhenEmpty()
+                // The JDK source launcher also reads JUnit's compile-only API annotations.
+                classpath =
+                    tests.runtimeClasspath +
+                    tests.compileClasspath.filter { it.name.startsWith("apiguardian-api-") }
+                mainClass.set(checker.absolutePath)
+                args(tests.output.classesDirs.files)
+                maxHeapSize = "192m"
+            }
+        tasks.named("check") { dependsOn(signatureCheck) }
+
         val jvmProjectPath = project.path
         val runtimeClasspath = configurations.named("runtimeClasspath")
         val resolvedProjectDependencyGraph =

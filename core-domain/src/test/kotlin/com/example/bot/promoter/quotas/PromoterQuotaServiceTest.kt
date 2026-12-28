@@ -6,7 +6,7 @@ import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Test
+import org.junit.jupiter.api.Test
 
 class PromoterQuotaServiceTest {
     private val now = Instant.parse("2024-06-01T12:00:00Z")
