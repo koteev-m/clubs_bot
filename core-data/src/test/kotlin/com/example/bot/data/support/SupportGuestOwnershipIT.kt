@@ -11,7 +11,6 @@ import com.example.bot.support.TicketSenderType
 import com.example.bot.support.TicketStatus
 import com.example.bot.support.TicketTopic
 import com.example.bot.support.TicketWithMessage
-import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.insert
@@ -46,15 +45,6 @@ class SupportGuestOwnershipIT {
     @BeforeAll
     fun startContainer() {
         postgres.start()
-        Flyway
-            .configure()
-            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-            .locations(
-                "classpath:db/migration/common",
-                "classpath:db/migration/postgresql",
-            ).baselineOnMigrate(true)
-            .load()
-            .migrate()
         database =
             Database.connect(
                 url = postgres.jdbcUrl,

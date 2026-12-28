@@ -18,7 +18,6 @@ import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.Table
@@ -58,19 +57,6 @@ open class SupportMutationPostgresITFixture {
     @BeforeAll
     fun startContainer() {
         postgres.start()
-        Flyway
-            .configure()
-            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-            .locations(
-                "classpath:db/migration/common",
-                "classpath:db/migration/postgresql",
-            ).cleanDisabled(false)
-            .load()
-            .also { flyway ->
-                flyway.clean()
-                flyway.migrate()
-            }
-
         dataSource =
             HikariDataSource(
                 HikariConfig().apply {

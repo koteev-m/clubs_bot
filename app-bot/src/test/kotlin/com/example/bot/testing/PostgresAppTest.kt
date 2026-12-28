@@ -24,15 +24,6 @@ abstract class PostgresAppTest {
     @BeforeAll
     fun startContainer() {
         postgres.start()
-        Flyway
-            .configure()
-            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-            .locations(
-                "classpath:db/migration/common",
-                "classpath:db/migration/postgresql",
-            ).baselineOnMigrate(true)
-            .load()
-            .migrate()
         database =
             Database.connect(
                 url = postgres.jdbcUrl,

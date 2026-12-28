@@ -3,7 +3,6 @@ package com.example.bot.data.club
 import com.example.bot.data.booking.EventsTable
 import com.example.bot.data.booking.TablesTable
 import com.example.bot.data.testing.freshPostgresSchema
-import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.insert
@@ -31,15 +30,6 @@ abstract class PostgresClubIntegrationTest {
     @BeforeAll
     fun startContainer() {
         postgres.start()
-        Flyway
-            .configure()
-            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-            .locations(
-                "classpath:db/migration/common",
-                "classpath:db/migration/postgresql",
-            ).baselineOnMigrate(true)
-            .load()
-            .migrate()
         database =
             Database.connect(
                 url = postgres.jdbcUrl,

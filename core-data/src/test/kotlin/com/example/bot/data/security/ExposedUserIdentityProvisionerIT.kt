@@ -7,7 +7,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
-import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.selectAll
@@ -41,13 +40,6 @@ class ExposedUserIdentityProvisionerIT {
     @BeforeAll
     fun startContainer() {
         postgres.start()
-        Flyway
-            .configure()
-            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-            .locations("classpath:db/migration/common", "classpath:db/migration/postgresql")
-            .baselineOnMigrate(true)
-            .load()
-            .migrate()
         database =
             Database.connect(
                 url = postgres.jdbcUrl,

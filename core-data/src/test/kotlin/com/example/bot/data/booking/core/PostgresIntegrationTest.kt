@@ -1,7 +1,6 @@
 package com.example.bot.data.booking.core
 
 import com.example.bot.data.testing.freshPostgresSchema
-import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -25,15 +24,6 @@ abstract class PostgresIntegrationTest {
     @BeforeAll
     fun startContainer() {
         postgres.start()
-        Flyway
-            .configure()
-            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-            .locations(
-                "classpath:db/migration/common",
-                "classpath:db/migration/postgresql",
-            ).baselineOnMigrate(true)
-            .load()
-            .migrate()
         database =
             Database.connect(
                 url = postgres.jdbcUrl,
