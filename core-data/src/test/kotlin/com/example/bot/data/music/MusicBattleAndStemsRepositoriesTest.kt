@@ -32,7 +32,7 @@ class MusicBattleAndStemsRepositoriesTest {
 
     @Test
     fun `vote upsert is idempotent updates in active and rejects changes in closed`() =
-        runBlocking {
+        runBlocking<Unit> {
             val clubId = insertClub("Battle Club")
             val userId = insertUser("voter")
             val (itemA, itemB) = insertItems(clubId)

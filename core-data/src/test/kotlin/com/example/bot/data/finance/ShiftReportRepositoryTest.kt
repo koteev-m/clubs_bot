@@ -194,7 +194,7 @@ class ShiftReportRepositoryTest {
 
     @Test
     fun `updateDraft rejects ad-hoc revenue entry with missing fields`() =
-        runBlocking {
+        runBlocking<Unit> {
             val clubId = insertClub()
             val reportRepo = ShiftReportRepository(testDb.database)
             val report = reportRepo.getOrCreateDraft(clubId, Instant.parse("2024-03-01T20:00:00Z"))
@@ -226,7 +226,7 @@ class ShiftReportRepositoryTest {
 
     @Test
     fun `updateDraft rejects unknown revenue article`() =
-        runBlocking {
+        runBlocking<Unit> {
             val clubId = insertClub()
             val reportRepo = ShiftReportRepository(testDb.database)
             val report = reportRepo.getOrCreateDraft(clubId, Instant.parse("2024-03-01T20:00:00Z"))
@@ -258,7 +258,7 @@ class ShiftReportRepositoryTest {
 
     @Test
     fun `updateDraft rejects duplicate bracelet types`() =
-        runBlocking {
+        runBlocking<Unit> {
             val clubId = insertClub()
             val templateRepo = ShiftReportTemplateRepository(testDb.database)
             val bracelet = templateRepo.createBraceletType(clubId, "VIP", 0)
@@ -285,7 +285,7 @@ class ShiftReportRepositoryTest {
 
     @Test
     fun `updateDraft rejects duplicate revenue article entries`() =
-        runBlocking {
+        runBlocking<Unit> {
             val clubId = insertClub()
             val templateRepo = ShiftReportTemplateRepository(testDb.database)
             val group = templateRepo.createRevenueGroup(clubId, "Bar", 0)

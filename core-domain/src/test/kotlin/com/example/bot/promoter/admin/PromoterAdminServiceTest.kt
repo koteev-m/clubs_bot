@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Test
+import org.junit.jupiter.api.Test
 
 class PromoterAdminServiceTest {
     private val now = Instant.parse("2024-06-01T12:00:00Z")
