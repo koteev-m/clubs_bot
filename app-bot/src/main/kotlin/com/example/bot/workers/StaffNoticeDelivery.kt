@@ -15,10 +15,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -55,23 +52,17 @@ internal class PersonalNoticeSendBudget(
         }
 
     /** Called from inside send, before the local queue records the reply. */
-    suspend fun recordRateLimit(reply: TelegramBookingReply) {
-        if (reply.status != TOO_MANY_REQUESTS) return
-        val body = runCatching { Json.parseToJsonElement(reply.body) as? JsonObject }.getOrNull() ?: return
-        val ok = (body["ok"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
-        if (ok == false && body.number("error_code") == TOO_MANY_REQUESTS) {
-            val wait = (body["parameters"] as? JsonObject)?.number("retry_after")?.takeIf { it > 0 }
-            val seconds = wait?.toLong() ?: DEFAULT_RATE_LIMIT_SECONDS
-            unsavedCooldown = TimeSource.Monotonic.markNow() + seconds.seconds
-            if (pacing != null) {
-                try {
-                    pacing.defer(seconds)
-                    unsavedCooldown = null
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    staffNoticeLogger.warn("Shared Telegram cooldown could not be saved")
-                }
+    suspend fun recordRateLimit(reply: NoticeReply) {
+        if (reply !is NoticeReply.RateLimited) return
+        unsavedCooldown = TimeSource.Monotonic.markNow() + reply.retryAfterSeconds.seconds
+        if (pacing != null) {
+            try {
+                pacing.defer(reply.retryAfterSeconds)
+                unsavedCooldown = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                staffNoticeLogger.warn("Shared Telegram cooldown could not be saved")
             }
         }
     }
@@ -102,7 +93,7 @@ internal class StaffNoticeDelivery(
                 }
             val reply =
                 try {
-                    transport(message).also { budget.recordRateLimit(it) }
+                    transport(message).classifyNotice().also { budget.recordRateLimit(it) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -115,28 +106,21 @@ internal class StaffNoticeDelivery(
 
     private suspend fun finish(
         attempt: StaffNoticeAttempt,
-        reply: TelegramBookingReply,
+        reply: NoticeReply,
     ) {
-        val body = runCatching { Json.parseToJsonElement(reply.body) as? JsonObject }.getOrNull()
-        val ok = (body?.get("ok") as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
-        val id = (body?.get("result") as? JsonObject)?.number("message_id")?.takeIf { it > 0 }
-        val error = body?.number("error_code")
-        when {
-            ok == true && reply.status in TELEGRAM_SUCCESS && id != null ->
-                queue.finish(attempt, StaffNoticeStatus.SENT, messageId = id)
-            ok != false || error == null || error != reply.status ->
-                queue.finish(attempt, StaffNoticeStatus.UNKNOWN)
-            attempt.attempt < STAFF_MAX_ATTEMPTS && (error == TOO_MANY_REQUESTS || error in TELEGRAM_SERVER_ERRORS) -> {
+        when (reply) {
+            is NoticeReply.Sent -> queue.finish(attempt, StaffNoticeStatus.SENT, messageId = reply.messageId)
+            NoticeReply.Unknown -> queue.finish(attempt, StaffNoticeStatus.UNKNOWN)
+            NoticeReply.Rejected -> queue.finish(attempt, StaffNoticeStatus.FAILED)
+            NoticeReply.Temporary, is NoticeReply.RateLimited -> {
+                if (attempt.attempt >= STAFF_MAX_ATTEMPTS) {
+                    queue.finish(attempt, StaffNoticeStatus.FAILED)
+                    return
+                }
                 val waitFor =
-                    if (error == TOO_MANY_REQUESTS) {
-                        (body["parameters"] as? JsonObject)?.number("retry_after")?.takeIf { it > 0 }?.toLong()
-                            ?: DEFAULT_RATE_LIMIT_SECONDS
-                    } else {
-                        attempt.attempt * RETRY_STEP_SECONDS
-                    }
+                    (reply as? NoticeReply.RateLimited)?.retryAfterSeconds ?: attempt.attempt * RETRY_STEP_SECONDS
                 queue.finish(attempt, StaffNoticeStatus.QUEUED, retryAt = clock.instant().plusSeconds(waitFor))
             }
-            else -> queue.finish(attempt, StaffNoticeStatus.FAILED)
         }
     }
 }
