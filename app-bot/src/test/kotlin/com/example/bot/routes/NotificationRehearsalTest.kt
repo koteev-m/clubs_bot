@@ -1,6 +1,8 @@
 package com.example.bot.routes
 
+import com.example.bot.data.client.onboarding.PersonalNoticePacing
 import com.example.bot.webapp.TEST_BOT_TOKEN
+import com.example.bot.workers.TelegramBookingReply
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -255,6 +257,90 @@ internal open class NotificationRehearsalTest : GuestClubNewsFixture() {
             )
             reopened.verifyRestart()
         }
+
+    @Test
+    fun `conflicting temporary rejection cannot replay a booking after restart`() =
+        rehearse { source, f, time, start ->
+            book(f)
+            var calls = 0
+
+            suspend fun dispatch() =
+                TrialWorkers(source, f.club, time, start)
+                    .booking {
+                        calls++
+                        TelegramBookingReply(200, """{"ok":false,"error_code":503}""")
+                    }.runOnce()
+
+            assertTrue(dispatch())
+            val first = source.scalar("SELECT status FROM guest_booking_notices")
+            time.time = time.time.plusSeconds(180)
+            val replay = dispatch()
+            assertEquals("UNKNOWN", first, "restart dispatched=$replay, transport calls=$calls")
+            assertFalse(replay)
+            assertEquals(1, calls)
+            assertUnknown(source, "guest_booking_notices")
+        }
+
+    @Test
+    fun `mixed success and error cannot mark sent retry or block other queues`() =
+        rehearse { source, f, time, start ->
+            subscribe(f.club, SECOND_MANAGER, "BOOKINGS")
+            assertEquals(HttpStatusCode.OK, settings(prefs(f), 0, listOf("EVENTS")).first)
+            book(f)
+            val author = staffPath(f.club)
+            confirm(author, preview(author, f.night).string("id"))
+            val workers = TrialWorkers(source, f.club, time, start)
+            val conflict = TelegramBookingReply(429, """{"ok":false,"error_code":429,"result":{"message_id":7}}""")
+            val successWithError =
+                TelegramBookingReply(200, """{"ok":true,"error_code":503,"result":{"message_id":7}}""")
+            assertTrue(workers.booking { successWithError }.runOnce())
+            assertTrue(workers.staff { conflict }.runOnce())
+            assertTrue(workers.news { successWithError }.runOnce())
+            for (table in streams.values) assertUnknown(source, table)
+            workers.verifyRestart()
+        }
+
+    @Test
+    fun `only a confirmed rate limit persists even on the last staff attempt`() =
+        rehearse { source, f, time, start ->
+            subscribe(f.club, SECOND_MANAGER, "BOOKINGS")
+            assertEquals(HttpStatusCode.OK, settings(prefs(f), 0, listOf("EVENTS")).first)
+            book(f)
+            val author = staffPath(f.club)
+            confirm(author, preview(author, f.night).string("id"))
+            val workers = TrialWorkers(source, f.club, time, start)
+            assertTrue(workers.booking { TelegramBookingReply(503, """{"ok":false,"error_code":503""") }.runOnce())
+            val conflict = TelegramBookingReply(429, """{"ok":false,"error_code":429,"result":{"message_id":7}}""")
+            assertTrue(workers.news { conflict }.runOnce())
+            assertUnknown(source, "guest_booking_notices")
+            assertUnknown(source, "guest_news_deliveries")
+            assertTrue(PersonalNoticePacing(source, time).ready())
+
+            repeat(2) { index ->
+                val fresh = TrialWorkers(source, f.club, time, start)
+                assertTrue(fresh.staff { TelegramBookingReply(503, """{"ok":false,"error_code":503}""") }.runOnce())
+                assertEquals("QUEUED", source.scalar("SELECT status FROM staff_notices"))
+                time.time = time.time.plusSeconds((index + 1) * 15L)
+            }
+            val final = TrialWorkers(source, f.club, time, start)
+            val limit = TelegramBookingReply(429, """{"ok":false,"error_code":429,"parameters":{"retry_after":45}}""")
+            assertTrue(final.staff { limit }.runOnce())
+            assertEquals("FAILED", source.scalar("SELECT status FROM staff_notices"))
+            assertEquals("3", source.scalar("SELECT attempts FROM staff_notices"))
+            time.time = time.time.plusSeconds(44)
+            assertFalse(PersonalNoticePacing(source, time).ready())
+            time.time = time.time.plusSeconds(1)
+            assertTrue(PersonalNoticePacing(source, time).ready())
+            final.verifyRestart()
+        }
+
+    private fun assertUnknown(
+        source: DataSource,
+        table: String,
+    ) {
+        val condition = "status='UNKNOWN' AND attempts=1 AND telegram_message_id IS NULL"
+        assertEquals("1", source.scalar("SELECT COUNT(*) FROM $table WHERE $condition"), table)
+    }
 
     private fun assertSent(
         source: DataSource,

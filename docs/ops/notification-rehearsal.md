@@ -11,7 +11,7 @@
 
 ```sh
 ./gradlew --offline --dependency-verification=strict :app-bot:test --rerun \
-  --tests '*NotificationRehearsalTest' --tests '*NotificationTrialGateTest' \
+  --tests '*NotificationRehearsalTest' --tests '*NotificationTrialGateTest' --tests '*NoticeReplyTest' \
   --tests '*GuestBookingNoticeRoutesTest' --tests '*GuestClubNewsRoutesTest' --tests '*StaffNoticeRoutesTest' --tests '*StaffNoticeV2RoutesTest' --tests '*NotificationRolloutRoutesTest'
 ./gradlew --offline --dependency-verification=strict :app-bot:test --rerun -PrunIT=true \
   --tests '*NotificationRehearsalPostgresIT' \
@@ -57,6 +57,21 @@
 15 минут по часам фикстуры. Подтверждение и отмена ведут к одной брони,
 поэтому различаются события, а не только ссылки. У имитатора нет сетевого
 транспорта. Он не разрешает испытаний на телефонах и не проверяет их интерфейс.
+
+### Как отличить отказ от неизвестного результата
+
+Для `BOOKING`, `STAFF` и `NEWS` имитатор возвращает HTTP-статус и тело
+одного ответа на отправку. Успех требует HTTP 2xx, `ok=true` и положительного
+целого `result.message_id` без признаков отказа. Подтверждённый отказ требует
+HTTP 4xx или 5xx, `ok=false` и числовой `error_code`, совпадающий со статусом,
+без `result`. Повреждённый JSON, повторяющиеся ключи, неполные и противоречивые
+ответы дают `UNKNOWN`. Автоматически повторять такие отправки нельзя.
+
+В частности, при HTTP 200 с `ok=false` и `error_code=503` после перезапуска
+должна остаться одна попытка без ID сообщения. Ответ 429 с ID сообщения
+не должен блокировать соседнюю очередь. Подтверждённый 429 сохраняет
+паузу `STAFF` и `NEWS` даже на последней попытке. При отсутствии подходящего
+`retry_after` используется 30 секунд. Задержка `BOOKING` остаётся независимой.
 
 ## Последующее испытание на тестовых аккаунтах владельца
 

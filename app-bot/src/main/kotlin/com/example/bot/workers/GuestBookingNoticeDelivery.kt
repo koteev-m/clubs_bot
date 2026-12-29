@@ -28,13 +28,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import java.math.BigDecimal
@@ -130,32 +126,17 @@ internal class GuestBookingNoticeDelivery(
     private fun response(
         notice: GuestBookingNotice,
         reply: TelegramBookingReply?,
-    ): Delivery =
-        if (reply == null) {
-            Delivery(SUPERSEDED, "BOT_INACTIVE")
-        } else {
-            classify(notice, reply.status, Json.parseToJsonElement(reply.body) as? JsonObject).copy(hasReply = true)
-        }
-
-    private fun classify(
-        notice: GuestBookingNotice,
-        httpStatus: Int,
-        reply: JsonObject?,
     ): Delivery {
-        val ok = (reply?.get("ok") as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
-        val messageId = (reply?.get("result") as? JsonObject)?.number("message_id")?.takeIf { it > 0 }
-        val code = reply?.number("error_code")
-        return when {
-            ok == true && messageId != null && httpStatus in TELEGRAM_SUCCESS ->
-                Delivery(SENT, "TELEGRAM_ACCEPTED", messageId = messageId)
-            ok != false || code == null -> Delivery(UNKNOWN, "UNRECOGNIZED_RESPONSE")
-            code == TOO_MANY_REQUESTS -> {
-                val seconds = (reply["parameters"] as? JsonObject)?.number("retry_after")?.takeIf { it > 0 }
-                retry(notice, (seconds?.toLong() ?: DEFAULT_RATE_LIMIT_SECONDS), "TELEGRAM_RATE_LIMIT")
+        if (reply == null) return Delivery(SUPERSEDED, "BOT_INACTIVE")
+        val delivery =
+            when (val result = reply.classifyNotice()) {
+                is NoticeReply.Sent -> Delivery(SENT, "TELEGRAM_ACCEPTED", messageId = result.messageId)
+                is NoticeReply.RateLimited -> retry(notice, result.retryAfterSeconds, "TELEGRAM_RATE_LIMIT")
+                NoticeReply.Temporary -> retry(notice, notice.attempts * RETRY_STEP_SECONDS, "TELEGRAM_TEMPORARY")
+                NoticeReply.Rejected -> Delivery(FAILED, "TELEGRAM_REJECTED")
+                NoticeReply.Unknown -> Delivery(UNKNOWN, "UNRECOGNIZED_RESPONSE")
             }
-            code in TELEGRAM_SERVER_ERRORS -> retry(notice, notice.attempts * RETRY_STEP_SECONDS, "TELEGRAM_TEMPORARY")
-            else -> Delivery(FAILED, "TELEGRAM_REJECTED")
-        }
+        return delivery.copy(hasReply = true)
     }
 
     private fun retry(
@@ -278,9 +259,6 @@ internal fun telegramGuestBookingTransport(
             }
         TelegramBookingReply(response.status.value, response.bodyAsText())
     }
-
-internal fun JsonObject.number(key: String): Int? =
-    (get(key) as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.intOrNull
 
 internal fun GuestBookingNoticeDetails.bookingNoticeText(kind: GuestBookingNoticeKind): String {
     val clubZone = ZoneId.of(zone)

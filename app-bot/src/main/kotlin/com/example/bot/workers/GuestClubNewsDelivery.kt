@@ -11,10 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -40,7 +37,20 @@ internal class GuestClubNewsDelivery(
     private suspend fun dispatch(send: GuestNewsSend) {
         val result =
             try {
-                classify(telegram(payload(send)).also { budget.recordRateLimit(it) }, send.attempt)
+                val reply = telegram(payload(send)).classifyNotice()
+                budget.recordRateLimit(reply)
+                when (reply) {
+                    is NoticeReply.Sent -> Result(GuestNewsOutcome.SENT, reply.messageId)
+                    is NoticeReply.RateLimited ->
+                        Result(
+                            GuestNewsOutcome.RETRY,
+                            wait = reply.retryAfterSeconds,
+                            throttled = true,
+                        )
+                    NoticeReply.Temporary -> Result(GuestNewsOutcome.RETRY, wait = send.attempt * 30L)
+                    NoticeReply.Rejected -> Result(GuestNewsOutcome.FAILED)
+                    NoticeReply.Unknown -> Result(GuestNewsOutcome.UNKNOWN)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -85,27 +95,6 @@ private data class Result(
     val throttled: Boolean = false,
 )
 
-private fun classify(
-    reply: TelegramBookingReply,
-    attempt: Int,
-): Result {
-    val body = Json.parseToJsonElement(reply.body) as? JsonObject
-    val ok = (body?.get("ok") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-    val messageId = (body?.get("result") as? JsonObject)?.number("message_id")?.takeIf { it > 0 }
-    val error = body?.number("error_code")
-    return when {
-        reply.status in TELEGRAM_SUCCESS && ok == true && messageId != null -> Result(GuestNewsOutcome.SENT, messageId)
-        ok != false || error != reply.status -> Result(GuestNewsOutcome.UNKNOWN)
-        error == TOO_MANY_REQUESTS -> {
-            val wait = (body["parameters"] as? JsonObject)?.number("retry_after")?.takeIf { it > 0 }
-            Result(GuestNewsOutcome.RETRY, wait = wait?.toLong() ?: 30L, throttled = true)
-        }
-        error in TELEGRAM_SERVER_ERRORS -> Result(GuestNewsOutcome.RETRY, wait = attempt * 30L)
-        error in TELEGRAM_CLIENT_ERRORS -> Result(GuestNewsOutcome.FAILED)
-        else -> Result(GuestNewsOutcome.UNKNOWN)
-    }
-}
-
 internal fun Application.installGuestClubNewsDelivery(
     queue: GuestNewsQueue,
     activation: String?,
@@ -142,5 +131,3 @@ internal fun Application.installGuestClubNewsDelivery(
 
 private val newsLogger = LoggerFactory.getLogger("GuestClubNewsDelivery")
 private val NEWS_BOT_NAME = Regex("[A-Za-z][A-Za-z0-9_]{4,31}")
-
-private val TELEGRAM_CLIENT_ERRORS = 400..499
