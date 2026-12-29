@@ -215,6 +215,75 @@ class ShardCoverageTest(unittest.TestCase):
         self.assertFalse(sharding.accepted(result, [case.id()]))
 
 
+class ValidatorInputTest(unittest.TestCase):
+    """Run the actual checks on fragments larger than a pipe, without any release actions."""
+
+    def probe(self, script, *args, expected=0, diagnostic=""):
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", script, "probe", *args],
+                                capture_output=True, text=True)
+        self.assertEqual(expected, result.returncode, result.stderr)
+        if diagnostic:
+            self.assertIn(diagnostic, result.stderr)
+
+    def test_required_forbidden_and_ordered_matches(self):
+        source = (ROOT / "scripts/validate-quiesced-deployment.sh").read_text()
+        helpers = (source[source.index("fail() {"):source.index("fail_status_contract() {")]
+                   + source[source.index("extract_python_test() {"):source.index("release_body=")])
+        required = source[source.index("for untrusted_status_case in"):source.index("for status_snapshot_contract in")]
+        forbidden = source[source.index("for forbidden_status_action in"):source.index("for status_fail_closed_contract in")]
+        setup = helpers + r'''
+            tail="$(printf '%524288s' ' ')"
+            body="$(extract_python_test test_status_rejects_every_untrusted_root_chain_without_writes "$1")"
+            status_untrusted_test="$body"$'\n'"$tail"
+            status_body="$2"$'\n'"$tail"
+        '''
+        self.probe(setup + required + forbidden, RELEASE, "safe")
+        self.probe(setup + 'status_untrusted_test="${body//mount-detector-failure/absent}"\n' + required,
+                   RELEASE, "safe", expected=1, diagnostic="lacks invalid-root case: mount-detector-failure")
+        for violation, message in (("docker rm", "contains a mutation"), ("printf stderr", "can expose")):
+            with self.subTest(violation=violation):
+                self.probe(setup + forbidden, RELEASE, violation, expected=1, diagnostic=message)
+        self.probe(setup + "grep() { return 2; }\n" + forbidden, RELEASE, "safe",
+                   expected=2, diagnostic="grep failed")
+        ordered = 'assert_order "$status_body" "-[a.*]" second'
+        self.probe(setup + ordered, RELEASE, "-[a.*]\nsecond\n-[a.*]")
+        self.probe(setup + ordered, RELEASE, "second\n-[a.*]", expected=1, diagnostic="order")
+
+    def test_confirmation_needs_an_exact_line(self):
+        source = (ROOT / "scripts/validate-quiesced-deployment.sh").read_text()
+        check = (source[source.index("fail() {"):source.index("fail_status_contract() {")]
+                 + 'migrate_workflow="$1"\n'
+                 + source[source.index("confirmation_block="):source.index("confirmation_guard=")])
+        workflow = (ROOT / ".github/workflows/db-migrate.yml").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "migrate.yml"
+            path.write_text(workflow)
+            self.probe(check, path)
+            path.write_text(workflow.replace("        type: boolean\n", "        type: boolean extra\n"))
+            self.probe(check, path, expected=1, diagnostic="false-by-default boolean")
+
+    def test_selfcheck_rejects_early_violations_and_unreadable_inputs(self):
+        source = SELFCHECK.read_text()
+        fail = source[source.index("fail() {"):source.index("assert_empty() {")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input"
+            for start, end, variable, valid, invalid, message in (
+                ("bad_buildsrc_repo=", 'echo "quality-gate: root and buildSrc', "buildsrc_settings_file",
+                 '            maven("https://maven-central.storage-download.googleapis.com/maven2") {',
+                 "mavenLocal()", "unapproved repository"),
+                ("dockerignore_reincludes=", 'if [ ! -f "$ROOT_DIR/buildSrc', "dockerignore_file",
+                 "#!ignored", "!forbidden", "broad re-includes"),
+            ):
+                with self.subTest(variable=variable):
+                    script = fail + f'{variable}="$1"\n' + source[source.index(start):source.index(end, source.index(start))]
+                    self.probe(script, path, expected=1, diagnostic="cannot inspect")
+                    path.write_text(valid + "\n")
+                    self.probe(script, path)
+                    path.write_text((invalid + "\n") * 65536)
+                    self.probe(script, path, expected=1, diagnostic=message)
+                    path.unlink()
+
+
 class ReleaseStateCoverageTest(unittest.TestCase):
     def test_real_inventory_and_worker_receipts(self):
         spec = importlib.util.spec_from_file_location("strict_release_probe", RELEASE)

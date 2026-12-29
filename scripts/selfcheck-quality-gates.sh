@@ -3969,10 +3969,12 @@ assert_exact_line "$buildsrc_settings_file" "        gradlePluginPortal()"
 assert_exact_line "$buildsrc_settings_file" "        mavenCentral()"
 buildsrc_build_contract="$(cat "$buildsrc_build_file")"
 assert_eq "$buildsrc_build_contract" $'plugins {\n    `kotlin-dsl`\n}'
-if grep -Fxv '            maven("https://maven-central.storage-download.googleapis.com/maven2") {' "$buildsrc_settings_file" |
-    grep -Eq 'https?://|mavenLocal\(|credentials[[:space:]]*\{'; then
-  fail "buildSrc settings contain an unapproved repository URL"
-fi
+# Scan to EOF. An early grep -q could SIGPIPE the filter and hide a violation.
+bad_buildsrc_repo="$(awk -v allowed='            maven("https://maven-central.storage-download.googleapis.com/maven2") {' '
+  $0 != allowed && /https?:\/\/|mavenLocal\(|credentials[[:space:]]*\{/ { found = 1 }
+  END { print found + 0 }
+' "$buildsrc_settings_file")" || fail "cannot inspect buildSrc repositories"
+[ "$bad_buildsrc_repo" = 0 ] || fail "buildSrc settings contain an unapproved repository URL"
 echo "quality-gate: root and buildSrc settings-level repository contracts verified"
 
 workflow_unquoted_fixture="$TMP_DIR/workflow-yaml-unquoted-second-colon"
@@ -7113,9 +7115,11 @@ for dockerignore_rule in \
   assert_exact_line "$dockerignore_file" "$dockerignore_rule"
 done
 
-if awk 'NF && $1 !~ /^#/ && $0 ~ /^!/' "$dockerignore_file" | grep -q .; then
-  fail ".dockerignore must not use broad re-includes"
-fi
+dockerignore_reincludes="$(awk '
+  NF && $1 !~ /^#/ && $0 ~ /^!/ { found = 1 }
+  END { print found + 0 }
+' "$dockerignore_file")" || fail "cannot inspect .dockerignore"
+[ "$dockerignore_reincludes" = 0 ] || fail ".dockerignore must not use broad re-includes"
 if [ ! -f "$ROOT_DIR/buildSrc/src/main/kotlin/com/example/build/LogsPolicyScanTask.kt" ]; then
   fail "LogsPolicyScanTask source is missing"
 fi
