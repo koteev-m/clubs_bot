@@ -719,7 +719,7 @@ RUBY
   done
   snapshot_line="$(grep -n '^helper_snapshot_b64=' <<<"$remote_wrapper" | cut -d: -f1)"
   close_helper_line="$(grep -n '^exec 9<&-$' <<<"$remote_wrapper" | cut -d: -f1)"
-  snapshot_hash_line="$(grep -n '^actual_helper_sha256=' <<<"$remote_wrapper" | head -1 | cut -d: -f1)"
+  snapshot_hash_line="$(grep -n -m1 '^actual_helper_sha256=' <<<"$remote_wrapper" | cut -d: -f1)"
   snapshot_exec_line="$(grep -n '^  bash -s -- status ' <<<"$remote_wrapper" | cut -d: -f1)"
   [ -n "$snapshot_line" ] && [ -n "$close_helper_line" ] &&
     [ -n "$snapshot_hash_line" ] && [ -n "$snapshot_exec_line" ] &&
@@ -876,7 +876,7 @@ for confirmation_line in \
   '        required: true' \
   '        default: false' \
   '        type: boolean'; do
-  printf '%s\n' "$confirmation_block" | grep -Fqx "$confirmation_line" ||
+  grep -Fqx -- "$confirmation_line" <<<"$confirmation_block" ||
     fail "db-migrate confirmation is not required, false-by-default boolean"
 done
 confirmation_guard="$({
@@ -892,7 +892,7 @@ for guard_line in \
   '        run: |' \
   '          echo "A standalone migration is forbidden; confirm the full quiesced release." >&2' \
   '          exit 1'; do
-  printf '%s\n' "$confirmation_guard" | grep -Fqx "$guard_line" ||
+  grep -Fqx -- "$guard_line" <<<"$confirmation_guard" ||
     fail "db-migrate confirmation guard does not fail closed"
 done
 if grep -Eiq 'previous[_ -]?tag|auto-?rollback|rollback.*old|old.*rollback' \
@@ -921,10 +921,25 @@ extract_python_test() {
   ' "$source"
 }
 
+# A short-circuiting grep must not close a producer's pipe under pipefail.
+# Redirect the whole fragment at the call site. Only grep status 1 means absent.
+reject_match() {
+  local status=0
+  grep "$1" -- "$2" || status=$?
+  case "$status" in
+    0) fail "$3" ;;
+    1) return 0 ;;
+    *)
+      echo "quiesced-deployment-contract: grep failed ($status) checking: $3" >&2
+      exit "$status"
+      ;;
+  esac
+}
+
 line_in_body() {
   local body="$1"
   local needle="$2"
-  printf '%s\n' "$body" | grep -n -m1 -F -- "$needle" | cut -d: -f1
+  grep -n -m1 -F -- "$needle" <<<"$body" | cut -d: -f1
 }
 
 assert_order() {
@@ -932,8 +947,9 @@ assert_order() {
   shift
   local previous=0 needle current_line
   for needle in "$@"; do
-    current_line="$(line_in_body "$body" "$needle" || true)"
-    [ -n "$current_line" ] || fail "ordered contract lacks: $needle"
+    if ! current_line="$(line_in_body "$body" "$needle")" || [ -z "$current_line" ]; then
+      fail "ordered contract lacks: $needle"
+    fi
     [ "$current_line" -gt "$previous" ] || fail "ordered contract changed around: $needle"
     previous="$current_line"
   done
@@ -1011,7 +1027,7 @@ for transition in \
   migration_completed:candidate_start_begun \
   candidate_start_begun:candidate_healthy \
   candidate_healthy:cleanup_started; do
-  printf '%s\n' "$transition_body" | grep -Fq "$transition" ||
+  grep -Fq -- "$transition" <<<"$transition_body" ||
     fail "checkpoint transition is missing: $transition"
 done
 
@@ -1023,17 +1039,16 @@ for durable_path_contract in \
   'application_binding_file="$state_parent/application.binding"' \
   'active_anchor_file="$state_parent/active-candidate.anchor"' \
   'ledger_dir="$state_root/clubs-bot-schema-${app_env}.migration-ledgers"'; do
-  printf '%s\n' "$protocol_path_body" | grep -Fq "$durable_path_contract" ||
+  grep -Fq -- "$durable_path_contract" <<<"$protocol_path_body" ||
     fail "durable Compose-scoped state path lacks: $durable_path_contract"
 done
-if printf '%s\n' "$protocol_path_body" | grep -Fq 'state_root="/tmp'; then
-  fail "authoritative production state root remains volatile"
-fi
+reject_match -Fq 'state_root="/tmp' \
+  "authoritative production state root remains volatile" <<<"$protocol_path_body"
 persistent_filesystem_body="$(extract_function validate_persistent_filesystem "$remote_script")"
 for persistent_contract in \
   '/tmp|/tmp/*' '/var/tmp|/var/tmp/*' '/run|/run/*' '/var/run|/var/run/*' '/dev/shm|/dev/shm/*' \
   'ext2|ext3|ext4|xfs|btrfs|zfs|f2fs'; do
-  printf '%s\n' "$persistent_filesystem_body" | grep -Fq "$persistent_contract" ||
+  grep -Fq -- "$persistent_contract" <<<"$persistent_filesystem_body" ||
     fail "persistent filesystem contract lacks: $persistent_contract"
 done
 mount_pair_value_body="$(extract_function validate_findmnt_pair_value "$remote_script")"
@@ -1049,7 +1064,7 @@ for mount_detector_contract in \
   '[ -n "$record" ]' \
   '[[ "$record" != *$'\''\n'\''* ]]' \
   'parse_findmnt_pair_record "$record"'; do
-  printf '%s\n' "$mount_identity_body" | grep -Fq "$mount_detector_contract" ||
+  grep -Fq -- "$mount_detector_contract" <<<"$mount_identity_body" ||
     fail "mount-aware filesystem detector lacks: $mount_detector_contract"
 done
 [ "$(printf '%s\n' "$mount_identity_body" | grep -Fc 'findmnt --noheadings --pairs --output FSTYPE,SOURCE,FSROOT,TARGET --target "$path"')" = "1" ] ||
@@ -1066,7 +1081,7 @@ for mount_pair_contract in \
   '[ -n "$parsed_mount_source" ]' \
   '[ -n "$parsed_mount_fsroot" ]' \
   '[ -n "$parsed_mount_target" ]'; do
-  printf '%s\n' "$mount_pair_parser_body" | grep -Fq "$mount_pair_contract" ||
+  grep -Fq -- "$mount_pair_contract" <<<"$mount_pair_parser_body" ||
     fail "strict exact-field findmnt pairs parser lacks: $mount_pair_contract"
 done
 for mount_pair_value_contract in \
@@ -1075,7 +1090,7 @@ for mount_pair_value_contract in \
   '[[ "$value" != *[[:space:]]* ]]' \
   '\\x[0-9a-fA-F][0-9a-fA-F]*' \
   '*) return 1'; do
-  printf '%s\n' "$mount_pair_value_body" | grep -Fq "$mount_pair_value_contract" ||
+  grep -Fq -- "$mount_pair_value_contract" <<<"$mount_pair_value_body" ||
     fail "bounded findmnt pairs value grammar lacks: $mount_pair_value_contract"
 done
 for mount_pair_decoder_contract in \
@@ -1083,14 +1098,13 @@ for mount_pair_decoder_contract in \
   '[ "$hex" != "00" ]' \
   "printf -v byte '%b'" \
   'decoded_findmnt_value="$decoded"'; do
-  printf '%s\n' "$mount_pair_decoder_body" | grep -Fq "$mount_pair_decoder_contract" ||
+  grep -Fq -- "$mount_pair_decoder_contract" <<<"$mount_pair_decoder_body" ||
     fail "strict no-eval findmnt pairs decoder lacks: $mount_pair_decoder_contract"
 done
-printf '%s\n' "$mount_pair_parser_body" | grep -Fq 'decode_findmnt_pair_value "$value"' ||
+grep -Fq -- 'decode_findmnt_pair_value "$value"' <<<"$mount_pair_parser_body" ||
   fail "mount parser does not decode its validated machine value before fingerprinting"
-if printf '%s\n' "$mount_pair_decoder_body" | grep -Eq '(^|[^a-zA-Z])eval([^a-zA-Z]|$)'; then
-  fail "mount pairs decoder uses eval"
-fi
+reject_match -Eq '(^|[^a-zA-Z])eval([^a-zA-Z]|$)' \
+  "mount pairs decoder uses eval" <<<"$mount_pair_decoder_body"
 for mount_fingerprint_contract in \
   'filesystem_type_hash="$(sha256_text "$filesystem_type")"' \
   'source_hash="$(sha256_text "$source")"' \
@@ -1103,7 +1117,7 @@ for mount_fingerprint_contract in \
   'TARGET_SHA256=$mount_target_hash' \
   'mount-v${mount_fingerprint_version}:$(sha256_text "$canonical")' \
   '^mount-v2:[0-9a-f]{64}$'; do
-  printf '%s\n' "$mount_fingerprint_body" | grep -Fq "$mount_fingerprint_contract" ||
+  grep -Fq -- "$mount_fingerprint_contract" <<<"$mount_fingerprint_body" ||
     fail "versioned collision-safe mount fingerprint lacks: $mount_fingerprint_contract"
 done
 assert_order "$mount_fingerprint_body" \
@@ -1119,7 +1133,7 @@ for backing_match_contract in \
   'read_mount_identity "$path"' \
   '[ "$detected_filesystem_type" = "$approved_filesystem_type" ]' \
   '[ "$detected_mount_fingerprint" = "$approved_mount_fingerprint" ]'; do
-  printf '%s\n' "$backing_match_body" | grep -Fq "$backing_match_contract" ||
+  grep -Fq -- "$backing_match_contract" <<<"$backing_match_body" ||
     fail "authoritative backing comparison lacks: $backing_match_contract"
 done
 if grep -Fq "stat -f -c '%T'" "$remote_script"; then
@@ -1138,7 +1152,7 @@ for authoritative_path_contract in \
   '"$operation_lock_file"' \
   '"$disposal_dir"' \
   'authoritative_backing_matches "$entry"'; do
-  printf '%s\n' "$backing_tree_body" | grep -Fq "$authoritative_path_contract" ||
+  grep -Fq -- "$authoritative_path_contract" <<<"$backing_tree_body" ||
     fail "actual authoritative subtree backing validation lacks: $authoritative_path_contract"
 done
 for path_contract in \
@@ -1158,7 +1172,7 @@ for binding_contract in \
   '^mount-v2:[0-9a-f]{64}$' \
   'mount_fingerprint" = "$approved_mount_fingerprint"' \
   application_binding_valid write_application_binding; do
-  printf '%s\n' "$binding_body" | grep -Fq "$binding_contract" ||
+  grep -Fq -- "$binding_contract" <<<"$binding_body" ||
     fail "application environment binding lacks: $binding_contract"
 done
 grep -Fq 'flock -n 7' "$remote_script" || fail "shared cross-environment application lock is missing"
@@ -1175,14 +1189,13 @@ assert_order "$protocol_root_body" \
 
 durable_directory_body="$(extract_function ensure_durable_directory "$remote_script")"
 created_directory_body="$(printf '%s\n' "$durable_directory_body" | sed -n '/mkdir "\$directory"/,$p')"
-printf '%s\n' "$durable_directory_body" | grep -Fq 'authoritative_backing_matches "$parent"' ||
+grep -Fq -- 'authoritative_backing_matches "$parent"' <<<"$durable_directory_body" ||
   fail "durable directory creation does not validate nearest existing backing"
 assert_order "$created_directory_body" \
   'mkdir "$directory"' \
   'trusted_directory "$directory" 700' \
   'fsync_parent_directory "$directory"'
-printf '%s\n' "$created_directory_body" |
-  grep -Fq 'fsync_parent_directory "$directory" || ! fsync_parent_directory "$parent"' ||
+grep -Fq -- 'fsync_parent_directory "$directory" || ! fsync_parent_directory "$parent"' <<<"$created_directory_body" ||
   fail "durable directory creation does not sync both created directory and parent"
 
 durable_replace_body="$(extract_function atomic_write_value "$remote_script")
@@ -1240,7 +1253,7 @@ result_writer="$(extract_function write_operation_result "$remote_script")"
 for result_field_name in \
   result_version owner requested_operation checkpoint_before checkpoint_after result failure_category \
   expected_revision image_digest compose_path_hash; do
-  printf '%s\n' "$result_writer" | grep -Fq "$result_field_name=" ||
+  grep -Fq -- "$result_field_name=" <<<"$result_writer" ||
     fail "operation result omits: $result_field_name"
 done
 for result_value in success remote_failure incomplete_unknown child_exit_255 interrupted; do
@@ -1253,7 +1266,7 @@ for result_reader_contract in \
   'validate_operation "$record_operation"' \
   '[ "$record_operation" != "$requested_operation" ]' \
   'printf '\''%s'\'' "unavailable"'; do
-  printf '%s\n' "$result_reader" | grep -Fq "$result_reader_contract" ||
+  grep -Fq -- "$result_reader_contract" <<<"$result_reader" ||
     fail "operation result reconciliation lacks: $result_reader_contract"
 done
 
@@ -1264,7 +1277,7 @@ grep -Fq 'release-status:v=1 status_available=yes owner_match=%s revision_match=
 for status_root_contract in \
   validate_persistent_filesystem trusted_directory trusted_authoritative_file \
   validate_existing_authoritative_backing 'flock -s -n 6' application_binding_valid active_anchor_valid; do
-  printf '%s\n' "$status_root_body" | grep -Fq "$status_root_contract" ||
+  grep -Fq -- "$status_root_contract" <<<"$status_root_body" ||
     fail "read-only status root-chain validation lacks: $status_root_contract"
 done
 grep -Fq 'failure_category=untrusted_state_root' "$remote_script" ||
@@ -1277,18 +1290,16 @@ for forbidden_status_action in \
   atomic_write_value \
   write_checkpoint \
   'docker rm'; do
-  if printf '%s\n' "$status_body" | grep -Fq "$forbidden_status_action"; then
-    fail "read-only status contains a mutation: $forbidden_status_action"
-  fi
+  reject_match -Fq "$forbidden_status_action" \
+    "read-only status contains a mutation: $forbidden_status_action" <<<"$status_body"
 done
-if printf '%s\n' "$status_body" | grep -Eq 'printf.*(compose_path|container_id|migration_log|stderr)'; then
-  fail "status can expose an internal path, id or raw output"
-fi
+reject_match -Eq 'printf.*(compose_path|container_id|migration_log|stderr)' \
+  "status can expose an internal path, id or raw output" <<<"$status_body"
 for status_fail_closed_contract in \
   'verify_stored_prior_override 2>/dev/null && stored_prior_ok=yes' \
   'verify_effective_candidate_override "$compose_path" "$stored_digest" "$stored_revision"' \
   '[ "$operation_result" = "malformed" ]'; do
-  printf '%s\n' "$status_body" | grep -Fq "$status_fail_closed_contract" ||
+  grep -Fq -- "$status_fail_closed_contract" <<<"$status_body" ||
     fail "status permission guard lacks: $status_fail_closed_contract"
 done
 
@@ -1301,7 +1312,7 @@ for abort_guard in \
   validate_state_cleanup_allowlist \
   'restore_prior_override "$compose_path" "$digest" "$expected_revision" || return 1' \
   'write_completed_record "abort_completed"'; do
-  printf '%s\n' "$abort_body" | grep -Fq "$abort_guard" ||
+  grep -Fq -- "$abort_guard" <<<"$abort_body" ||
     fail "abort contract lacks: $abort_guard"
 done
 assert_order "$abort_body" \
@@ -1309,14 +1320,12 @@ assert_order "$abort_body" \
   'if ! verify_prior_override_current "$compose_path"' \
   'write_checkpoint "$checkpoint" "abort_started"' \
   'restore_prior_override "$compose_path" "$digest" "$expected_revision" || return 1'
-if printf '%s\n' "$abort_body" | grep -Fq cleanup_completed; then
-  fail "pre-quiesce abort accepts normal release completion"
-fi
-if printf '%s\n' "$abort_body" | grep -Eq 'compose_command (stop|rm|run|up)|docker (stop|rm|run)|flyway|psql'; then
-  fail "abort can perform container lifecycle or database work"
-fi
+reject_match -Fq cleanup_completed \
+  "pre-quiesce abort accepts normal release completion" <<<"$abort_body"
+reject_match -Eq 'compose_command (stop|rm|run|up)|docker (stop|rm|run)|flyway|psql' \
+  "abort can perform container lifecycle or database work" <<<"$abort_body"
 allowlist_body="$(extract_function validate_state_cleanup_allowlist "$remote_script")"
-printf '%s\n' "$allowlist_body" | grep -Fq '*) return 1' ||
+grep -Fq -- '*) return 1' <<<"$allowlist_body" ||
   fail "cleanup does not reject unknown state before deletion"
 
 resume_case="$({
@@ -1327,7 +1336,7 @@ resume_case="$({
   ' "$remote_script"
 })"
 for resume_target in quiesce migrate start cleanup; do
-  printf '%s\n' "$resume_case" | grep -Fq "$resume_target" ||
+  grep -Fq -- "$resume_target" <<<"$resume_case" ||
     fail "explicit resume omits target: $resume_target"
 done
 
@@ -1336,9 +1345,9 @@ assert_order "$quiesce_body" \
   'write_checkpoint "candidate_override_published" "app_stop_intent"' \
   'stop_and_remove_app "$compose_path" "$digest" "$expected_revision"' \
   'write_checkpoint "app_stop_intent" "app_quiesced"'
-printf '%s\n' "$quiesce_body" | grep -Fq 'old_running|absent' ||
+grep -Fq -- 'old_running|absent' <<<"$quiesce_body" ||
   fail "quiesce cannot reconcile unchanged-old versus absent app"
-printf '%s\n' "$quiesce_body" | grep -Fq 'verify_effective_candidate_override "$compose_path" "$digest" "$expected_revision"' ||
+grep -Fq -- 'verify_effective_candidate_override "$compose_path" "$digest" "$expected_revision"' <<<"$quiesce_body" ||
   fail "resume quiesce can bypass effective Compose candidate verification"
 
 for executable_regression in \
@@ -1386,7 +1395,7 @@ done
 allowlisted_mount_test="$(extract_python_test \
   test_mount_detector_accepts_every_allowlisted_filesystem_from_one_coherent_record "$state_test")"
 for accepted_filesystem in ext2 ext3 ext4 xfs btrfs zfs f2fs; do
-  printf '%s\n' "$allowlisted_mount_test" | grep -Fq "\"$accepted_filesystem\"" ||
+  grep -Fq -- "\"$accepted_filesystem\"" <<<"$allowlisted_mount_test" ||
     fail "allowlisted filesystem lacks executable positive coverage: $accepted_filesystem"
 done
 for coherent_record_contract in \
@@ -1398,7 +1407,7 @@ for coherent_record_contract in \
   'self.assertEqual("3", binding["binding_version"])' \
   'self.assertEqual("2", binding["mount_fingerprint_version"])' \
   'r"^mount-v2:[0-9a-f]{64}$"'; do
-  printf '%s\n' "$allowlisted_mount_test" | grep -Fq "$coherent_record_contract" ||
+  grep -Fq -- "$coherent_record_contract" <<<"$allowlisted_mount_test" ||
     fail "coherent allowlisted mount executable proof lacks: $coherent_record_contract"
 done
 
@@ -1408,7 +1417,7 @@ for rejected_mount_case in \
   tmpfs ramfs devtmpfs overlay unknownfs failure empty multiple extra-fields \
   missing-fstype missing-source missing-fsroot missing-target duplicate-field reordered-fields \
   malformed-escaping malformed-pairs; do
-  printf '%s\n' "$mount_rejection_test" | grep -Fq "\"$rejected_mount_case\"" ||
+  grep -Fq -- "\"$rejected_mount_case\"" <<<"$mount_rejection_test" ||
     fail "mount detector/parser rejection lacks executable case: $rejected_mount_case"
 done
 
@@ -1420,7 +1429,7 @@ for collision_contract in \
   'self.assertEqual(2, len(set(fingerprints)))' \
   '"binding_version=2"' \
   'removeprefix("mount-v2:")'; do
-  printf '%s\n' "$mount_collision_test" | grep -Fq "$collision_contract" ||
+  grep -Fq -- "$collision_contract" <<<"$mount_collision_test" ||
     fail "collision-safe fingerprint executable proof lacks: $collision_contract"
 done
 
@@ -1431,7 +1440,7 @@ for mixed_snapshot_contract in \
   'self.assertFalse(harness.application_binding.exists())' \
   '"FSTYPE,SOURCE,FSROOT,TARGET"' \
   'self.assert_no_mutating_effects(harness)'; do
-  printf '%s\n' "$mixed_snapshot_test" | grep -Fq "$mixed_snapshot_contract" ||
+  grep -Fq -- "$mixed_snapshot_contract" <<<"$mixed_snapshot_test" ||
     fail "mixed mount snapshot rejection proof lacks: $mixed_snapshot_contract"
 done
 
@@ -1441,7 +1450,7 @@ for untrusted_status_case in \
   shared-root-symlink environment-root-symlink compose-root-symlink shared-root-mode \
   environment-root-mode malformed-binding wrong-environment-binding symlinked-binding \
   unsupported-filesystem mount-detector-failure; do
-  printf '%s\n' "$status_untrusted_test" | grep -Fq "\"$untrusted_status_case\"" ||
+  grep -Fq -- "\"$untrusted_status_case\"" <<<"$status_untrusted_test" ||
     fail "zero-write status proof lacks invalid-root case: $untrusted_status_case"
 done
 for status_snapshot_contract in \
@@ -1462,9 +1471,8 @@ done
 
 migration_body="$(extract_function migrate_verified_image "$remote_script")"
 for forbidden_migration_construct in gradlew flywayMigrate IMAGE_TAG --volume ' -v ' '/opt/app/bin/app-bot '; do
-  if printf '%s\n' "$migration_body" | grep -Fq -- "$forbidden_migration_construct"; then
-    fail "verified-image migration contains forbidden construct: $forbidden_migration_construct"
-  fi
+  reject_match -Fq "$forbidden_migration_construct" \
+    "verified-image migration contains forbidden construct: $forbidden_migration_construct" <<<"$migration_body"
 done
 [ "$(printf '%s\n' "$migration_body" | grep -Fc 'compose_command "$compose_path" run')" = "1" ] ||
   fail "verified-image migration must execute exactly once"
@@ -1486,7 +1494,7 @@ for migration_contract in \
   'migration_reference" != "$digest"' \
   'migration_image_id" != "$expected_image_id"' \
   'migration_exit_code" =~ ^[0-9]+$'; do
-  printf '%s\n' "$migration_body" | grep -Fq -- "$migration_contract" ||
+  grep -Fq -- "$migration_contract" <<<"$migration_body" ||
     fail "verified-image migration lacks: $migration_contract"
 done
 
@@ -1501,7 +1509,7 @@ assert_order "$start_body" \
 for start_guard in \
   'probe_candidate "$compose_path" "$digest" "$expected_revision"' \
   'probe_readiness_and_health "$compose_path"'; do
-  printf '%s\n' "$start_body" | grep -Fq "$start_guard" || fail "candidate start lacks: $start_guard"
+  grep -Fq -- "$start_guard" <<<"$start_body" || fail "candidate start lacks: $start_guard"
 done
 
 cleanup_body="$(extract_function cleanup_successful_release "$remote_script")"
@@ -1515,7 +1523,7 @@ for cleanup_guard in \
   remove_completed_migration_container \
   'write_completed_record "cleanup_completed"' \
   remove_allowlisted_state; do
-  printf '%s\n' "$cleanup_body" | grep -Fq "$cleanup_guard" ||
+  grep -Fq -- "$cleanup_guard" <<<"$cleanup_body" ||
     fail "successful cleanup lacks: $cleanup_guard"
 done
 cleanup_terminal_body="$(printf '%s\n' "$cleanup_body" | sed -n '/remove_completed_migration_container "\$digest"/,$p')"
@@ -1524,11 +1532,10 @@ assert_order "$cleanup_terminal_body" \
   'write_completed_record "cleanup_completed"' \
   'write_active_candidate_anchor "$compose_path" "$expected_revision" "$digest"' \
   'remove_allowlisted_state'
-printf '%s\n' "$cleanup_body" | grep -Fq 'remove_completed_migration_container "$digest"' ||
+grep -Fq -- 'remove_completed_migration_container "$digest"' <<<"$cleanup_body" ||
   fail "migration container cleanup is not completion-ledger gated"
-if printf '%s\n' "$cleanup_body" | grep -Eq 'migration-ledgers|\.ledger|\.outcome'; then
-  fail "normal active-state cleanup removes durable migration authority"
-fi
+reject_match -Eq 'migration-ledgers|\.ledger|\.outcome' \
+  "normal active-state cleanup removes durable migration authority" <<<"$cleanup_body"
 
 for ledger_contract in \
   ledger_version environment owner expected_revision image_digest compose_path_hash operation state \
@@ -1544,7 +1551,7 @@ for anchor_contract in \
   anchor_version environment binding_fingerprint expected_revision image_digest \
   migration_ledger_key migration_ledger_fingerprint terminal_receipt_key \
   active_anchor_valid; do
-  printf '%s\n' "$anchor_body" | grep -Fq "$anchor_contract" ||
+  grep -Fq -- "$anchor_contract" <<<"$anchor_body" ||
     fail "active candidate anchor lacks: $anchor_contract"
 done
 
@@ -1566,9 +1573,8 @@ for retention_contract in \
   grep -Fq "$retention_contract" "$remote_script" ||
     fail "bounded retention contract lacks: $retention_contract"
 done
-if printf '%s\n' "$retention_body" | grep -Eq 'rm[[:space:]]+-r|rm[[:space:]]+-rf'; then
-  fail "bounded retention uses recursive cleanup"
-fi
+reject_match -Eq 'rm[[:space:]]+-r|rm[[:space:]]+-rf' \
+  "bounded retention uses recursive cleanup" <<<"$retention_body"
 for runbook_contract in \
   'COMPOSE_PATH/.clubs-bot-release-state/<stage|prod>' \
   'ровно один Linux-вызов' \
@@ -1618,12 +1624,11 @@ safe_capture_body="$({
   fail "migration safe-log forwarding functions are missing"
 [ "$(grep -Fc 'docker logs ' "$remote_script")" = "1" ] ||
   fail "remote helper must capture migration logs exactly once"
-printf '%s\n' "$safe_capture_body" |
-  grep -Fq 'docker logs "$migration_container_id" >"$migration_log_temporary" 2>&1' ||
+grep -Fq -- 'docker logs "$migration_container_id" >"$migration_log_temporary" 2>&1' <<<"$safe_capture_body" ||
   fail "migration logs are not captured into a restricted temporary file"
-printf '%s\n' "$safe_capture_body" | grep -Fq 'chmod 600 "$migration_log_temporary"' ||
+grep -Fq -- 'chmod 600 "$migration_log_temporary"' <<<"$safe_capture_body" ||
   fail "temporary migration output is not restricted to its remote owner"
-printf '%s\n' "$safe_capture_body" | grep -Fq 'cleanup_migration_log_temporary || return 1' ||
+grep -Fq -- 'cleanup_migration_log_temporary || return 1' <<<"$safe_capture_body" ||
   fail "temporary migration output is not removed after bounded parsing"
 if grep -Fq 'local migration_log_file="$state_dir/migration-container.log"' "$remote_script"; then
   fail "raw migration output is retained in durable release state"
@@ -1644,16 +1649,14 @@ for safe_log_contract in \
   'parse_failed=1' \
   'migration diagnostic protocol rejected non-canonical output' \
   'raw output suppressed'; do
-  printf '%s\n' "$safe_event_body" "$safe_capture_body" | grep -Fq "$safe_log_contract" ||
+  grep -Fq -- "$safe_log_contract" <<<"$safe_event_body"$'\n'"$safe_capture_body" ||
     fail "migration log allowlist lacks: $safe_log_contract"
 done
-if printf '%s\n' "$safe_event_body" | grep -Eq '(echo|printf|cat|tee|sed|grep).*\$line'; then
-  fail "migration log allowlist forwards an untrusted raw line"
-fi
-if printf '%s\n' "$safe_event_body" | grep -Eq '(^|[[:space:]])(cat|tee|sed|grep)([[:space:]]|$)'; then
-  fail "migration log allowlist contains a pass-through command"
-fi
-printf '%s\n' "$safe_capture_body" | grep -Fq 'emit_safe_migration_diagnostics "$migration_log_temporary" "$migration_exit_code"' ||
+reject_match -Eq '(echo|printf|cat|tee|sed|grep).*\$line' \
+  "migration log allowlist forwards an untrusted raw line" <<<"$safe_event_body"
+reject_match -Eq '(^|[[:space:]])(cat|tee|sed|grep)([[:space:]]|$)' \
+  "migration log allowlist contains a pass-through command" <<<"$safe_event_body"
+grep -Fq -- 'emit_safe_migration_diagnostics "$migration_log_temporary" "$migration_exit_code"' <<<"$safe_capture_body" ||
   fail "captured migration output bypasses the exact allowlist parser"
 
 app_service_body="$({
@@ -1663,9 +1666,8 @@ app_service_body="$({
     inside { print }
   ' "$compose_file"
 })"
-if printf '%s\n' "$app_service_body" | grep -Eq '^[[:space:]]+volumes:'; then
-  fail "app service must not bind-mount checkout content into the release image"
-fi
+reject_match -Eq '^[[:space:]]+volumes:' \
+  "app service must not bind-mount checkout content into the release image" <<<"$app_service_body"
 
 for artifact_contract in \
   quiescedMigrationStartScripts \
@@ -1698,9 +1700,8 @@ application_build_body="$(awk '
   /^val quiescedMigrationStartScripts/ { exit }
   inside { print }
 ' "$app_build")"
-if printf '%s\n' "$application_build_body" | grep -Fq 'quiescedMigrationLogConfig'; then
-  fail "normal application launcher inherits migration-only logging"
-fi
+reject_match -Fq 'quiescedMigrationLogConfig' \
+  "normal application launcher inherits migration-only logging" <<<"$application_build_body"
 for docker_contract in \
   ' && test -x /opt/app/bin/app-bot-migrate \' \
   ' && test -x /opt/app/bin/app-bot-migrate-java \' \
@@ -1735,8 +1736,8 @@ migration_process_body="$(awk '
   inside && /^private fun createFlyway\(/ { exit }
   inside { print }
 ' "$migration_main")"
-process_run_line="$(printf '%s\n' "$migration_process_body" | grep -n -m1 'val result = migration' | cut -d: -f1)"
-process_complete_line="$(printf '%s\n' "$migration_process_body" | grep -n -m1 'MigrationSafeEvent.Completed' | cut -d: -f1)"
+process_run_line="$(grep -n -m1 'val result = migration' <<<"$migration_process_body" | cut -d: -f1)"
+process_complete_line="$(grep -n -m1 'MigrationSafeEvent.Completed' <<<"$migration_process_body" | cut -d: -f1)"
 if [ -z "$process_run_line" ] || [ -z "$process_complete_line" ] ||
   [ "$process_run_line" -ge "$process_complete_line" ]; then
   fail "migration completion event can precede migrate, validate or pending checks"
