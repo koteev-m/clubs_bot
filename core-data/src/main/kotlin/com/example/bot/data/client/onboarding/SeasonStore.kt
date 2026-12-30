@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 private const val UPDATE_USER = 3
@@ -171,6 +172,8 @@ internal class SeasonStore(
             }
         val saved = SavedSeason(input, dates)
         val version = revision + 1
+        // H2 and PostgreSQL otherwise round the pause boundary into the next microsecond.
+        val recordedAt = now.truncatedTo(ChronoUnit.MICROS)
         sql.update(
             "INSERT INTO " +
                 "season_passport_commands(club_id,revision,request_id,author_id,operation,recorded_at,command_body) " +
@@ -180,10 +183,10 @@ internal class SeasonStore(
             key,
             author,
             input.action,
-            now,
+            recordedAt,
             seasonJson.encodeToString(saved),
         )
-        changes.add(Change(version, author, now, saved))
+        changes.add(Change(version, author, recordedAt, saved))
     }
 
     fun read(user: Long): SeasonView {

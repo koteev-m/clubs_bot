@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
@@ -94,7 +95,13 @@ open class SeasonPassportRoutesTest : GuestCabinetRoutesFixture() {
             val guest = "/api/guest-cabinet/clubs/$club"
             val staff = "/api/guest-program/staff/clubs/$club"
             val date = source.scalar("SELECT business_date FROM club_operational_nights WHERE id=8802")
-            val time = Instant.now().plusSeconds(15)
+            // Keep the clock just before the next database microsecond across the write and the next request.
+            val time =
+                Instant
+                    .now()
+                    .plusSeconds(15)
+                    .truncatedTo(ChronoUnit.MICROS)
+                    .plusNanos(999)
             withGuestApp(source, fixture, guestTime = time) {
                 ok("$staff/loyalty", SECOND_MANAGER, obj("startsOn" to date))
                 admitGuestBooking(fixture, guest)
@@ -168,9 +175,10 @@ open class SeasonPassportRoutesTest : GuestCabinetRoutesFixture() {
                     ),
                 )
                 assertEquals(award, ok(view, CABINET_GUEST).getValue("awards").jsonArray.single())
-                ok(editor, SECOND_MANAGER, command("pause", 2))
+                assertEquals("true", ok(editor, SECOND_MANAGER, command("pause", 2)).string("paused"))
                 assertEquals("true", ok(view, CABINET_GUEST).string("paused"))
-                ok(editor, RECIPIENT, command("resume", 3))
+                assertEquals("false", ok(editor, RECIPIENT, command("resume", 3)).string("paused"))
+                assertEquals("false", ok(view, CABINET_GUEST).string("paused"))
                 assertEquals("1", source.scalar("SELECT COUNT(*) FROM season_passport_awards"))
                 assertEquals("1", ok("$guest/loyalty", CABINET_GUEST).string("stamps"))
                 assertEquals("1", source.scalar("SELECT COUNT(*) FROM club_visits"))
