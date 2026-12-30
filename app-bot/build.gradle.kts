@@ -152,6 +152,7 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.h2)
+    testImplementation("org.bouncycastle:bcprov-jdk18on:1.85")
     testImplementation(libs.postgres)
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.junit)

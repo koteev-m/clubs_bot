@@ -32,7 +32,9 @@ internal fun OnboardingSession.putManagerProfile(
     club: Long,
 ) {
     if (!targetManagerTuple(client, club)) return
-    val sources = managerSources(client, club).filter { it["role_code"] in managerKinds }
+    val assignments = managerSources(client, club)
+    if (assignments.isNotEmpty() && sql.hasStaffCards() && businessClub(client, club)) json.put("staffCard", true)
+    val sources = assignments.filter { it["role_code"] in managerKinds }
     if (sources.any { managerFeature(it, WORK_ENTRANCE) }) json.put("entranceAssigned", true)
     if (sources.isNotEmpty() && sql.managerProfilesPresent) {
         json.put("managerProfile", true)

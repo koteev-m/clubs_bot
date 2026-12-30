@@ -1,3 +1,6 @@
+import SeasonClaimCard from '../season/SeasonClaimCard';
+import { seasonEvent, seasonStart } from '../season/launch';
+import { SeasonPassport } from '../season/SeasonPassport';
 import { GuestClubNewsSettings } from './GuestClubNewsSettings';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bell, CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, FlaskConical, Home as HomeIcon, MapPin, MessageCircle, Music2, Award, UserRound, Building2, MoreHorizontal, Compass } from 'lucide-react';
@@ -36,9 +39,11 @@ const networkLaunchPattern = new RegExp(`^gn_(${id})$`);
 const clubIdPattern = new RegExp(`^${id}$`);
 const invitationLaunchPattern = new RegExp(`^gc_(${id})_i_([0-9a-f]{32})$`);
 const signupLaunchPattern = new RegExp(`^gc_(${id})_s_([0-9a-f]{32})$`);
-const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|news|music|playlists|visits|loyalty|invitations|q|r|[enqm]/${id}|pl/${id}|(?:b|confirmed|r)/${uuid})$`);
+const routePattern = new RegExp(`^(?:home|calendar|bookings|profile|news|music|playlists|visits|passport|loyalty|invitations|q|r|[enqm]/${id}|pl/${id}|(?:b|confirmed|r)/${uuid})$`);
 
-function guestLaunch(start?: string): { club?: string; route?: string; token?: string; registrationToken?: string; network?: string } {
+function guestLaunch(start?: string): { ticket?: string; club?: string; route?: string; token?: string; registrationToken?: string; network?: string } {
+  const handoff = seasonStart(start);
+  if (handoff) return handoff;
   const network = start?.match(networkLaunchPattern);
   if (network) return { network: network[1] };
   const invitation = start?.match(invitationLaunchPattern);
@@ -72,10 +77,14 @@ export function WorkspaceGuest({ club, credential, epoch, onManage }: {
 export default function GuestCabinet({ start, onOwner, managed = false }: { start?: string; onOwner: () => void; managed?: boolean }) {
   const { initData, refreshEpoch = 0, restoring } = useInitData();
   const credential = useRef('');
+  const firstSubject = useRef('');
   if (initData || (!document.hidden && !restoring)) credential.current = initData;
   if (!credential.current) return <main className="gc-shell"><p role="status">Откройте гостевой кабинет из Telegram.</p></main>;
-  return <GuestAccess key={telegramPresentationSubject(credential.current)}
-    credential={credential.current} enabled={Boolean(initData)} epoch={refreshEpoch} start={start} onOwner={onOwner} managed={managed} />;
+  const subject = telegramPresentationSubject(credential.current);
+  if (!firstSubject.current) firstSubject.current = subject;
+  const allowed = subject === firstSubject.current || !seasonStart(start);
+  return <GuestAccess key={subject}
+    credential={credential.current} enabled={Boolean(initData)} epoch={refreshEpoch} start={allowed ? start : undefined} onOwner={onOwner} managed={managed} />;
 }
 
 function GuestAccess({ credential, enabled, epoch, start, onOwner, onManage, managed }: {
@@ -252,6 +261,7 @@ function GuestAccess({ credential, enabled, epoch, start, onOwner, onManage, man
       <GuestSession key={matchingSnapshot.home.clubId + ':' + matchingSnapshot.home.guestId} credential={credential} request={sessionRequest} home={matchingSnapshot.home}
         enabled={Boolean(ready)} initialRoute={original && allowedLaunch ? launch.route : undefined}
         explicitRoute={managed || (original && Boolean(start))}
+        handoff={original && allowedLaunch ? launch.ticket : undefined}
         invitationToken={original && allowedLaunch ? launch.token : undefined}
         registrationToken={original && allowedLaunch ? launch.registrationToken : undefined} refresh={refresh}
         owner={owner ? onOwner : undefined} onManage={onManage} changeClub={back}
@@ -316,12 +326,13 @@ function initialRoute(value?: string, explicit = false) {
 }
 
 export function GuestSession({
-  credential, request, home, initialRoute: first, invitationToken, registrationToken, refresh, owner, onManage, changeClub, showcase, openCatalogue, openNetwork, onTheme, explicitRoute, enabled = true,
+  credential, request, home, initialRoute: first, invitationToken, handoff, registrationToken, refresh, owner, onManage, changeClub, showcase, openCatalogue, openNetwork, onTheme, explicitRoute, enabled = true,
 }: {
   credential: string;
   request: ReturnType<typeof guestApi>;
   home: Home;
   initialRoute?: string;
+  handoff?: string;
   invitationToken?: string;
   registrationToken?: string;
   refresh: () => Promise<Home | void>;
@@ -340,7 +351,16 @@ export function GuestSession({
   const storageKey = `clubs.guest.${namespace}${home.clubId}.${home.guestId}`;
   const draftKey = storageKey + '.checkout';
   const [draft, setDraft] = useState(() => loadDraft(draftKey));
-  const [route, setRoute] = useState(() => initialRoute(first, explicitRoute));
+  const [route, setRoute] = useState(() => handoff && draft?.hold ? 'n/' + draft.nightId : initialRoute(first, explicitRoute));
+  const [station, setStation] = useState(handoff);
+  const stationScroll = useRef(0);
+  const [overlayPassport, showPassport] = useState(false);
+  const closeAward = useRef<() => void>();
+  const closeStation = useCallback(() => {
+    showPassport(false);
+    setStation(undefined);
+    requestAnimationFrame(() => window.scrollTo(0, stationScroll.current));
+  }, []);
   const [pendingInvitationToken, setPendingInvitationToken] = useState(invitationToken);
   const [theme, setTheme] = useState<Theme>(() => savedTheme(storageKey) === 'auto' ? savedTheme(directoryThemeKey) : savedTheme(storageKey));
   const [floor, setFloor] = useState<Floor>();
@@ -362,6 +382,7 @@ export function GuestSession({
   const selection = useRef(draft?.switched && !draft.hold ? tableSelection(draft, now) : undefined);
   const [changing, setChanging] = useState<string>();
   const reportTrail = useRef<{ route: string; scroll: number }[]>([]);
+  const closePassport = useRef<() => void>();
   const closePhoto = useRef<() => void>();
   const lock = useRef(false);
   const active = useRef(false);
@@ -425,8 +446,27 @@ export function GuestSession({
     window.scrollTo(0, 0);
   }, [onManage]);
 
+  useEffect(() => {
+    if (!enabled || onManage || showcase) return;
+    const open = (event: Event) => {
+      const input = (event as CustomEvent).detail;
+      if(input?.club !== home.clubId || !/^[a-f0-9]{32}$/.test(input?.ticket ?? ''))return;
+      event.preventDefault();
+      if (!station) stationScroll.current = window.scrollY;
+      setStation(input.ticket);
+      showPassport(false);
+      window.scrollTo(0,0);
+    };
+    window.addEventListener(seasonEvent,open);
+    return () => window.removeEventListener(seasonEvent,open);
+  }, [enabled, home.clubId, onManage, showcase, station]);
   const back = useCallback(() => {
-    if (changingTable) setChanging(undefined);
+    if (station) {
+      if(closeAward.current) closeAward.current();
+      else closeStation();
+    }
+    else if (changingTable) setChanging(undefined);
+    else if (closePassport.current) closePassport.current();
     else if (closePhoto.current) closePhoto.current();
     else if (page === 'r') {
       const previous = reportTrail.current.pop();
@@ -444,13 +484,13 @@ export function GuestSession({
         requestAnimationFrame(() => window.scrollTo(0, origin.scroll));
       } else go('calendar');
     }
-    else if (page === 'loyalty' || page === 'visits' || page === 'news') go('profile');
+    else if (page === 'passport' || page === 'loyalty' || page === 'visits' || page === 'news') go('profile');
     else if (page === 'q' && selected) go('q');
     else if (page === 'q' && contact) go(contact.from);
     else if (page === 'home' && changeClub) changeClub();
     else if (page === 'home' && onManage) { if (!lock.current) onManage(); }
     else go('home');
-  }, [changeClub, changingTable, contact, go, page, selected, onManage, hasEvent]);
+  }, [changeClub, changingTable, contact, go, page, selected, onManage, hasEvent, station, closeStation]);
   const openReport = (next: string) => {
     reportTrail.current = page === 'r' ? [...reportTrail.current, { route, scroll: window.scrollY }] :
       [{ route, scroll: window.scrollY }];
@@ -468,7 +508,7 @@ export function GuestSession({
     const hash = () => {
       // Telegram launch parameters belong to App, including a refused or deferred transition.
       const fragment = new URLSearchParams(location.hash.slice(1));
-      if (fragment.has('tgWebAppStartParam') || fragment.has('tgWebAppData')) return;
+      if (fragment.has('tgWebAppStartParam') || fragment.has('tgWebAppData') || fragment.has('season')) return;
       const next = initialRoute(first);
       rejectedTable.current = undefined;
       if (next.startsWith('e/')) setFloor(undefined);
@@ -482,11 +522,11 @@ export function GuestSession({
 
   useEffect(() => {
     if (!enabled) return;
-    if (!onManage && !(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'loyalty', 'visits', 'invitations', 'signup', 'r', 'm', 'playlists', 'pl', 'news'].includes(page)) return;
+    if (!station && !onManage && !(page === 'home' && changeClub) && !['calendar', 'e', 'n', 'b', 'confirmed', 'q', 'passport', 'loyalty', 'visits', 'invitations', 'signup', 'r', 'm', 'playlists', 'pl', 'news'].includes(page)) return;
     webApp.BackButton?.show();
     webApp.BackButton?.onClick(back);
     return () => { webApp.BackButton?.offClick(back); webApp.BackButton?.hide(); };
-  }, [webApp, page, back, changeClub, enabled, onManage]);
+  }, [webApp, page, back, changeClub, enabled, onManage, station]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -769,7 +809,7 @@ export function GuestSession({
   const expiration = expired && <p role="status">Время оформления истекло. Проверьте доступные столы.</p>;
   const pageTitles: Record<string, string> = {
     profile: 'Профиль', news: 'Новости клуба', m: 'Музыкальный релиз', bookings: 'Мои брони', calendar: 'Календарь', music: 'Музыка',
-    invitations: 'Приглашения', signup: 'Запись на вечеринку', visits: 'Мои ночи', loyalty: 'Лояльность и достижения', r: 'Фотоотчёты',
+    invitations: 'Приглашения', signup: 'Запись на вечеринку', visits: 'Мои ночи', passport: 'Паспорт сезона', loyalty: 'Лояльность и достижения', r: 'Фотоотчёты',
   };
   const title = pageTitles[page] ?? (
     page === 'q' ? (selected ? 'Обращение' : 'Вопросы клубу') :
@@ -778,7 +818,13 @@ export function GuestSession({
   const liveHome = enhancedHome && !showcase;
   const hasPriorityCard = activeDraft || upcoming.length > 0;
   const homeClass = `${enhancedHome ? ' gs-home' : ''}${liveHome ? ' gs-live-home' : ''}${liveHome && hasPriorityCard ? ' gs-home-priority' : ''}`;
-  return <main className={`gc-shell${homeClass}`}
+  return <>{station && <main className="gc-shell" lang="ru" data-theme={theme}>
+    {overlayPassport ? <SeasonPassport credential={credential} root={root} club={home.name} request={request} enabled={enabled} back={closeStation}
+      backLabel={isCheckout ? "К оформлению" : "Назад"} visits={() => { closeStation(); go("visits"); }} inner={closeAward} /> :
+      <SeasonClaimCard key={station} club={home.name} ticket={station} root={root} request={request} enabled={enabled}
+        back={closeStation} backLabel={isCheckout ? "К оформлению" : "Назад"} passport={() => {showPassport(true);window.scrollTo(0,0);}}/>}
+  </main>}
+  <div hidden={!!station}><main className={`gc-shell${homeClass}`}
     lang="ru" data-theme={theme} data-keyboard={keyboard}>
     {showcase && <div className="gs-demo-label"><FlaskConical aria-hidden="true" />Демо-витрина · вымышленные данные</div>}
     {owner && <WorkingModeSwitch current="guest" change={owner} />}
@@ -934,7 +980,7 @@ export function GuestSession({
     {(page === 'playlists' || page === 'pl') && <GuestPlaylists key={route} clubId={home.clubId}
       playlistId={page === 'pl' ? selected : undefined} credential={credential} request={request} enabled={enabled}
       open={id => go('pl/' + id)} back={back} />}
-    {page === 'news' && <GuestClubNewsSettings key={home.clubId + "/" + home.guestId} club={home.clubId} name={home.name} zone={home.timezone} request={request} enabled={enabled} back={back} />}
+    {page === 'news' && <GuestClubNewsSettings rewards={home.rewardsAvailable} key={home.clubId + "/" + home.guestId} club={home.clubId} name={home.name} zone={home.timezone} request={request} enabled={enabled} back={back} />}
     {page === 'signup' && registrationToken && <GuestRegistration key={registrationToken} request={request}
       club={home.clubId} credential={credential} token={registrationToken} name={home.guestName ?? ''} enabled={enabled}
       invitations={() => go('invitations')} />}
@@ -942,6 +988,7 @@ export function GuestSession({
       <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />На главную</button></div>
       <GuestInvitations now={now} clubId={home.clubId} credential={credential} token={pendingInvitationToken} enabled={enabled} />
     </>}
+    {page === 'passport' && <SeasonPassport credential={credential} key={root} root={root} club={home.name} request={request} enabled={enabled} back={back} visits={() => go('visits')} inner={closePassport} />}
     {['visits', 'loyalty'].includes(page) && <>
       <div><button className="gc-back" onClick={back}><ChevronLeft aria-hidden="true" />К профилю</button></div>
       {page === 'visits' ? <GuestVisits root={root} request={request} enabled={enabled} /> : home.loyaltyAvailable
@@ -967,6 +1014,7 @@ export function GuestSession({
       <div className="gc-profile-actions">
         {!showcase && <button className="gc-contact-home" onClick={() => go('news')}><Bell aria-hidden="true" />Новости клуба<ChevronRight aria-hidden="true" /></button>}
         <button className="gc-contact-home" onClick={() => go('visits')}><CalendarDays aria-hidden="true" />Мои ночи<ChevronRight aria-hidden="true" /></button>
+        {home.passportAvailable && <button className="gc-contact-home" onClick={() => go('passport')}><Award aria-hidden="true" />Паспорт сезона<ChevronRight aria-hidden="true" /></button>}
         {home.loyaltyAvailable && <button className="gc-contact-home" onClick={() => go('loyalty')}><Award aria-hidden="true" />Лояльность и достижения<ChevronRight aria-hidden="true" /></button>}
         <button className="gc-contact-home" onClick={() => go('q')}><MessageCircle aria-hidden="true" />Мои обращения<ChevronRight aria-hidden="true" /></button>
       </div>
@@ -975,9 +1023,9 @@ export function GuestSession({
       <button aria-current={homeTab ? 'page' : undefined} onClick={() => go('home')}><HomeIcon />Главная</button>
       {home.bookingShortcut !== false && <button aria-current={['bookings', 'b', 'confirmed'].includes(page) ? 'page' : undefined} onClick={() => go('bookings')}><CalendarDays />Мои брони</button>}
       <button aria-current={['music', 'm', 'playlists', 'pl'].includes(page) ? 'page' : undefined} onClick={() => go('music')}><Music2 />Музыка</button>
-      <button aria-current={['profile', 'visits', 'loyalty', 'news'].includes(page) ? 'page' : undefined} onClick={() => go('profile')}><UserRound />Профиль</button>
+      <button aria-current={['profile', 'passport', 'visits', 'loyalty', 'news'].includes(page) ? 'page' : undefined} onClick={() => go('profile')}><UserRound />Профиль</button>
     </nav>
-  </main>;
+  </main></div></>;
 }
 
 function savedTheme(key: string): Theme {

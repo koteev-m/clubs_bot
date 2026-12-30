@@ -8,8 +8,10 @@ import com.example.bot.data.client.onboarding.OnboardingFailure
 import com.example.bot.data.client.onboarding.OnboardingMutation
 import com.example.bot.data.client.onboarding.OnboardingRead
 import com.example.bot.data.client.onboarding.SHOWCASE_SOURCE_BYTES
+import com.example.bot.data.client.onboarding.StaffCardRepository
 import com.example.bot.data.client.onboarding.StaffTaskPhotoUpload
 import com.example.bot.http.ErrorCodes
+import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.http.respondError
 import com.example.bot.plugins.TrustedBotConnection
 import com.example.bot.plugins.verifiedClientIdentity
@@ -60,11 +62,30 @@ internal fun Application.registerClientOnboardingRoutes(
             clientInvitationEndpoints(api)
             clientApplicationEndpoints(api)
             staffTaskEndpoints(repository)
+            if (repository is StaffCardRepository) staffCardEndpoint(repository)
         }
         route("/api/platform/onboarding") {
             withPlatformOnboardingAuth(connection, configuredOwnerId)
             platformInvitationEndpoints(api)
             platformApplicationEndpoints(api)
+        }
+    }
+}
+
+private const val STAFF_CARD_LIMIT = 2_800_000L
+
+private fun Route.staffCardEndpoint(repository: StaffCardRepository) {
+    route("/clubs/{id}/staff-card") {
+        install(RequestSizeLimit) { maxRequestSize = STAFF_CARD_LIMIT }
+        post {
+            call.ensureMiniAppNoStoreHeaders()
+            call.safeOnboarding {
+                repository.staffCard(
+                    call.onboardingActor(),
+                    call.positiveId("id"),
+                    call.onboardingBody(STAFF_CARD_LIMIT),
+                )
+            }
         }
     }
 }

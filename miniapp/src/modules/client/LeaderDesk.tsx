@@ -122,6 +122,7 @@ type Props = {
   calendar?: Action;
   bot?: Action;
   notices?: Action;
+  guestProgram?: Action;
   access?: Action;
   corrections?: Action;
   tasks?: (view: TaskView, id?: string) => void;
@@ -460,6 +461,9 @@ function Settings({ p }: { p: Props }) {
         )}
         {p.bot && (
           <Row icon={Bot} title="Отдельный бот клуба" onClick={p.bot} />
+        )}
+        {p.guestProgram && (
+          <Row icon={UsersRound} title="Гостевая программа" hint="Паспорт сезона" onClick={p.guestProgram} />
         )}
         {p.notices && (
           <Row icon={Bell} title="Рабочие уведомления" onClick={p.notices} />

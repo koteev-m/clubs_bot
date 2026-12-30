@@ -12,6 +12,7 @@ export function withoutLaunchCredentials(value: string): string {
     const clean = { ...parsed } as Record<string, unknown>;
     delete clean.tgWebAppData;
     delete clean.tgWebAppStartParam;
+    delete clean.season;
     return JSON.stringify(clean);
   } catch {
     return '{}';

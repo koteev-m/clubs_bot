@@ -362,7 +362,10 @@ internal class ClubBotTelegram(
         val valid =
             when (r.phase) {
                 "CHECK" -> r.telegram == user && text == "/start ${r.challenge}"
-                "PUBLIC" -> text == "/start" || text == "/start ${r.publicStart()}"
+                "PUBLIC" ->
+                    text == "/start" ||
+                        text == "/start ${r.publicStart()}" ||
+                        (text.startsWith("/start ") && r.passportStart(text.removePrefix("/start ")) != null)
                 else -> false
             }
         if (!sender || !direct || number < 0) return null
@@ -388,15 +391,21 @@ internal class ClubBotTelegram(
                 r.visitKey
             }
         val accepted = store.acceptStart(r, user, command.number, command.payload, command.sentAt, visit)
-        return if (accepted) welcome(r, user, visit) else ignored
+        return if (accepted) welcome(r, user, visit, r.passportStart(command.payload)) else ignored
     }
 
     private fun welcome(
         r: ClubBotRecord,
         user: Long,
         visit: String,
+        launch: String?,
     ): JsonObject {
-        val url = if (visit.isEmpty()) page(r) else page(r) + "#visit=$visit"
+        val fields =
+            listOfNotNull(
+                visit.takeIf { it.isNotEmpty() }?.let { "visit=$it" },
+                launch?.let { "season=$it" },
+            )
+        val url = if (fields.isEmpty()) page(r) else page(r) + "#" + fields.joinToString("&")
         val button =
             buildJsonObject {
                 put("text", r.desired["OPEN_BUTTON"])

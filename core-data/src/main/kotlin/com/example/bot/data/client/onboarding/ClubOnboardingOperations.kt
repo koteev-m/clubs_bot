@@ -166,6 +166,10 @@ internal class ClubOnboardingOperations(
             put("permissions", strings(permissions))
             val guestProgram = session.guestProgramCapabilities(clientId, clubId)
             if (guestProgram.isNotEmpty()) put("guestProgramPermissions", strings(guestProgram.sorted()))
+            if (session.sql.rewardsPresent) {
+                val rewards = session.rewardAccess(clientId, clubId).permissions
+                if (rewards.isNotEmpty()) put("rewardPermissions", strings(rewards.sorted()))
+            }
             role?.let { put("businessRole", it) }
             val assignedRoles = session.managerRoleCodes(clientId, clubId)
             if ("PROMOTER" in assignedRoles) put("promoterAssigned", true)

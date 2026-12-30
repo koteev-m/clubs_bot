@@ -1,0 +1,257 @@
+.client-cabinet .sc-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  background: var(--nc-tint);
+  color: var(--po-accent);
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: 720;
+  opacity: 1;
+  overflow: hidden;
+}
+.sc-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.client-cabinet .sc-large {
+  height: 68px;
+  width: 68px;
+  font-size: 22px;
+}
+.client-cabinet .sc-own .sc-large {
+  width: 84px;
+  height: 84px;
+}
+.client-cabinet .ob-team-row.sc-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 11px;
+  padding-inline: 4px;
+  align-items: center;
+}
+.sc-row .sc-avatar {
+  grid-row: 1 / 3;
+}
+.sc-row strong,
+.sc-row > span:not(.sc-avatar) {
+  grid-column: 2;
+  line-height: 1.26;
+}
+.sc-row strong small {
+  font-weight: 480;
+  color: var(--po-muted);
+  font-size: 0.82rem;
+}
+.sc-person {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-block: 5px 10px;
+  overflow-wrap: anywhere;
+}
+.sc-person > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.sc-person strong {
+  font-weight: 730;
+  font-size: 1.12rem;
+  line-height: 1.24;
+}
+.sc-person > div span,
+.sc-roles p span {
+  color: var(--po-muted);
+  line-height: 1.32;
+}
+.client-cabinet .sc-mine,
+.client-cabinet .sc-pick {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  align-content: start;
+}
+.sc-mine {
+  padding: 2px 0 28px;
+}
+.sc-mine :is(h2, p) {
+  margin: 0;
+}
+.sc-mine h2 {
+  font-size: 1.1rem;
+  line-height: 1.26;
+}
+.sc-mine .sc-roles {
+  margin-top: 10px;
+}
+.sc-roles p {
+  border-bottom: 1px solid var(--po-line);
+  padding: 12px 0;
+  display: grid;
+  gap: 4px;
+}
+.sc-explain {
+  display: grid;
+  grid-template-columns: 18px auto;
+  gap: 10px;
+  line-height: 1.42;
+}
+.sc-explain svg {
+  color: var(--po-accent);
+  margin-top: 1px;
+}
+.sc-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sc-buttons input[hidden] {
+  display: none;
+}
+.client-cabinet .sc-action,
+.client-cabinet .sc-delete {
+  display: flex;
+  min-height: 44px;
+  border-radius: 12px;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 12px;
+  color: var(--po-accent);
+  font-weight: 630;
+}
+.sc-buttons .sc-action {
+  width: auto;
+  flex: 1 0 auto;
+}
+.client-cabinet .sc-delete {
+  color: var(--nc-danger);
+}
+.sc-hint {
+  color: var(--po-muted);
+  font-size: 0.83rem;
+}
+.sc-message {
+  background: var(--nc-tint);
+  border-radius: 14px;
+  padding: 12px;
+}
+.sc-pick .sc-crop {
+  width: min(100%, 29vh, 270px);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 15px;
+  margin: auto;
+}
+.sc-crop canvas {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--nc-tint);
+}
+.sc-pick label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 38px;
+}
+/* Native WebKit's dark range track can disappear against the panel. */
+.sc-pick input[type='range'] {
+  appearance: none;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  flex: 1;
+  min-height: 44px;
+  accent-color: var(--po-accent);
+}
+.sc-pick input[type='range']:focus-visible {
+  outline: 2px solid var(--po-accent);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+.sc-pick input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--nc-text) 62%, var(--po-bg));
+}
+.sc-pick input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  border: 2px solid var(--po-bg);
+  background: var(--po-accent);
+  width: 23px;
+  height: 23px;
+  margin-top: -8.5px;
+  border-radius: 50%;
+}
+.employee-identity:has(.sc-access) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: center;
+}
+.employee-identity:has(.sc-access) > :is(h1, p) {
+  grid-column: 1;
+}
+.employee-identity .sc-access {
+  display: inline-flex;
+  gap: 6px;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-items: center;
+  color: var(--po-accent);
+  min-height: 44px;
+  font-size: 0.86rem;
+  font-weight: 620;
+  padding: 3px;
+}
+@media (max-width: 345px) {
+  .employee-identity .sc-access {
+    font-size: 0.8rem;
+  }
+  .employee-identity .sc-access svg {
+    display: none;
+  }
+  .client-cabinet .sc-own .sc-large {
+    height: 64px;
+    width: 64px;
+  }
+  .sc-mine > .sc-person {
+    gap: 10px;
+  }
+}
+
+.client-cabinet .po-container:has(.sc-mine) .po-header,
+.client-cabinet .po-main:has(.sc-mine) .po-eyebrow {
+  display: none;
+}
+.client-cabinet .po-main:has(.sc-mine) {
+  gap: 12px;
+}
+.client-cabinet .sc-person,
+.client-cabinet .sc-person span {
+  overflow-wrap: anywhere;
+}
+.sc-pick :is(button, input) {
+  scroll-margin-block: 24px;
+}
+.client-cabinet .sc-mine:has(.sc-crop) {
+  padding-bottom: 24px;
+}
+@media (max-height: 700px) {
+  .client-cabinet .sc-mine,
+  .client-cabinet .sc-pick {
+    gap: 9px;
+  }
+  .sc-pick .sc-crop {
+    width: min(100%, 25vh);
+  }
+}

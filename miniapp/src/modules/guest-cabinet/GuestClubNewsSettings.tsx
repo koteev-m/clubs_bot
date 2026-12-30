@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Camera, ChevronLeft, Music2 } from 'lucide-react';
 import axios from 'axios';
 import { useNoticeLeaveGuard } from '../../shared/noticeNavigation';
+import { RewardPreferences } from '../season/rewards/RewardGuest';
 import { guestApi } from './guest-api';
 import { clubNewsTopics, type NewsTopic } from '../../shared/clubNews';
 import './GuestClubNewsSettings.css';
@@ -18,7 +19,8 @@ const minutes = (value: string) => {
 
 const topicIcons = { EVENTS: CalendarDays, PHOTOS: Camera, MUSIC: Music2 };
 
-export function GuestClubNewsSettings({ club, name, zone, request, enabled, back }: {
+export function GuestClubNewsSettings({ club, name, zone, request, enabled, back, rewards }: {
+  rewards?: boolean;
   club: string; name: string; zone: string; request: ReturnType<typeof guestApi>; enabled: boolean; back: () => void;
 }) {
   const [saved, setSaved] = useState<Preference>();
@@ -143,5 +145,6 @@ export function GuestClubNewsSettings({ club, name, zone, request, enabled, back
       {saved.topics.length > 0 && <button type="button" className="gc-secondary" disabled={locked}
         onClick={() => void save([])}>Отключить все новости клуба</button>}
     </form>}
+    {enabled && rewards && <RewardPreferences request={request} club={club} />}
   </section>;
 }

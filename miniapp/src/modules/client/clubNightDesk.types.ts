@@ -82,6 +82,7 @@ export type Booking = {
   tableId: string | null;
   guestName?: string | null;
   username?: string | null;
+  guestAccountLinked?: boolean;
   phone?: string | null;
   guests: number | null;
   arrivalBy?: string | null;

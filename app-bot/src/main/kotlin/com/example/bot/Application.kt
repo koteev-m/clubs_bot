@@ -23,6 +23,8 @@ import com.example.bot.data.client.JdbcClientContextRepository
 import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
+import com.example.bot.data.client.onboarding.SeasonDevices
+import com.example.bot.data.client.onboarding.SeasonPortal
 import com.example.bot.data.client.onboarding.ShowcaseRepository
 import com.example.bot.data.club.GuestListCsvParser
 import com.example.bot.data.club.GuestListDbRepository
@@ -143,6 +145,7 @@ import com.example.bot.routes.promoterInvitesRoutes
 import com.example.bot.routes.promoterQuotasAdminRoutes
 import com.example.bot.routes.promoterRatingRoutes
 import com.example.bot.routes.readinessRoute
+import com.example.bot.routes.seasonPortalRoutes
 import com.example.bot.routes.securedBookingRoutes
 import com.example.bot.routes.showcaseRoutes
 import com.example.bot.routes.supportRoutes
@@ -347,6 +350,31 @@ fun Application.module() {
             System.getenv("APP_ENV"),
             System.getenv("APP_PROFILE"),
         )
+    val tags =
+        SeasonDevices.configured(
+            System.getenv("SEASON_STATION_ORIGIN"),
+            config.bot.username.takeIf { System.getenv("SEASON_MAIN_APP_ENABLED") == "true" },
+            System.getenv("SEASON_TAG_VAULT"),
+            if (System.getenv("CLB_BOTS_MODE") == "self-service") {
+                com.example.bot.telegram.managed
+                    .publicBotTarget(
+                        System.getenv("CLB_BOTS_PUBLIC_TARGET"),
+                        System.getenv("APP_ENV").orEmpty(),
+                    ).filterTo(mutableSetOf()) { target ->
+                        target.manager == System.getenv("CLB_BOTS_MANAGER_ID")?.toLongOrNull() &&
+                            target.club in
+                            System
+                                .getenv("CLB_BOTS_CLUBS")
+                                .orEmpty()
+                                .split(',')
+                                .mapNotNull { it.trim().toLongOrNull() }
+                    }
+            } else {
+                emptySet()
+            },
+            guestPublication,
+        )
+    seasonPortalRoutes(SeasonPortal(checkNotNull(DataSourceHolder.dataSource), tags, guestPublication, appClock))
     val guestCabinet =
         com.example.bot.data.client.onboarding.GuestCabinetRepository(
             checkNotNull(DataSourceHolder.dataSource),
@@ -354,6 +382,7 @@ fun Application.module() {
             appClock,
             privacyConfig.phoneCipher,
             publication = guestPublication,
+            devices = tags,
         )
     val telegramGuestFallbackHandler =
         TelegramGuestFallbackHandler(
@@ -466,7 +495,7 @@ fun Application.module() {
         config.bot.token,
         personalNoticeSendBudget,
     )
-    val guestAuthority = GuestProgramAuthority(checkNotNull(DataSourceHolder.dataSource), appClock)
+    val guestAuthority = GuestProgramAuthority(checkNotNull(DataSourceHolder.dataSource), appClock, devices = tags)
     guestCabinetRoutes(guestCabinet) { config.bot.token }
     guestProgramRoutes(guestAuthority) { config.bot.token }
     val guestInvitationGateway by inject<com.example.bot.support.SupportReplyTelegramGateway>()

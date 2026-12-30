@@ -62,6 +62,11 @@ private fun Application.installPlatformBookingRoutes(source: DataSource) {
 
 internal class ClubBotHttpFixture(
     val clock: Clock = Clock.systemUTC(),
+    private val sharing: com.example.bot.data.client.onboarding.SeasonSharing? = null,
+    private val community: com.example.bot.data.client.onboarding.SeasonCommunity? = null,
+    private val devices: com.example.bot.data.client.onboarding.SeasonDevices =
+        com.example.bot.data.client.onboarding
+            .SeasonDevices(),
 ) : AutoCloseable {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val signer = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
@@ -180,6 +185,9 @@ internal class ClubBotHttpFixture(
                 null,
                 clock,
                 PhoneCipher("disposable managed browser fixture"),
+                sharing = sharing,
+                devices = devices,
+                community = community,
                 publication = publication,
             )
         val db =

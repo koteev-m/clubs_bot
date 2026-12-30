@@ -3,7 +3,6 @@ package com.example.bot.routes
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.ApplicationTestBuilder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -136,39 +135,6 @@ open class GuestVisitProgramRoutesTest : GuestCabinetRoutesFixture() {
                 )
             }
         }
-
-    private suspend fun ApplicationTestBuilder.admitGuestBooking(
-        fixture: Fixture,
-        guest: String,
-    ): String {
-        val hold =
-            ok(
-                "$guest/holds",
-                CABINET_GUEST,
-                obj("nightId" to "8802", "tableId" to fixture.table),
-                key = UUID.randomUUID().toString(),
-            )
-        val booked =
-            ok(
-                "$guest/bookings",
-                CABINET_GUEST,
-                confirmation(fixture, hold, 3),
-                key = UUID.randomUUID().toString(),
-            )
-        val desk = "$C/clubs/${fixture.club}/operations"
-        val record = ok(desk, THIRD_MANAGER)["bookings"]!!.jsonArray.single().jsonObject
-        val mark =
-            obj(
-                "action" to "mark_arrived",
-                "nightId" to "8802",
-                "tableId" to fixture.table,
-                "bookingId" to booked.string("id"),
-                "expectedUpdatedAt" to record.string("updatedAt"),
-            )
-        ok(desk, THIRD_MANAGER, mark)
-        ok(desk, THIRD_MANAGER, mark)
-        return booked.string("id")
-    }
 
     private fun seedNonAdmission(
         source: DataSource,

@@ -8,6 +8,8 @@ import com.example.bot.data.client.onboarding.GuestInvitationRepository
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
 import com.example.bot.data.client.onboarding.GuestPublication
 import com.example.bot.data.client.onboarding.JdbcClientOnboardingRepository
+import com.example.bot.data.client.onboarding.SeasonDevices
+import com.example.bot.data.client.onboarding.SeasonPortal
 import com.example.bot.data.client.onboarding.ShowcaseRepository
 import com.example.bot.data.music.GuestMusicRepository
 import com.example.bot.data.music.MusicAssetRepositoryImpl
@@ -40,12 +42,46 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.UUID
 import javax.sql.DataSource
 
 internal const val CABINET_GUEST = 998107L
 internal const val CLUB_DESCRIPTION = "Two halls with live sets"
 
 open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
+    protected suspend fun ApplicationTestBuilder.admitGuestBooking(
+        fixture: Fixture,
+        guest: String,
+    ): String {
+        val hold =
+            ok(
+                "$guest/holds",
+                CABINET_GUEST,
+                obj("nightId" to "8802", "tableId" to fixture.table),
+                key = UUID.randomUUID().toString(),
+            )
+        val booked =
+            ok(
+                "$guest/bookings",
+                CABINET_GUEST,
+                confirmation(fixture, hold, 3),
+                key = UUID.randomUUID().toString(),
+            )
+        val desk = "$C/clubs/${fixture.club}/operations"
+        val record = ok(desk, THIRD_MANAGER)["bookings"]!!.jsonArray.single().jsonObject
+        val mark =
+            obj(
+                "action" to "mark_arrived",
+                "nightId" to "8802",
+                "tableId" to fixture.table,
+                "bookingId" to booked.string("id"),
+                "expectedUpdatedAt" to record.string("updatedAt"),
+            )
+        ok(desk, THIRD_MANAGER, mark)
+        ok(desk, THIRD_MANAGER, mark)
+        return booked.string("id")
+    }
+
     protected fun confirmation(
         fixture: Fixture,
         hold: JsonObject,
@@ -162,12 +198,15 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
         showcase: Boolean = false,
         deskClock: Clock = Clock.systemUTC(),
         musicClock: Clock? = null,
+        deviceClock: Clock? = null,
+        devices: SeasonDevices = SeasonDevices(),
+        community: com.example.bot.data.client.onboarding.SeasonCommunity? = null,
         installExtra: ApplicationTestBuilder.() -> Unit = {},
         block: suspend ApplicationTestBuilder.() -> Unit,
     ) = testApplication {
         installExtra()
         application {
-            val clock = Clock.fixed(guestTime, ZoneOffset.UTC)
+            val clock = deviceClock ?: Clock.fixed(guestTime, ZoneOffset.UTC)
             install(ContentNegotiation) { json() }
             installJsonErrorPages()
             installPrivateClubContainment(JdbcLegacyClubAccess(source)) { null }
@@ -180,9 +219,12 @@ open class GuestCabinetRoutesFixture : ClientManagerRoutesFixture() {
                     clock,
                     cipher,
                     publication = publication,
+                    devices = devices,
+                    community = community,
                 )
+            if (deviceClock != null) seasonPortalRoutes(SeasonPortal(source, devices, publication, clock))
             guestCabinetRoutes(cabinet) { TEST_BOT_TOKEN }
-            val authority = GuestProgramAuthority(source, musicClock ?: clock)
+            val authority = GuestProgramAuthority(source, musicClock ?: clock, devices = devices, community = community)
             guestProgramRoutes(authority) { TEST_BOT_TOKEN }
             val db = Database.connect(source)
             guestInvitationRoutes(

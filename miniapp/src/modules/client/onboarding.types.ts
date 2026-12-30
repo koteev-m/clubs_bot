@@ -45,6 +45,7 @@ export interface Club {
   permissions?: string[];
 }
 export interface ClubProfile {
+  staffCard?: boolean;
   managerProfile?: boolean;
   canViewSupport?: boolean;
   positionTitle?: string;
@@ -58,6 +59,7 @@ export interface ClubProfile {
   promoDesk?: boolean;
   entranceAssigned?: boolean;
   guestProgramPermissions?: string[];
+  rewardPermissions?: string[];
   guestPublished?: boolean;
   guestLink?: string;
   region?: string;

@@ -393,6 +393,7 @@ internal class ClubNightDeskView(
             put("hallName", row["hall_name"])
             put("guestName", row["guest_name"])
             put("username", row["username"])
+            if (WRITE_DESK_BOOKING in allowed) put("guestAccountLinked", row["guest_user_id"] != null)
             put(
                 "phone",
                 row["phone_e164"] ?: row["encrypted_phone"]?.let { encrypted ->

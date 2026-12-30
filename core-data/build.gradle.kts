@@ -96,6 +96,7 @@ tasks.withType<FlywayTask>().configureEach {
 dependencies {
     // Доменные
     implementation(projects.coreDomain)
+    implementation("org.bouncycastle:bcprov-jdk18on:1.85")
 
     // Exposed + JDBC pool
     implementation(libs.exposed.core)

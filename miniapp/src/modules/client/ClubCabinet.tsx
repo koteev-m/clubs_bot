@@ -5,6 +5,9 @@ import { type Desk, promoPath } from './promo';
 import { Network, Store, Megaphone } from 'lucide-react';
 import { PromoterCabinet, PROMOTER_BOOKING_PERMISSION } from './PromoterCabinet';
 import { EntranceCabinet } from './EntranceCabinet';
+import { RewardOffice } from '../season/rewards/RewardOffice';
+import { StoppedCounter } from '../season/rewards/RewardCounter';
+import type { RewardDeskState } from '../season/rewards/model';
 import { ClubGuestProgramStaff } from './ClubGuestProgramStaff';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRemote } from './onboarding.hooks';
@@ -38,6 +41,7 @@ import './club-management.css';
 import { ClubMusicWorkspace } from './ClubMusicWorkspace';
 import { ClubNewsComposer } from './ClubNewsComposer';
 import { ChannelPosts, channelPath } from './ChannelPosts';
+import { MyStaffCard } from './MyStaffCard';
 import './cabinet.css';
 
 const WorkspaceGuest = lazy(() => import('../guest-cabinet/GuestCabinet').then(({ WorkspaceGuest }) => ({ default: WorkspaceGuest })));
@@ -227,6 +231,9 @@ function HallOverview({
     </section>
   );
 }
+
+const mayEditSeason = (profile?: ClubProfile) => profile?.businessRole === 'BUSINESS_OWNER' ||
+  profile?.guestProgramPermissions?.includes('loyalty.manage') === true;
 
 function hasLimitedFloorSettings(profile: ClubProfile) {
   return (profile.businessRole === 'FLOOR_MANAGER' || profile.managerProfile === true) &&
@@ -427,7 +434,22 @@ function Cabinet({
   const [promoterOpen, setPromoterOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [entranceOpen, setEntranceOpen] = useState(false);
+  const guestSectionBack = useRef<() => boolean>();
   const [guestProgramOpen, setGuestProgramOpen] = useState(false);
+  const [giving, openGifts] = useState<RewardDeskState>();
+  const giftBack = useRef<() => boolean>();
+  // The profile, season editor and desk can report revoked access in any order.
+  // Remember only that an issue screen is open, never the guest or the grant.
+  const issueInSeason = useRef(false);
+  const reportSeasonDesk = useCallback((state: RewardDeskState) => {
+    if (state === 'stopped' && issueInSeason.current) {
+      setGuestProgramOpen(false);
+      openGifts('stopped');
+    }
+    issueInSeason.current = state === 'issuing';
+  }, []);
+  const [ownCard,setOwnCard] = useState(false);
+  const ownBack = useRef<() => boolean>();
   const financeMemory = useRef<FinanceMemory>();
   const financeBack = useRef<() => boolean>();
   const [financeShiftOpen, setFinanceShiftOpen] = useState(false);
@@ -464,6 +486,7 @@ function Cabinet({
         client.current = received.clientId;
         if (received.businessRole !== 'CLUB_MANAGER' || received.guestPublished !== true ||
             !received.permissions.includes('client.club.operations.read')) setAsGuest(false);
+        if (!mayEditSeason(received) || !received.rewardPermissions?.includes('issue')) reportSeasonDesk('stopped');
         setProfile(received);
       },
     },
@@ -540,7 +563,8 @@ function Cabinet({
       ...(programPermissions.includes('music.publish') ? ['MUSIC' as const] : []),
     ] : [];
   const canSendNews = newsTopics.length > 0;
-  const hasGuestProgram = canManageReleases || programPermissions.some(code =>
+  const canEditSeason = mayEditSeason(profile);
+  const hasGuestProgram = canEditSeason || canManageReleases || programPermissions.some(code =>
     code.startsWith('invitations.') || code === 'visits.correct' || code === 'loyalty.manage');
   const businessOwner = businessRole === 'BUSINESS_OWNER';
   const canCheckPilot = businessOwner || clubManager || businessRole === 'FLOOR_MANAGER';
@@ -664,6 +688,45 @@ function Cabinet({
   }, [profile, staffHome, canConfigureNotices, entranceEntry, managesFinanceShift, photoReportsAccess, canSendNews,
     channels.loading, channels.data?.allowed,staffTasksOpen,noticeSettingsOpen,supportOpen,entranceOpen,
     financeShiftOpen,photoReportsOpen,newsOpen,channelOpen,promoPage]);
+  const openCard = profile?.staffCard ? () => {if (canLeave()) setOwnCard(true);} : undefined;
+  const canGive = profile?.rewardPermissions?.includes('issue');
+  const canWorkWithGifts = canGive || profile?.rewardPermissions?.includes('review') ||
+    (!canEditSeason && profile?.rewardPermissions?.some(code => ['report','stock'].includes(code)));
+  const openRewards = () => { if (canLeave()) openGifts('menu'); };
+  const stopped = giving === 'stopped' || (giving === 'issuing' && !canGive);
+  const giftLabel = canGive ? 'Выдача наград' : 'Награды клуба';
+  const personal = [
+    ...(openCard ? [{label:'Моя карточка',run:openCard}] : []),
+    ...(canWorkWithGifts ? [{label:giftLabel,run:openRewards}] : []),
+  ];
+  useLayoutEffect(() => {
+    if (!profile || asGuest || (!canWorkWithGifts && !stopped)) openGifts(undefined);
+    else if (stopped) openGifts('stopped');
+  }, [profile, canWorkWithGifts, stopped, asGuest]);
+  useLayoutEffect(() => { if (!profile?.staffCard || asGuest) setOwnCard(false); }, [profile?.staffCard,asGuest]);
+  if (profile && (canWorkWithGifts || stopped) && giving && !asGuest) {
+    const leave = () => { if (canLeave()) { openGifts(undefined); revalidateProfile(); } };
+    if (stopped) {
+      return <Shell compact title="Рабочий кабинет" back={leave}>
+        <div className="gc-shell gc-staff-program"><StoppedCounter leave={leave} /></div>
+      </Shell>;
+    }
+    return <Shell compact title={giftLabel} subtitle={profile.name} backDisabled={pending}
+      back={() => { if (!giftBack.current?.()) leave(); }}>
+      <div className="gc-shell gc-staff-program">
+        <RewardOffice key={id} clubId={id} club={profile.name} credential={credential} close={leave} desk
+          tracking={{inner:giftBack,canLeave, reportDirty:trackDirty,reportPending:trackPending,reportDesk:openGifts}}/>
+      </div>
+    </Shell>;
+  }
+  if (profile?.staffCard && ownCard && !asGuest) {
+    return <Shell title="Моя карточка" subtitle={profile.name} backDisabled={pending}
+      back={() => { if (!ownBack.current?.() && canLeave()) { setOwnCard(false); revalidateProfile(); } }}>
+      <MyStaffCard credential={credential} club={id} back={ownBack} reportPending={trackPending}/>
+    </Shell>;
+  }
+  const cardEntry = <>{openCard && <button className="ob-button" type="button" disabled={pending} onClick={openCard}>Моя карточка</button>}
+    {canWorkWithGifts && <button className="ob-button" type="button" disabled={pending} onClick={openRewards}>{giftLabel}</button>}</>;
   if (profile && noticeSettingsOpen && canConfigureNotices) {
     return <Shell title="Рабочие уведомления" subtitle={profile.name} backDisabled={pending}
       back={() => { if (canLeave()) setNoticeSettingsOpen(false); }}>
@@ -715,7 +778,7 @@ function Cabinet({
       backLabel={directEntrance || entranceOpen ? 'Назад к клубу' : 'Другие кабинеты'}
       reportPending={trackPending}
       otherWorkspaces={!staffHome && <>
-        {taskEntry}{noticeEntry}
+        {taskEntry}{noticeEntry}{cardEntry}
         {!entranceOpen && promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
         {!entranceOpen && managesFinanceShift && <button className="ob-button" type="button" onClick={openFinanceShift}>Финансовая смена</button>}
       </>} />;
@@ -742,7 +805,7 @@ function Cabinet({
       <RemoteState {...remote} />
       <FinanceShiftWorkspace key={id} credential={credential} clubId={id} clubName={profile.name}
         profileUnverified={remote.loading || remote.stale || remote.revalidating || Boolean(remote.error)}
-        remember={financeMemory} reportBack={financeBack} links={!staffHome && <>{taskEntry}{noticeEntry}
+        remember={financeMemory} reportBack={financeBack} links={!staffHome && <>{taskEntry}{noticeEntry}{cardEntry}
       {promoterEntry && <button className="ob-button" type="button" onClick={openPromoter}>Кабинет промоутера</button>}
       {entranceEntry && !entranceOpen &&
         <button className="ob-button" type="button" onClick={openEntrance}>Кабинет входа</button>}</>}
@@ -753,9 +816,10 @@ function Cabinet({
   }
   if (profile && guestProgramOpen && hasGuestProgram) {
     return <Shell title="Гостевая программа" subtitle={profile.name} backDisabled={pending}
-      back={() => { if (canLeave()) setGuestProgramOpen(false); }}>
-      <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions}
-        music={{ canLeave, pending, reportDirty: trackDirty, reportPending: trackPending }} />
+      back={() => { if (!guestSectionBack.current?.() && canLeave()) setGuestProgramOpen(false); }}>
+      <ClubGuestProgramStaff clubId={id} credential={credential} permissions={programPermissions} club={profile.name} season={canEditSeason}
+        music={{ canLeave, pending, inner:guestSectionBack, reportDirty: trackDirty, reportPending: trackPending,
+          reportDesk: reportSeasonDesk }} />
     </Shell>;
   }
   if (staffHome || mode === 'settings' || mode === 'management' || mode === 'table-conditions') {
@@ -784,14 +848,14 @@ function Cabinet({
       <GuestLink key={guestLink} link={guestLink} busy={pending} />
     </Shell>;
     const local = {
-      promo: () => openPromo(),
+      rewards: openRewards, promo: () => openPromo(),
       tasks: () => setStaffTasksOpen(true), notices: openNoticeSettings, channels: openChannels,
       bot: openBot, entrance: openEntrance, shift: openFinanceShift, support: () => setSupportOpen(true),
       photos: () => setPhotoReportsOpen(true), news: () => setNewsOpen(true),
     };
     return <Shell compact minimal title={profile.name} back={leaveHome} backDisabled={pending}>
       <RemoteState {...remote} />
-      <EmployeeWorkspace profile={profile} groups={groups} position={employeePosition} accessChanged={accessChanged}
+      <EmployeeWorkspace openCard={openCard} profile={profile} groups={groups} position={employeePosition} accessChanged={accessChanged}
         feature={profile.promoDesk && (promoSync.data?.focus && !promoSync.error ?
           <PromoTeaser compact={profile.businessRole !== 'PROMOTER'} data={promoSync.data} id={promoNight} select={setPromoNight} enter={openPromo} /> :
           <button className="ob-button" disabled={promoSync.loading} onClick={()=>openPromo()}>Приглашения и списки</button>)} back={leaveHome} logout={logout}
@@ -811,6 +875,7 @@ function Cabinet({
   if (leader && !workMode && !initialBooking && !initialTable) {
     return <LeaderDesk credential={credential} profile={profile} memory={leaderMemory}
       back={leaderBack??leaveHome} home={leaveHome} openClub={openClub} openOrg={openOrg} exit={logout}
+      guestProgram={canEditSeason ? () => setGuestProgramOpen(true) : undefined}
       settings={()=>safeOpen('settings')} ready={()=>safeOpen('readiness')}
       edit={businessOwner && profile.availableActions?.some(action=>['update_text','update'].includes(action))?callbacks.openProfile:undefined}
       calendar={callbacks.openCalendar}
@@ -822,18 +887,20 @@ function Cabinet({
       team={permits('team.manage')?callbacks.openTeam:undefined}
       tasks={typeof profile.staffTaskPendingCount==='number'?(view,task)=>{setReviewTask(task);setTaskView(view);setStaffTasksOpen(true)}:undefined}
       more={[
+       ...personal,
        ...(permits('read')?[{label:'Рабочая ночь',run:()=>setWorkMode(true)}]:[]),
        ...(promoterEntry?[{label:'Кабинет промоутера',run:openPromoter}]:[]),
        ...(entranceEntry?[{label:'Кабинет входа',run:openEntrance}]:[]),
        ...(managesFinanceShift?[{label:'Финансовая смена',run:openFinanceShift}]:[]),
        ...(channels.data?.allowed?[{label:'Публикации в каналах',run:openChannels}]:[]),
-       ...(hasGuestProgram?[{label:'Гостевая программа',run:()=>setGuestProgramOpen(true)}]:[]),
+       ...(hasGuestProgram&&!canEditSeason?[{label:'Гостевая программа',run:()=>setGuestProgramOpen(true)}]:[]),
        ...(profile.promoDesk?[{label:'Гостевые списки и команды',run:()=>openPromo()}]:[]),
       ]}/>;
   }
   if (profile && (staffHome || mode === 'overview' || mode === 'choice') && permits('read')) {
     const switchable = clubManager && profile.guestPublished === true;
     const menu = staffHome ? [] : [
+      ...personal,
       ...(workMode?[{label:'Кабинет руководителя',run:()=>{if(canLeave())setWorkMode(false)}}]:[]),
       ...(profile.promoDesk && !promoSync.data?.focus ? [{label:'Гостевые списки и команды',run:()=>openPromo()}] : []),
       ...(channels.data?.allowed ? [{ label: 'Публикации в каналах', run: openChannels }] : []),

@@ -349,6 +349,7 @@ function BookingCard({
       {manager && entryDenied(booking) && <p className="mn-denied">Вход запрещён. Посадка недоступна.</p>}
       {manager && booking.status==='NO_SHOW' && <p className="mn-hint">Неявка по данным клуба. {table?.status==='free' && !table.salesStopped?'Сейчас стол свободен.':'Проверьте текущий статус брони и стола.'}</p>}
       {fields(details, 'night-work-booking-summary')}
+      {canCheckIn && <ArrivalScope booking={booking} />}
       {manager && isActive(booking) && (waitingExpired(booking)||table?.bookingId===booking.id && paid?.(table)) &&
         <p className="mn-hint">{waitingExpired(booking) && 'Срок ожидания истёк. Бронь пока действует. '}
           {table?.bookingId===booking.id && paid?.(table) && paymentNotice}</p>}
@@ -373,6 +374,21 @@ function BookingCard({
       </details>}
       {manager && (canCheckIn||canSeat) && <div className="mn-arrival">{arrivalActions}</div>}
     </section>
+  );
+}
+
+export function ArrivalScope({ booking, result = false }: { booking?: Booking; result?: boolean }) {
+  if (booking?.guestAccountLinked == null)
+    return <p className="mn-hint">По брони · связь с аккаунтом не подтверждена. {result ? 'Сверьте историю входа.' : 'Не отмечайте приход за всю компанию.'}</p>;
+  if (!booking.guestAccountLinked)
+    return <p className="mn-hint">Только отметка по брони. Нет связанного аккаунта — личный визит не создаётся.</p>;
+  const account = booking.username?.trim().replace(/^@/, '');
+  return (
+    <p className="mn-hint" style={{ overflowWrap: 'anywhere' }}>
+      <strong>Личный вход · {account ? '@' + account : 'владелец связанного аккаунта (нет @имени)'}</strong>
+      {result ? ' · только этот аккаунт.'
+        : ' · не вся компания. Сверьте владельца, имя в брони может отличаться. Если пришли только друзья, не отмечайте приход.'}
+    </p>
   );
 }
 
@@ -613,8 +629,9 @@ export function BookingForm({
         </p>
       ) : (
         <p>Ночь {dateFormat(night.businessDate)} · <strong>{draft.hallName ? draft.hallName + ' · ' : ''}{tableName(table)}</strong>
-          {booking?.guestName && ' · ' + booking.guestName}</p>
+          {booking?.guestName && (action === 'mark_arrived' ? ' · В брони — ' : ' · ') + booking.guestName}</p>
       )}
+      {action === 'mark_arrived' && <ArrivalScope booking={booking} />}
       {scopeChanged && (
         <p className="po-notice" role="alert">
           Исходные данные изменились. Ввод сохранён для сверки. Закройте форму
