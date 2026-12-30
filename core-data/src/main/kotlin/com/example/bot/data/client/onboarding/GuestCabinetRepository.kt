@@ -26,7 +26,39 @@ class GuestCabinetRepository(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val allowedTelegramIds: Set<Long>? = null,
     private val publication: GuestPublication = GuestPublication(setOfNotNull(publishedClubId), allowedTelegramIds),
+    sharing: SeasonSharing? = null,
+    private val devices: SeasonDevices = SeasonDevices(),
+    private val community: SeasonCommunity? = null,
 ) {
+    val rewards = GuestRewards(dataSource, publication, clock, dispatcher)
+    val seasons =
+        GuestSeasons(sharing, clock) { actor, club ->
+            inClub(actor, club, expireBookings = false) {
+                val view =
+                    SeasonStore(sql, club, now, devices).read(userId).copy(
+                        rewards =
+                            sql.rewardsPresent &&
+                                sql.row(
+                                    "SELECT 1 FROM reward_offers WHERE club_id=? AND state<>'DRAFT' LIMIT 1",
+                                    club,
+                                ) != null,
+                    )
+                if (community == null) {
+                    view
+                } else {
+                    view.copy(
+                        community = sql.linkFor(club) != null || sql.pendingGroups(club, userId).isNotEmpty(),
+                    )
+                }
+            }
+        }
+    val claims =
+        GuestClaims { actor, club, input ->
+            inClub(actor, club, expireBookings = false) {
+                SeasonClaims(this, devices, clock).answer(input)
+            }
+        }
+
     val showcase = GuestShowcaseAccess(dataSource, publication, clock, dispatcher)
     val photoReports = PhotoReports(dataSource, publication, clock, dispatcher)
     val chat = GuestChatRead(dataSource, publication, clock, dispatcher)
@@ -131,6 +163,17 @@ class GuestCabinetRepository(
                 put("retentionMinutes", rules.retentionMinutes)
                 put("paymentMode", "NONE")
                 put("supportReady", supportReady())
+                if (SeasonStore(sql, clubId, now).enabled()) {
+                    put("passportAvailable", true)
+                    if (sql.rewardsPresent &&
+                        sql.row(
+                            "SELECT 1 FROM reward_offers WHERE club_id=? AND state<>'DRAFT' LIMIT 1",
+                            clubId,
+                        ) != null
+                    ) {
+                        put("rewardsAvailable", true)
+                    }
+                }
                 put("loyaltyAvailable", GuestVisitHistory(this@inClub).loyaltyAvailable())
                 ShowcaseRecords(sql, ShowcaseScope(clubId)).clubView()?.let { put("media", it) }
                 put("nights", JsonArray(nightViews()))
@@ -209,10 +252,29 @@ class GuestCabinetRepository(
         bookingId: UUID,
     ): JsonObject = inClub(actor, clubId) { cancelBooking(bookingId) }
 
+    val titles = GuestTitles()
+
+    /** Restrict the title adapter to signed visits in this installation. Every
+     * transaction obtains a fresh scope. No database lock spans Telegram I/O. */
+    inner class GuestTitles internal constructor() {
+        suspend operator fun invoke(
+            actor: OnboardingActor,
+            club: Long,
+            input: TitleChoice? = null,
+        ): JsonObject = (community ?: fail("not_found")).guest(actor, club, input, this)
+
+        internal suspend fun <T> visit(
+            actor: OnboardingActor,
+            club: Long,
+            block: CommunityGuest.() -> T,
+        ): T = inClub(actor, club, expireBookings = false) { CommunityGuest(this).block() }
+    }
+
     private suspend fun <T> inClub(
         actor: OnboardingActor,
         requestedClub: Long?,
         staff: Boolean = false,
+        expireBookings: Boolean = true,
         block: GuestCabinetSession.() -> T,
     ): T =
         withContext(dispatcher) {
@@ -247,7 +309,7 @@ class GuestCabinetRepository(
                             clientId,
                         ) ?: fail("not_found")
                     val scope = GuestCabinetSession(OnboardingSession(sql, actor, userId, null, clock), clubId, club)
-                    if (!staff) scope.session.expireLockedClubBookings(clubId, club["timezone"])
+                    if (!staff && expireBookings) scope.session.expireLockedClubBookings(clubId, club["timezone"])
                     val result = scope.block()
                     currentCoroutineContext().ensureActive()
                     scope.deadline?.let { if (clock.instant() >= it) fail("hold_expired") }

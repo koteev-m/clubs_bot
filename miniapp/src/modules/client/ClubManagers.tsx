@@ -1,3 +1,4 @@
+import { StaffAvatar, StaffPortrait, useStaffThumbnails } from './StaffPortrait';
 import { countLabel } from './countLabel';
 import { ManagerAccess, type AccessOption } from './ManagerAccess';
 import { EffectiveActions, ManagerFields, ManagerProfileEditor } from './ManagerProfileEditor';
@@ -5,7 +6,7 @@ import StaffTasks, { staffTasksPath, type TaskListData } from './StaffTasks';
 import { useRemote } from './onboarding.hooks';
 import { actionCondition, coveredBy, managerActions } from './managerCapabilities';
 import InvitationDelivery, { invitationRole, invitationScope } from './InvitationDelivery';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { OnboardingError } from './onboarding.api';
 import { permissionNames, roleNames, type StaffRole } from './team.types';
 import {
@@ -75,6 +76,7 @@ type ManagerInvitation = Invitation & {
   role: ManagerRole;
 };
 export type Managers = ConfigurationView & {
+  privatePortraits?: boolean;
   name: string;
   roles: ManagerRole[];
   managerOptions?: string[];
@@ -458,6 +460,25 @@ export default function ClubManagers({
     ? people.size
     : (view?.assignments.length ?? 0) + (view?.legacyAssignments?.length ?? 0);
   const visibleUser = currentStaff ?? combined?.[0];
+  const personPhoto = currentManager?.id ?? (!currentStaff && person ? person.manager[0]?.id : undefined);
+  const [photoDenied, setPhotoDenied] = useState(false);
+  const invalidatePhotos = useCallback(() => setPhotoDenied(true), []);
+  useLayoutEffect(() => setPhotoDenied(false), [id, credential, personPhoto, view?.version]);
+  // A rejected portrait invalidates the entire previous batch. Returning to
+  // the roster after the rejection must first establish fresh access.
+  const photos = useStaffThumbnails(credential,id,view?.privatePortraits && !denied && !inviting &&
+    !taskPerson && !intent && !photoDenied && !remote.error && !remote.stale && !remote.revalidating && panel==='active' ?
+      view.version : undefined);
+  const portrait = visibleUser && <StaffPortrait name={staffName(visibleUser)} identity={visibleUser}
+    club={id} credential={credential} assignment={personPhoto} onUnavailable={invalidatePhotos}
+    version={personPhoto ? photos?.[personPhoto]?.version : undefined} />;
+  function labelStaff(item:Assignment) {
+    const extra = item.username ? '@'+item.username : item.displayName;
+    return <>
+      <StaffAvatar name={staffName(item)} bytes={photos?.[item.id]?.image}/>
+      <strong>{staffName(item)}{extra && staffName(item)!==extra && <small> · {extra}</small>}</strong>
+    </>;
+  }
   const taskList = useRemote<TaskListData>(
     credential,
     clubTeam && visibleUser && !intent && !taskPerson ? staffTasksPath(id) : null,
@@ -607,7 +628,7 @@ export default function ClubManagers({
           ? team ? 'Пригласить сотрудника' : 'Пригласить управляющего'
           : receiptId
             ? team ? 'Приглашение в команду' : 'Приглашение управляющего'
-            : visibleUser ? staffName(visibleUser) : team ? 'Команда клуба' : 'Управляющие'
+            : visibleUser ? 'Карточка сотрудника' : team ? 'Команда клуба' : 'Управляющие'
       }
       subtitle={currentStaff ? undefined : view?.name}
       back={() => {
@@ -811,10 +832,8 @@ export default function ClubManagers({
                     {item.candidate && (
                       <p>
                         Telegram:{' '}
-                        {item.candidate.displayName ||
-                          item.candidate.username ||
-                          item.candidate.telegramUserId}{' '}
-                        · ID {item.candidate.telegramUserId}
+                        {item.candidate.displayName || (!item.candidate.username && 'Имя не указано')}
+                        {item.candidate.username && (item.candidate.displayName ? ' · @' : '@') + item.candidate.username}
                       </p>
                     )}
                     {item.availableActions.includes('confirm') && (
@@ -846,13 +865,13 @@ export default function ClubManagers({
                 <ul className="ob-team-list">
                   {clubTeam ? Array.from(people.entries()).map(([userId,p])=>{
                     const items=[...p.manager,...p.legacy], first=items[0];
-                    return <li key={userId}><button type="button" className="ob-team-row" onClick={()=>{
+                    return <li key={userId}><button type="button" className="ob-team-row sc-row" onClick={()=>{
                       if(items.length===1)openAssignment(first,!p.manager.length);else setPersonId(userId);
-                    }}><strong>{staffName(first)}</strong><span>{items.map(item=>item.positionTitle||sourceName(item)).join(' · ')}</span></button></li>;
+                    }}>{labelStaff(first)}<span>{items.map(item=>item.positionTitle||sourceName(item)).join(' · ')}</span></button></li>;
                   }):view.assignments.map((item) => {
                     const additional = (item.delegations?.length ?? 0) + (item.supportPermissions?.length ?? 0) + (item.guestPermissions?.length ?? 0);
-                    return <li key={item.id}><button className="ob-team-row" type="button" onClick={() => setSelected({ id: item.id, legacy: false })}>
-                      <strong>{staffName(item)}</strong>
+                    return <li key={item.id}><button className="ob-team-row sc-row" type="button" onClick={() => setSelected({ id: item.id, legacy: false })}>
+                      {labelStaff(item)}
                       <span>{staffRole(item.role)}{item.positionTitle ? ' · ' + item.positionTitle :
                         additional > 0 ? ' · Доп. права: ' + additional : ''}</span>
                     </button></li>;
@@ -876,6 +895,7 @@ export default function ClubManagers({
                 </ul>
               </section>}
               {showingPerson && person && combined && <section className="mn-person" aria-label="Карточка сотрудника">
+                {portrait}
                 <p>Видимые назначения в клубе · {visibleAssignments}</p>
                 {taskButton}
                 {combined.map((item,index)=>{
@@ -891,6 +911,7 @@ export default function ClubManagers({
                 <p className="ma-note">Назначения этого клуба изменяются отдельно. Показаны доступные вам данные.</p>
               </section>}
               {currentStaff && !intent && <section className={'po-card ob-card ob-team-detail'+(clubTeam?' mn-detail':'')} aria-label="Карточка сотрудника">
+                {portrait}
                 <StaffIdentity key={currentStaff.id} item={currentStaff} club={view.name} />
                 {clubTeam && !person && taskButton}
                 {clubTeam && <details><summary>Действующие назначения и полномочия</summary>

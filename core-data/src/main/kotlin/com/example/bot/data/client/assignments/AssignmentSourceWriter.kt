@@ -4,6 +4,7 @@ import com.example.bot.data.client.onboarding.DbRow
 import com.example.bot.data.client.onboarding.OnboardingSql
 import com.example.bot.data.client.onboarding.fail
 import com.example.bot.data.client.onboarding.long
+import com.example.bot.data.client.onboarding.syncStaffPhoto
 
 internal data class AssignmentReceipt(
     val actorId: Long,
@@ -102,6 +103,9 @@ internal class AssignmentSourceWriter(
             }
         val allDelegations = (delegations + dependent).distinctBy { it["id"] }
         roles.forEach { revoke("client_role_assignments", it, reason) }
+        roles.map { it.scope() }.distinct().forEach {
+            sql.syncStaffPhoto(it.clientId, it.clubId, it.userId, snapshot.now)
+        }
         allDelegations.forEach { revoke("client_permission_delegations", it, reason) }
         return (roles + allDelegations).map { it.scope() }.toSet()
     }

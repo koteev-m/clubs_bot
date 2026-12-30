@@ -112,6 +112,23 @@ internal class ClubManagers(
         }.ifEmpty { fail("not_found") }
     }
 
+    /** Same role filter as the team card. Avoid one visibility lookup per employee. */
+    internal fun portraitRows(club: Long): List<DbRow> {
+        val client = context(club)
+        val roles = authorities(client, club).keys.map { it.name }
+        val owner =
+            sql
+                .row("SELECT user_id FROM client_business_owners WHERE client_id=?", client)
+                ?.long("user_id")
+                ?.takeIf { session.isBusinessOwner(client, it) }
+        return sources.list(client, club).filter {
+            it["role_code"] in roles &&
+                it.long("user_id") != actor &&
+                it.long("user_id") != owner &&
+                it["telegram_user_id"] != session.ownerId?.toString()
+        }
+    }
+
     fun roster(club: Long): JsonObject {
         val client = context(club)
         val authorities = authorities(client, club)
@@ -125,6 +142,7 @@ internal class ClubManagers(
             put("version", current["version"])
             put("canWrite", true)
             put("roles", strings(allowed))
+            if (sql.hasStaffCards()) put("privatePortraits", true)
             put(
                 "rolePermissions",
                 buildJsonObject {

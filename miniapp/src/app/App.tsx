@@ -1,3 +1,4 @@
+import { stationFragment, warmStation } from '../modules/season/launch';
 import { PromoLaunch } from '../modules/client/PromoPanel';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import GuestShell from '../modules/guest/pages/GuestShell';
@@ -22,7 +23,7 @@ import { FilePickerSession } from '../shared/ui/FilePickerInput';
 const ManagedPilotGuest = lazy(() => import('../modules/managed-bot/ManagedPilotGuest'));
 const ManagedGuestPreview = lazy(() => import('../modules/managed-bot/ManagedGuestPreview'));
 const GuestCabinet = lazy(() => import('../modules/guest-cabinet/GuestCabinet'));
-const guestStart = /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbqerm]_[a-z0-9-]{1,36}|_[is]_[0-9a-f]{32})?)$/;
+const guestStart = /^(?:gc_catalog|gn_[1-9][0-9]{0,18}|gc_[1-9][0-9]{0,18}(?:_[nbqerm]_[a-z0-9-]{1,36}|_[isx]_[0-9a-f]{32})?)$/;
 
 function guestQueryStart(params: URLSearchParams) {
   return [params.get('tgWebAppStartParam'), params.get('startapp')].find((value) => value && guestStart.test(value)) ?? undefined;
@@ -56,7 +57,8 @@ export default function App() {
   const { start } = launch;
   const search = new URLSearchParams(launch.search);
   const mode = search.get('mode');
-  const initialQueryStart = guestQueryStart(search);
+  const branded = launch.pathname.startsWith('/club-bot/');
+  const initialQueryStart = branded ? stationFragment(launch.hash) : guestQueryStart(search);
   const [guestIntent, setGuestIntent] = useState(() => ({ start: initialQueryStart ?? start, sequence: 0 }));
   const [clientEntry, setClientEntry] = useState(() =>
     readClientEntry(
@@ -72,7 +74,7 @@ export default function App() {
     function observeGuestLaunch() {
       if (document.hidden) return;
       const params = new URLSearchParams(location.search);
-      const query = guestQueryStart(params);
+      const query = branded ? stationFragment(location.hash) : guestQueryStart(params);
       const previous = observedGuestLaunch.current;
       const sdk = webApp.initData ? webApp.initDataUnsafe?.start_param : previous.sdk;
       const staffUrl = readClientEntry(location.search, location.hash).staffNotice;
@@ -92,6 +94,7 @@ export default function App() {
         return;
       }
       if (guest) {
+        if(warmStation(guest))return;
         setStaffLaunch(undefined);
         setGuestIntent((value) => ({ start: guest, sequence: value.sequence + 1 }));
       }
@@ -109,7 +112,7 @@ export default function App() {
       window.removeEventListener('focus', observeGuestLaunch);
       document.removeEventListener('visibilitychange', observeGuestLaunch);
     };
-  }, [webApp]);
+  }, [webApp,branded]);
   const guestLaunch = guestIntent.start;
   const entry = resolvePlatformOwnerEntry({
     development: import.meta.env.DEV,
@@ -122,7 +125,7 @@ export default function App() {
   if (launch.pathname.startsWith('/club-bot/')) {
     if (!/^\/club-bot\/[0-9a-f-]{36}$/.test(launch.pathname) || launch.search) return <main>Ссылка недействительна</main>;
     return <Suspense fallback={<main lang="ru" aria-busy="true">Открываем клуб…</main>}>
-      <GuestCabinet managed onOwner={() => undefined} />
+      <GuestCabinet managed start={guestLaunch?.includes("_x_") ? guestLaunch : undefined} onOwner={() => undefined} />
     </Suspense>;
   }
   if (launch.pathname === '/managed-bot-pilot/app') {
@@ -173,7 +176,7 @@ export default function App() {
   }
   // A later notification can arrive while the WebView still has the initial staff cabinet URL.
   const warmGuestNotice = mode === 'client' && guestIntent.sequence > 0 && !clientEntry.token &&
-    /^gc_[1-9][0-9]*_[berm]_/.test(guestLaunch ?? '');
+    /^gc_[1-9][0-9]*_[bermx]_/.test(guestLaunch ?? '');
   if (workingMode === 'guest' || mode === 'guest-cabinet' ||
     ((!mode || mode === 'cabinet' || warmGuestNotice) && guestLaunch && guestStart.test(guestLaunch))) {
     return <Suspense fallback={<main lang="ru" aria-busy="true">Загружаем гостевой кабинет…</main>}>

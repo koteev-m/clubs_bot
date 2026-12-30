@@ -27,6 +27,7 @@ class JdbcClientOnboardingRepository(
     private val publishedGuestClubId: Long? = null,
     private val publishedGuestClubIds: Set<Long> = setOfNotNull(publishedGuestClubId),
 ) : ClientOnboardingRepository,
+    StaffCardRepository by JdbcStaffCards(dataSource, configuredOwnerId, clock, dispatcher),
     ClubStaffTaskRepository by JdbcClubStaffTaskRepository(dataSource, clock, dispatcher) {
     override suspend fun read(
         actor: OnboardingActor,

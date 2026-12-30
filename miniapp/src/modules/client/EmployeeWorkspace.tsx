@@ -3,7 +3,7 @@ import {
   Armchair, ArrowLeft, ArrowUpRight, BadgeCheck, BarChart3, Bell, Bot, CalendarDays, CalendarRange,
   ClipboardList, Clock, DoorOpen, Image, Images, ListChecks, ListMusic, LogOut, Map, Megaphone,
   MessageCircle, Moon, Music, Newspaper, PieChart, Receipt, Settings, Star, Store, Table2,
-  Ticket, UserCheck, Users, Wallet, type LucideIcon,
+  Gift, Ticket, UserCheck, UserRound, Users, Wallet, type LucideIcon,
 } from 'lucide-react';
 import type { ClubProfile } from './onboarding.types';
 import type { Section } from './ClubCabinet';
@@ -30,7 +30,7 @@ type Options = {
   guestLink?: string;
 };
 
-type Local = 'promo' | 'tasks' | 'notices' | 'channels' | 'bot' | 'entrance' | 'shift' | 'support' | 'photos' | 'news';
+type Local = 'rewards' | 'promo' | 'tasks' | 'notices' | 'channels' | 'bot' | 'entrance' | 'shift' | 'support' | 'photos' | 'news';
 type Destination = EmployeePage | { kind: 'local'; action: Local } | { kind: 'route'; route: Section };
 type Card = { name: string; icon: LucideIcon; destination: Destination; subtitle?: string; count?: number };
 type Group = { label: string; cards: Card[] };
@@ -56,6 +56,7 @@ export function employeeGroups(profile: ClubProfile, access: Options): Group[] {
     hall('Смена', Moon, { kind: 'desk', tab: 'shift' }, 'Обзор ночи');
   }
   if (profile.entranceAssigned) hall('Входная группа', DoorOpen, local('entrance'));
+  if (profile.rewardPermissions?.includes('issue')) hall('Выдача наград', Gift, local('rewards'), 'Код гостя и квитанции');
   if (profile.canViewSupport) hall('Обращения гостей', MessageCircle, local('support'));
 
   const promo = group(profile.businessRole === 'PROMOTER' ? 'Мои гости' : 'Промоутер');
@@ -132,10 +133,11 @@ function quickOrder({destination}: Card) {
   return -1;
 }
 
-export function EmployeeWorkspace({ feature, profile, groups, disabled, open, back, logout, position, accessChanged }: {
+export function EmployeeWorkspace({ feature, openCard, profile, groups, disabled, open, back, logout, position, accessChanged }: {
   position?: {current?: {club:string;top:number}};
   accessChanged?: boolean;
   feature?: React.ReactNode;
+  openCard?: () => void;
   profile: ClubProfile;
   groups: Group[];
   disabled: boolean;
@@ -168,7 +170,7 @@ export function EmployeeWorkspace({ feature, profile, groups, disabled, open, ba
   }
   return <section ref={root} className={manager ? 'employee-home employee-index' : 'employee-home promo-home'} aria-label="Рабочий кабинет"
     onClickCapture={event=>{
-      if(position && event.target instanceof Element && event.target.closest('nav button,.pc-night button')){
+      if(position && event.target instanceof Element && event.target.closest('nav button,.pc-night button,.sc-access')){
         position.current={club:profile.id,top:root.current?.closest('main')?.scrollTop ?? 0};
       }
     }}>
@@ -179,6 +181,8 @@ export function EmployeeWorkspace({ feature, profile, groups, disabled, open, ba
     </header>
     <div className="employee-identity">
       <h1>{profile.name}</h1>
+      {openCard && <button type="button" className="sc-access" onClick={openCard} disabled={disabled}>
+        <UserRound size={17} aria-hidden/>Моя карточка</button>}
       {manager && <p>{profile.positionTitle || 'Менеджер'}{profile.promoterAssigned && <span>Промоутер</span>}</p>}
       {profile.promoterAssigned && profile.selfPromoterId && <p>Мой номер в Night Concierge · {profile.selfPromoterId}</p>}
     </div>

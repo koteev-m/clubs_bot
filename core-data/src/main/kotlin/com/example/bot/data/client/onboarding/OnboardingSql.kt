@@ -44,6 +44,27 @@ internal class OnboardingSql(
             ) != null
     }
 
+    val stationsPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='season_stations'",
+        ) != null
+    }
+
+    val rewardsPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='reward_clubs'",
+        ) != null
+    }
+
+    val seasonPresent: Boolean by lazy {
+        row(
+            "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +
+                "AND LOWER(TABLE_NAME)='season_passport_commands'",
+        ) != null
+    }
+
     val guestProgramPresent: Boolean by lazy {
         row(
             "SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=CURRENT_SCHEMA " +

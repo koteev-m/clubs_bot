@@ -34,7 +34,11 @@ class GuestProgramAuthority(
     private val dataSource: DataSource,
     private val clock: Clock = Clock.systemUTC(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val devices: SeasonDevices = SeasonDevices(),
+    val community: SeasonCommunity? = null,
 ) {
+    val rewards = ClubRewards(dataSource, clock, dispatcher)
+
     suspend fun capabilities(
         actor: OnboardingActor,
         club: Long,
@@ -88,6 +92,44 @@ class GuestProgramAuthority(
             session.requireBusinessIdentity()
             if (permission !in session.guestProgramCapabilities(client, club)) fail("not_found")
             result
+        }
+
+    suspend fun season(
+        actor: OnboardingActor,
+        club: Long,
+        command: SeasonCommand? = null,
+        station: StationCommand? = null,
+    ): kotlinx.serialization.json.JsonObject =
+        withTransaction { sql ->
+            val session = staffSession(sql, actor)
+            val client = session.requireClubGrant(club)
+
+            fun authorize() {
+                session.requireBusinessIdentity()
+                if (session.businessOwnerRef(client, club) == null &&
+                    "loyalty.manage" !in session.guestProgramCapabilities(client, club)
+                ) {
+                    fail("not_found")
+                }
+            }
+            authorize()
+            val store = SeasonStore(sql, club, session.now, devices)
+            val author = checkNotNull(session.userId)
+            val result =
+                if (station != null) {
+                    store.stations.run(author, station)
+                } else {
+                    store.manage(author, command)
+                }
+            authorize()
+            if (station == null && session.businessOwnerRef(client, club) != null) {
+                val mode = if (community == null) "OFF" else "LOCAL"
+                kotlinx.serialization.json.JsonObject(
+                    result + ("community" to kotlinx.serialization.json.JsonPrimitive(mode)),
+                )
+            } else {
+                result
+            }
         }
 
     private fun staffSession(

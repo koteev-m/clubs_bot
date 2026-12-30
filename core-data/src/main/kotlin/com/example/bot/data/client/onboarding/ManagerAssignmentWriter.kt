@@ -180,6 +180,7 @@ internal class ManagerAssignmentWriter(
         if (policy == com.example.bot.data.client.assignments.flexibleManager) {
             ManagerAccessProfile(session).accept(row, id)
         }
+        sql.syncStaffPhoto(client, club, user, session.now)
     }
 
     fun canRevoke(

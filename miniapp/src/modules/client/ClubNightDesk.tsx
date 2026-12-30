@@ -57,6 +57,7 @@ import {
   BookingsList,
   newBookingDraft,
   bookingSuccess,
+  ArrivalScope,
 } from './ClubNightDeskBookings';
 import type { BookingDraft } from './ClubNightDeskBookings';
 import type { BookingAction } from './clubNightDesk.types';
@@ -1254,7 +1255,8 @@ function NightDesk({
         </p>
       )}
       {outcome && (
-        <div className="po-notice night-operation-outcome" role="status">
+        <div className="po-notice night-operation-outcome" role="status"
+          style={outcome.receipt.action === 'mark_arrived' ? { display: 'block' } : undefined}>
           <strong>
             {outcome.intent.label} ·{' '}
             {isCorrectionAction(outcome.receipt.action)
@@ -1268,6 +1270,8 @@ function NightDesk({
                   ? 'доплата записана'
                   : 'гости посажены'}
           </strong>
+          {outcome.receipt.action === 'mark_arrived' && outcome.receipt.nightId === view?.night?.id &&
+            <ArrivalScope result booking={view?.bookings.find((b) => b.id === outcome.receipt.bookingId)} />}
           {history && outcome.receipt.action === 'seat' && !outcome.receipt.initialSource &&
             <p>Посадка №{outcome.receipt.sessionId} · первоначальный источник неизвестен</p>}
           {outcome.receipt.initialSource && <p>Посадка №{outcome.receipt.sessionId} · при создании {outcome.receipt.initialSource.promoterId?'промоутер №'+outcome.receipt.initialSource.promoterId:'клуб'}</p>}

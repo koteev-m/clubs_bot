@@ -1,0 +1,265 @@
+.sp.ct-title,
+.sp.ct-owner {
+  scroll-margin-block-start: calc(12px + var(--tg-content-safe-area-inset-top, 0px));
+  font-size: 15px;
+}
+.sp .ct-lab {
+  color: var(--nc-muted);
+  font-size: 13px;
+  margin-top: -6px;
+}
+.sp .ct-place {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  text-align: start;
+}
+.sp .ct-place svg {
+  color: var(--nc-accent);
+}
+.ct-place strong {
+  display: block;
+  line-height: 1.28;
+  font-size: 1.05rem;
+}
+.ct-place small {
+  margin-top: 3px;
+}
+.ct-owner > fieldset,
+.ct-owner .ct-policy {
+  gap: 13px;
+}
+.sp .ct-group-button {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  color: inherit;
+}
+.sp .ct-group-button:active {
+  border-color: var(--nc-accent);
+}
+.sp .ct-warning,
+.sp .ct-note {
+  border-radius: 13px;
+  padding: 12px;
+  color: var(--nc-text);
+  background: color-mix(in srgb, #e69522 14%, var(--nc-card));
+  border: 1px solid color-mix(in srgb, #e69522 46%, var(--nc-line));
+  overflow-wrap: anywhere;
+  line-height: 1.42;
+}
+.ct-warning:has(> svg) {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.ct-warning > svg {
+  margin-top: 2px;
+}
+.sp .ct-note {
+  background: var(--nc-tint);
+  border-color: var(--nc-line);
+}
+.ct-sample {
+  background: var(--nc-bg);
+  border-radius: 14px;
+  padding: 13px;
+}
+.ct-sample > small {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.ct-sample > div {
+  background: var(--nc-card);
+  border: 1px solid var(--nc-line);
+  border-radius: 15px 15px 15px 4px;
+  padding: 11px 12px;
+}
+.ct-author {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 9px;
+  row-gap: 3px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.ct-author > strong {
+  color: var(--nc-accent);
+  font-weight: 720;
+}
+.ct-author > span {
+  font-size: 13px;
+  font-weight: 640;
+  line-height: 1.25;
+  padding: 4px 9px;
+  border-radius: 12px;
+  background: var(--nc-tint);
+  color: var(--nc-accent);
+}
+.sp .ct-place + .sp-kicker {
+  padding-top: 10px;
+  border-top: 1px solid var(--nc-line);
+}
+.sp .ct-place + .sp-kicker + div h3 {
+  font-size: 1.3rem;
+  margin-bottom: 4px;
+  line-height: 1.2;
+}
+.sp .ct-policy label input:not([type='checkbox']) {
+  margin-block: 6px 3px;
+}
+.sp .ct-policy .sp-check {
+  align-items: flex-start;
+}
+.sp .ct-owner summary {
+  padding: 8px 0;
+  font-weight: 640;
+}
+.sp .ct-owner details > p {
+  line-height: 1.4;
+}
+.sp .ct-row {
+  display: flex;
+  width: 100%;
+  border: 1px solid var(--nc-line);
+  color: var(--nc-text);
+  gap: 9px;
+  align-items: center;
+  background: var(--nc-card);
+  border-radius: 13px;
+  padding: 9px 12px;
+}
+.ct-row svg:first-child {
+  color: var(--nc-accent);
+}
+.ct-row svg:last-child {
+  margin-left: auto;
+}
+@media (max-width: 346px) {
+  .ct-sample {
+    padding: 10px;
+  }
+  .sp .ct-warning,
+  .sp .ct-note {
+    padding: 10px;
+    font-size: 14px;
+  }
+}
+
+.gc-shell:has(> .ct-title) > .gc-header {
+  display: none;
+}
+.gc-shell:has(> .ct-title),
+.gc-shell:has(> .sp-mark-result) {
+  padding-top: max(
+    12px,
+    calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px))
+  );
+}
+.gc-shell .ct-title h1 {
+  font-size: 1.3rem;
+}
+.gc-shell .ct-title button {
+  scroll-margin-bottom: calc(76px + var(--gc-nav-bottom-inset));
+}
+.ct-owner input {
+  scroll-margin-block: 24px;
+}
+.sp.ct-title,
+.sp.ct-owner {
+  overflow-wrap: anywhere;
+}
+.sp.ct-title .ct-place {
+  gap: 8px;
+}
+.sp .ct-author {
+  align-items: baseline;
+}
+.sp .ct-warning svg {
+  flex: none;
+}
+@media (max-height: 700px) {
+  .gc-shell .sp.ct-title {
+    gap: 9px;
+  }
+  .ct-title .sp-box {
+    padding: 12px;
+    gap: 10px;
+  }
+  .ct-title .ct-sample > small {
+    margin-bottom: 6px;
+  }
+  .ct-title .ct-sample > div {
+    padding-block: 8px;
+  }
+  .ct-title .ct-note,
+  .ct-title .ct-warning {
+    margin-block: 0;
+  }
+}
+
+/* The in-section back action also handles Telegram Back. Keep a single visible
+   title and navigation when the owner's studio is displaying this subpage. */
+.po-main:has(> .gc-staff-program .ct-owner) > :is(.po-back, .po-page-title),
+.gc-staff-program:has(.ct-owner) > nav.ob-actions {
+  display: none;
+}
+.gc-staff-program .sp .ct-owner-heading {
+  margin: 0;
+  font-size: 1.38rem;
+  line-height: 1.18;
+}
+.gc-staff-program:has(.ct-owner) .sp-studio {
+  padding-block-start: 0;
+}
+
+/* A public opt-in has its own actions. Use a single scroll surface and
+   reserve a separate footer instead of stacking it above the tab bar. */
+.gc-shell:has(.ct-decision) .gc-nav {
+  display: none;
+}
+.gc-shell:has(.ct-decision) {
+  padding-bottom: 0;
+}
+.gc-shell .sp.ct-title:has(.ct-decision) {
+  padding-bottom: 0;
+  gap: 8px;
+}
+.ct-title:has(.ct-decision) .sp-box {
+  padding: 11px;
+  gap: 8px;
+}
+.ct-title:has(.ct-decision) .ct-sample > small {
+  margin-bottom: 5px;
+}
+.ct-title:has(.ct-decision) .ct-sample > div {
+  padding-block: 8px;
+}
+.ct-title .ct-audience :is(.ct-warning, .ct-note) {
+  margin: 0;
+  padding: 10px;
+  scroll-margin-block-end: calc(110px + var(--gc-nav-bottom-inset));
+}
+.gc-shell .ct-decision {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  column-gap: 8px;
+  row-gap: 4px;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: 8px var(--gc-nav-bottom-inset);
+  background: var(--nc-bg);
+  border-top: 1px solid var(--nc-line);
+}
+.gc-shell .ct-decision small {
+  grid-column: 1/-1;
+  text-align: center;
+}
+.gc-shell .ct-decision button {
+  padding-inline: 10px;
+  min-height: 46px;
+  scroll-margin: 0;
+}

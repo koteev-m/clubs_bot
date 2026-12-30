@@ -1,14 +1,15 @@
+import { SeasonEditor } from '../season/SeasonEditor';
+import type { Tracking } from '../season/rewards/model';
 import { useState } from 'react';
 import { GuestMusicStaff } from '../guest-cabinet/GuestMusicStaff';
 import { GuestInvitationStaff } from '../guest-cabinet/GuestInvitationStaff';
 import { GuestLoyaltyStaff, GuestVisitStaff } from './GuestVisitStaff';
 import '../guest-cabinet/guest-cabinet.css';
 
-export function ClubGuestProgramStaff({ clubId, credential, permissions, only, music }: {
-  music?: {
-    canLeave: () => boolean; pending: boolean;
-    reportDirty: (dirty: boolean) => void; reportPending: (pending: boolean) => void;
-  };
+export function ClubGuestProgramStaff({ clubId, credential, permissions, only, music, season, club }: {
+  club?: string;
+  season?: boolean;
+  music?: Tracking & { pending: boolean };
   only?: 'invitations' | 'visits' | 'loyalty';
   clubId: string;
   credential: string;
@@ -21,6 +22,7 @@ export function ClubGuestProgramStaff({ clubId, credential, permissions, only, m
     { id: 'invitations', label: 'Приглашения и вход', visible: permissions.some((code) => code.startsWith('invitations.')), content: <GuestInvitationStaff {...props} /> },
     { id: 'visits', label: 'История входа', visible: permissions.includes('visits.correct'), content: <GuestVisitStaff {...props} /> },
     { id: 'loyalty', label: 'Лояльность', visible: permissions.includes('loyalty.manage'), content: <GuestLoyaltyStaff {...props} /> },
+    { id: 'season', label: 'Паспорт сезона', visible: season, content: <SeasonEditor club={club} key={clubId} {...props} tracking={music} /> },
   ].filter((section) => section.visible && (!only || section.id === only));
   const [selected, select] = useState(sections[0]?.id);
   const active = sections.find((section) => section.id === selected) ?? sections[0];
@@ -28,9 +30,9 @@ export function ClubGuestProgramStaff({ clubId, credential, permissions, only, m
   return <div className="gc-shell gc-staff-program">
     {sections.length > 1 && <nav className="ob-actions" aria-label="Настройки гостевой программы">
       {sections.map((section) => <button key={section.id} className="ob-button" aria-pressed={active.id === section.id}
-        disabled={active.id === 'music' && music?.pending}
+        disabled={music?.pending}
         onClick={() => {
-          if (active.id !== section.id && (active.id !== 'music' || !music || music.canLeave())) select(section.id);
+          if (active.id !== section.id && (!['music', 'season'].includes(active.id) || !music || music.canLeave())) select(section.id);
         }}>{section.label}</button>)}
     </nav>}
     {active.content}

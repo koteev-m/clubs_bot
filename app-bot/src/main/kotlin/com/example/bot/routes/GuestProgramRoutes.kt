@@ -1,9 +1,12 @@
 package com.example.bot.routes
 
+import com.example.bot.data.client.onboarding.CommunityEdit
 import com.example.bot.data.client.onboarding.GuestProgramAuthority
 import com.example.bot.data.client.onboarding.GuestVisitAdministration
 import com.example.bot.data.client.onboarding.GuestVisitCorrection
 import com.example.bot.data.client.onboarding.OnboardingFailure
+import com.example.bot.data.client.onboarding.SeasonCommand
+import com.example.bot.data.client.onboarding.StationCommand
 import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.plugins.rejectMiniAppInitDataQuery
 import com.example.bot.plugins.withMiniAppAuth
@@ -31,6 +34,8 @@ fun Application.guestProgramRoutes(
     botTokenProvider: () -> String,
 ) {
     val visits = GuestVisitAdministration(authority)
+    authority.community?.let { startTitleChecks(it) }
+    startRewardReconciliation(authority.rewards)
     rejectMiniAppInitDataQuery(STAFF_GUEST_PROGRAM)
     routing {
         route("$STAFF_GUEST_PROGRAM/{club}") {
@@ -55,6 +60,29 @@ fun Application.guestProgramRoutes(
                 call.guestReply {
                     val body = guestBody<VisitCorrectionBody>()
                     respond(visits.correct(guestActor(), guestClub(), body.toCommand(guestId(parameters["visit"]))))
+                }
+            }
+            rewardOffice(authority.rewards)
+            get("/passport") {
+                call.guestReply { respond(authority.season(guestActor(), guestClub())) }
+            }
+            post("/passport") {
+                call.guestReply {
+                    val command = guestBody<SeasonCommand>()
+                    respond(authority.season(guestActor(), guestClub(), command))
+                }
+            }
+            authority.community?.let { community ->
+                get("/passport/community") {
+                    call.guestReply { respond(community.owner(guestActor(), guestClub(), null)) }
+                }
+                post("/passport/community") {
+                    call.guestReply { respond(community.owner(guestActor(), guestClub(), guestBody<CommunityEdit>())) }
+                }
+            }
+            post("/passport/points") {
+                call.guestReply {
+                    respond(authority.season(guestActor(), guestClub(), station = guestBody<StationCommand>()))
                 }
             }
             get("/loyalty") {

@@ -94,6 +94,9 @@ data class ClubBotRecord(
 
     fun publicStart() = "club_" + digest(entry).take(PUBLIC_TAG_SIZE)
 
+    fun passportStart(value: String): String? =
+        value.takeIf { phase == "PUBLIC" && it.matches(Regex("gc_${club}_x_[a-f0-9]{32}")) }
+
     fun canEnter(id: Long) = phase == "PUBLIC" || (phase == "CHECK" && telegram == id && started)
 }
 
@@ -667,6 +670,21 @@ class ClubBotStore(
                 (user != current.telegram || payload != current.challenge)
             ) {
                 fail("not_found")
+            }
+            if (current.phase == "PUBLIC" && payload.isNotEmpty() && payload != current.publicStart()) {
+                val launch = current.passportStart(payload) ?: return@tx false
+                if (!sql.stationsPresent ||
+                    sql.row(
+                        "SELECT 1 FROM season_transitions t JOIN season_stations p ON p.point_id=t.point_id " +
+                            "WHERE t.club_id=? AND t.ticket_hash=? AND t.valid_until>? AND p.state='ACTIVE' " +
+                            "AND p.revision=t.revision AND p.handle=t.handle",
+                        current.club,
+                        stationHash(launch.substringAfter("_x_")),
+                        clock.instant(),
+                    ) == null
+                ) {
+                    return@tx false
+                }
             }
             if (!publication.accepts(OnboardingActor(user, current.entry)) || !sql.available(current)) fail("not_found")
             val old =

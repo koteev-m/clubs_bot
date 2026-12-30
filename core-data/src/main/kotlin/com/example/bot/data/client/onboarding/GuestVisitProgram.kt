@@ -13,11 +13,11 @@ import java.time.ZoneId
 private const val PAGE_SIZE = 30
 private const val MAX_CORRECTION_REASON = 300
 private const val STAFF_PAGE_SIZE = 60
-private const val HISTORY_FROM =
+internal const val HISTORY_FROM =
     " FROM club_visits v JOIN canonical_night_event_links l ON l.club_id=v.club_id AND l.event_id=v.event_id " +
         "AND l.legacy_start_at=v.night_start_utc JOIN club_operational_nights n ON n.club_id=l.club_id " +
         "AND n.id=l.canonical_night_id JOIN clubs c ON c.id=v.club_id "
-private const val VERIFIED_ENTRY = "v.entry_type IN ('BOOKING','GUEST_LIST_ENTRY')"
+internal const val VERIFIED_ENTRY = "v.entry_type IN ('BOOKING','GUEST_LIST_ENTRY')"
 private const val VISIT_FIELDS =
     "SELECT v.id,v.first_checkin_at,v.guest_admission_voided_at,v.guest_admission_version,v.is_early," +
         "v.user_id,v.guest_admission_void_generation,n.id AS night_id,n.business_date," +

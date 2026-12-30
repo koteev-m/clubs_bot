@@ -74,6 +74,8 @@ export interface Home {
   username: string | null;
   guestId: string;
   supportReady: boolean;
+  passportAvailable?: boolean;
+  rewardsAvailable?: boolean;
   loyaltyAvailable?: boolean;
   holdMinutes: number;
   retentionMinutes: number;

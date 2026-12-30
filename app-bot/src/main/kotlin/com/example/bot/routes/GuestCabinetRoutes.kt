@@ -4,7 +4,9 @@ import com.example.bot.data.client.onboarding.GuestCabinetRepository
 import com.example.bot.data.client.onboarding.GuestConfirmation
 import com.example.bot.data.client.onboarding.OnboardingActor
 import com.example.bot.data.client.onboarding.OnboardingFailure
+import com.example.bot.data.client.onboarding.SeasonClaim
 import com.example.bot.data.client.onboarding.ShowcaseScope
+import com.example.bot.data.client.onboarding.TitleChoice
 import com.example.bot.http.ensureMiniAppNoStoreHeaders
 import com.example.bot.http.respondError
 import com.example.bot.plugins.MiniAppUserKey
@@ -96,6 +98,11 @@ private fun guestUuid(value: String?): UUID =
     value?.takeIf(CANONICAL_UUID::matches)?.let(UUID::fromString) ?: throw OnboardingFailure("validation_error")
 
 @Serializable
+private data class SeasonCardBody(
+    val key: String,
+)
+
+@Serializable
 private data class GuestHoldRequest(
     val nightId: String,
     val tableId: String,
@@ -177,6 +184,27 @@ internal fun Route.guestCabinetEndpoints(repository: GuestCabinetRepository) {
             call.guestReply {
                 val before = request.queryParameters["before"]?.let(::guestId)
                 respond(repository.visits(guestActor(), guestClub(), before))
+            }
+        }
+        rewardWallet(repository.rewards)
+        get("/passport") {
+            call.guestReply { respond(repository.seasons.passport(guestActor(), guestClub())) }
+        }
+        get("/passport/title") {
+            call.guestReply { respond(repository.titles(guestActor(), guestClub())) }
+        }
+        post("/passport/title") {
+            call.guestReply { respond(repository.titles(guestActor(), guestClub(), guestBody<TitleChoice>())) }
+        }
+        post("/passport/claim") {
+            call.guestReply {
+                respond(repository.claims.answer(guestActor(), guestClub(), guestBody<SeasonClaim>()))
+            }
+        }
+        post("/passport/share") {
+            call.guestReply {
+                val request = guestBody<SeasonCardBody>()
+                respond(repository.seasons.prepareCard(guestActor(), guestClub(), request.key))
             }
         }
         get("/loyalty") {
